@@ -65,9 +65,40 @@
       <legend style="font-weight: 600;">ActivityPub Federation Bridge (Opt-In)</legend>
       <input type="hidden" name="federation_settings_present" value="1">
       <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub federation for guest-readable public boards (automatically blocked in Private Forum Mode)</label>
+      <label><input type="checkbox" name="federation_allow_remote_replies" value="1"{% if federation and federation.allow_remote_replies %} checked{% endif %}> Allow federated remote replies (`Create(Note)` with `inReplyTo`) on unlocked public topics</label>
+      <label><input type="checkbox" name="federation_moderate_remote_replies" value="1"{% if federation and federation.moderate_remote_replies %} checked{% endif %}> Hold federated remote replies in the approval queue before publishing (recommended)</label>
       <small style="opacity: 0.8;">Active remote followers: {{ federation.followers | default(0) }} &middot; Discovery: <code>/.well-known/webfinger</code> &amp; <code>/.well-known/nodeinfo</code></small>
     </fieldset>
     <div><button class="bw-btn bw-btn--primary" type="submit">Save Settings</button></div>
   </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-top: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Federation Defederation / Domain Blocklist</h2>
+  <p style="margin-top: 0; font-size: 0.88rem; opacity: 0.85;"><strong>Suspend</strong> blocks all inbound/outbound federation with a domain (and its subdomains) and immediately purges existing followers from that domain. <strong>Silence</strong> forces remote replies from that domain into the approval queue.</p>
+  <form method="post" action="{{ url_for('/admin/federation/block') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="domain" required placeholder="spam.example" style="padding: 6px;">
+    <select name="policy" style="padding: 6px;">
+      <option value="suspend">Suspend (full block)</option>
+      <option value="silence">Silence (force moderation)</option>
+    </select>
+    <input type="text" name="reason" placeholder="Reason..." style="padding: 6px; min-width: 200px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Add Domain Block</button>
+  </form>
+  {% if federation and federation.domain_blocks and federation.domain_blocks | length > 0 -%}
+    {% for blk in federation.domain_blocks -%}
+    <div style="display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 4px 0; border-top: 1px solid var(--bw-border-subtle); font-size: 0.88rem;">
+      <span><code>{{ blk.domain }}</code> &middot; <span class="bw-badge">{{ blk.policy }}</span> {% if blk.reason %}&mdash; {{ blk.reason }}{% endif %}</span>
+      <form method="post" action="{{ url_for('/admin/federation/unblock') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="domain" value="{{ blk.domain }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Unblock</button>
+      </form>
+    </div>
+    {% endfor -%}
+  {% else -%}
+    <p style="margin: 0; font-size: 0.85rem; opacity: 0.75;">No blocked federation domains.</p>
+  {% endif -%}
 </section>
 {% endblock %}

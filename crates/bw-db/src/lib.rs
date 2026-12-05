@@ -21,6 +21,7 @@ pub mod s3_blob;
 pub mod seed;
 pub mod settings;
 pub mod social;
+pub mod tags;
 pub mod users;
 pub mod wave2;
 pub mod webhooks;

@@ -694,6 +694,82 @@
     });
   }
 
+  function initMentionAutocomplete() {
+    const suggestUrl = document.body.getAttribute("data-bw-suggest-url");
+    if (!suggestUrl) return;
+    const textareas = document.querySelectorAll("textarea[name='body_raw']");
+    if (!textareas.length) return;
+
+    const menu = document.createElement("div");
+    menu.className = "bw-mention-menu";
+    menu.hidden = true;
+    document.body.appendChild(menu);
+
+    let activeTa = null;
+    let activeStart = 0;
+    let debounce = null;
+
+    function hide() {
+      menu.hidden = true;
+      menu.innerHTML = "";
+      activeTa = null;
+    }
+
+    function insertMention(username) {
+      if (!activeTa) return;
+      const pos = activeTa.selectionStart || 0;
+      const val = activeTa.value;
+      activeTa.value = val.slice(0, activeStart) + `@${username} ` + val.slice(pos);
+      const nextPos = activeStart + username.length + 2;
+      activeTa.focus();
+      activeTa.setSelectionRange(nextPos, nextPos);
+      hide();
+    }
+
+    textareas.forEach((ta) => {
+      ta.addEventListener("input", () => {
+        const pos = ta.selectionStart || 0;
+        const before = ta.value.slice(0, pos);
+        const m = before.match(/(?:^|\s)@([A-Za-z0-9_.-]{2,24})$/);
+        if (!m) { hide(); return; }
+        const query = m[1];
+        activeTa = ta;
+        activeStart = pos - query.length - 1;
+        clearTimeout(debounce);
+        debounce = setTimeout(async () => {
+          try {
+            const resp = await fetch(`${suggestUrl}?q=${encodeURIComponent(query)}`, {
+              headers: { accept: "application/json" }
+            });
+            if (!resp.ok) { hide(); return; }
+            const data = await resp.json();
+            const users = data.users || [];
+            if (!users.length) { hide(); return; }
+            menu.innerHTML = "";
+            users.forEach((u) => {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "bw-mention-item";
+              btn.textContent = `@${u.username} (${u.display_name})`;
+              btn.addEventListener("mousedown", (e) => {
+                e.preventDefault();
+                insertMention(u.username);
+              });
+              menu.appendChild(btn);
+            });
+            const rect = ta.getBoundingClientRect();
+            menu.style.left = `${rect.left + window.scrollX}px`;
+            menu.style.top = `${rect.bottom + window.scrollY + 4}px`;
+            menu.hidden = false;
+          } catch (_) {
+            hide();
+          }
+        }, 160);
+      });
+      ta.addEventListener("blur", () => setTimeout(hide, 150));
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initThemePicker();
     initCategoryCollapse();
@@ -707,5 +783,6 @@
     initCommandPaletteAndKeys();
     initLiveSseUpdates();
     initReactionButtons();
+    initMentionAutocomplete();
   });
 })();

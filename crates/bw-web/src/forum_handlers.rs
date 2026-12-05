@@ -21,6 +21,7 @@ use bw_db::profile::ProfileRepo;
 use bw_db::read_state::ReadStateRepo;
 use bw_db::settings::SiteSettings;
 use bw_db::social::{IgnoreRepo, NotificationRepo, PrefixRepo, TopicWatchMode, WatchRepo};
+use bw_db::tags::TagRepo;
 use bw_db::users::UserRepo;
 use bw_db::wave2::StaffNoteRepo;
 use bw_plugins::reactions::ReactionsRepo;
@@ -1180,6 +1181,23 @@ pub async fn topic_view_get(
         HashMap::new()
     };
 
+    let topic_tags = TagRepo::list_for_topic(&state.pool, topic_id).await?;
+    let topic_tags_csv = topic_tags
+        .iter()
+        .map(|t| t.slug.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let topic_tags_vm: Vec<serde_json::Value> = topic_tags
+        .into_iter()
+        .map(|t| {
+            serde_json::json!({
+                "slug": t.slug,
+                "name": t.name,
+                "url": state.urls.url_for(&format!("/tags/{}", t.slug)),
+            })
+        })
+        .collect();
+
     let viewer_is_staff_topic = auth
         .session
         .as_ref()
@@ -1454,6 +1472,8 @@ pub async fn topic_view_get(
                 "solution_post_id": solution_post_id,
             },
             "threadmarks": threadmarks_vm,
+            "topic_tags": topic_tags_vm,
+            "topic_tags_csv": topic_tags_csv,
             "backlinks": backlinks_vm,
             "gallery_items": gallery_vm,
             "solution_banner": solution_banner,

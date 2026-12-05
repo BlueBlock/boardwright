@@ -7,19 +7,22 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
+use axum::Json;
 use axum::body::Bytes;
 use axum::extract::{Extension, Form, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use base64::Engine as _;
+use bw_bbcode::sanitize::sanitize_html;
 use bw_core::rbac::PermissionEvaluator;
 use bw_core::ssrf::is_publicly_routable_ip;
-use bw_core::types::{BoardId, PostId};
+use bw_core::types::{BoardId, PostId, TopicId};
 use bw_db::federation::{ApActorKeyRecord, FederationRepo};
 use bw_db::forum::ForumRepo;
 use bw_db::jobs::JobsRepo;
 use bw_db::moderation::AuditRepo;
 use bw_db::settings::{RegistrationMode, SettingsRepo};
+use bw_db::tags::TagRepo;
 use bw_plugins::registry::{
     RegistryIndex, verify_and_install_registry_bwp, verify_registry_envelope,
 };
@@ -34,7 +37,10 @@ use sqlx::types::ipnetwork::IpNetwork;
 use crate::auth_middleware::{AuthContext, verify_csrf};
 use crate::client_ip::ResolvedClientIp;
 use crate::error::WebError;
-use crate::forum_handlers::resource_path;
+use crate::forum_handlers::{
+    SiteChrome, fmt_time, load_viewer_context, resolve_page_theme, resource_path,
+};
+use crate::security_headers::CspNonce;
 use crate::state::AppState;
 
 const ACTIVITY_JSON_CT: &str = "application/activity+json; charset=utf-8";
@@ -56,6 +62,31 @@ pub struct RegistryInstallForm {
 #[derive(Debug, Deserialize)]
 pub struct WebFingerQuery {
     pub resource: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DomainBlockForm {
+    pub _csrf: Option<String>,
+    pub domain: String,
+    pub policy: Option<String>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DomainUnblockForm {
+    pub _csrf: Option<String>,
+    pub domain: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TopicTagsForm {
+    pub _csrf: Option<String>,
+    pub tags: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UserSuggestQuery {
+    pub q: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -880,6 +911,17 @@ async fn handle_inbox_post(
         ));
     }
 
+    let remote_domain = url::Url::parse(actor_uri)
+        .ok()
+        .and_then(|u| u.host_str().map(FederationRepo::normalize_domain))
+        .unwrap_or_default();
+    let block_policy = FederationRepo::domain_block_policy(&state.pool, &remote_domain).await?;
+    if block_policy.as_deref() == Some("suspend") {
+        return Err(WebError::Forbidden(
+            "Federation with this domain is suspended.".to_string(),
+        ));
+    }
+
     match act_type {
         "Follow" => {
             let inbox_uri = activity
@@ -943,10 +985,188 @@ async fn handle_inbox_post(
                 FederationRepo::remove_follower(&state.pool, board_id, actor_uri).await?;
             }
         }
+        "Create" if FederationRepo::allow_remote_replies(&state.pool).await? => {
+            ingest_remote_ap_reply(
+                state,
+                board_id,
+                actor_uri,
+                &remote_domain,
+                block_policy.as_deref(),
+                &activity,
+            )
+            .await?;
+        }
         _ => {}
     }
 
     Ok((StatusCode::ACCEPTED, "Accepted").into_response())
+}
+
+async fn ingest_remote_ap_reply(
+    state: &AppState,
+    expected_board_id: Option<BoardId>,
+    actor_uri: &str,
+    remote_domain: &str,
+    block_policy: Option<&str>,
+    activity: &serde_json::Value,
+) -> Result<(), WebError> {
+    let Some(obj) = activity.get("object") else {
+        return Ok(());
+    };
+    if obj.get("type").and_then(|v| v.as_str()) != Some("Note") {
+        return Ok(());
+    }
+    let activity_id = activity
+        .get("id")
+        .or_else(|| obj.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if activity_id.is_empty()
+        || FederationRepo::has_remote_activity(&state.pool, activity_id).await?
+    {
+        return Ok(());
+    }
+    let Some(in_reply_to) = obj.get("inReplyTo").and_then(|v| v.as_str()) else {
+        return Ok(());
+    };
+    let Some(target_post_id) = extract_local_post_id_from_uri(in_reply_to) else {
+        return Ok(());
+    };
+    let Some(target_post) = ForumRepo::get_post(&state.pool, PostId(target_post_id)).await? else {
+        return Ok(());
+    };
+    if let Some(exp_bid) = expected_board_id
+        && target_post.board_id != exp_bid.0
+    {
+        return Ok(());
+    }
+    if !target_post.is_approved
+        || target_post.deleted_at.is_some()
+        || !is_board_guest_public(state, BoardId(target_post.board_id)).await?
+    {
+        return Ok(());
+    }
+    let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(target_post.topic_id)).await?
+    else {
+        return Ok(());
+    };
+    if topic.is_locked || !topic.is_approved || topic.deleted_at.is_some() {
+        return Ok(());
+    }
+
+    let raw_html = obj
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if raw_html.is_empty() {
+        return Ok(());
+    }
+    let safe_html = sanitize_html(raw_html);
+    let plain_text = strip_html_tags_plain(&safe_html);
+    if plain_text.trim().is_empty() {
+        return Ok(());
+    }
+
+    let handle_part = actor_uri
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("remote")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-' || *c == '.')
+        .take(32)
+        .collect::<String>();
+    let author_snapshot = format!("@{handle_part}@{remote_domain} (Fediverse)");
+    let moderate = FederationRepo::moderate_remote_replies(&state.pool).await?;
+    let is_approved = !moderate && block_policy != Some("silence");
+    let subject = format!("Re: {}", topic.title);
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(bw_db::error::DbError::from)?;
+    let post_id: i64 = sqlx::query_scalar(
+        "INSERT INTO posts (
+            topic_id, board_id, author_id, author_name_snapshot, subject,
+            body_raw, body_format, body_html_cache, render_version, is_approved, search_tsv
+         )
+         VALUES ($1, $2, NULL, $3, $4, $5, 'markdown', $6, 1, $7, to_tsvector('english', $5))
+         RETURNING id",
+    )
+    .bind(topic.id)
+    .bind(topic.board_id)
+    .bind(&author_snapshot)
+    .bind(&subject)
+    .bind(&plain_text)
+    .bind(&safe_html)
+    .bind(is_approved)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+
+    if is_approved {
+        sqlx::query(
+            "UPDATE topics
+             SET reply_count = reply_count + 1, last_post_id = $2, last_post_at = NOW()
+             WHERE id = $1",
+        )
+        .bind(topic.id)
+        .bind(post_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(bw_db::error::DbError::from)?;
+        sqlx::query(
+            "UPDATE boards
+             SET post_count = post_count + 1, last_post_id = $2, last_post_at = NOW()
+             WHERE id = $1",
+        )
+        .bind(topic.board_id)
+        .bind(post_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(bw_db::error::DbError::from)?;
+    }
+    tx.commit().await.map_err(bw_db::error::DbError::from)?;
+
+    FederationRepo::record_remote_post(
+        &state.pool,
+        activity_id,
+        actor_uri,
+        remote_domain,
+        PostId(post_id),
+    )
+    .await?;
+    Ok(())
+}
+
+fn extract_local_post_id_from_uri(uri: &str) -> Option<i64> {
+    let parsed = url::Url::parse(uri).ok()?;
+    let path = parsed.path().trim_end_matches('/');
+    let rest = path
+        .rsplit_once("/federation/posts/")
+        .or_else(|| path.rsplit_once("/posts/"))
+        .map(|(_, tail)| tail)?;
+    rest.parse::<i64>().ok().filter(|&id| id > 0)
+}
+
+fn strip_html_tags_plain(html: &str) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Enqueues outbound ActivityPub fanout jobs when a public post is created.
@@ -997,6 +1217,19 @@ pub async fn maybe_enqueue_ap_post_fanout(state: &AppState, board_id: BoardId, p
         }
     });
     for f in followers {
+        let host = url::Url::parse(&f.follower_inbox_uri)
+            .ok()
+            .and_then(|u| u.host_str().map(FederationRepo::normalize_domain))
+            .unwrap_or_default();
+        if FederationRepo::domain_block_policy(&state.pool, &host)
+            .await
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("suspend")
+        {
+            continue;
+        }
         let _ = JobsRepo::enqueue(
             &state.pool,
             "ap.deliver",
@@ -1025,6 +1258,16 @@ pub async fn deliver_ap_activity(
         return Ok(());
     }
     let parsed = url::Url::parse(inbox_url).map_err(|e| format!("invalid inbox url: {e}"))?;
+    if let Some(host) = parsed.host_str()
+        && FederationRepo::domain_block_policy(&state.pool, host)
+            .await
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("suspend")
+    {
+        return Ok(());
+    }
     validate_outbound_url(&parsed)
         .await
         .map_err(|e| format!("SSRF blocked inbox url: {e}"))?;
@@ -1093,4 +1336,210 @@ pub async fn deliver_ap_activity(
         return Err(format!("remote inbox returned HTTP {}", resp.status()));
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// 3. Admin Federation Defederation Blocklist & v1.3 Tags / @mention Suggest
+// ---------------------------------------------------------------------------
+
+pub async fn admin_federation_block_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Form(form): Form<DomainBlockForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    if !sess.identity.is_admin {
+        return Err(WebError::Forbidden(
+            "Administrator access required.".to_string(),
+        ));
+    }
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let rec = FederationRepo::block_domain(
+        &state.pool,
+        &form.domain,
+        form.policy.as_deref().unwrap_or("suspend"),
+        form.reason.as_deref().unwrap_or(""),
+        Some(sess.user.user_id()),
+    )
+    .await?;
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.federation.block_domain",
+        "ap_domain_block",
+        None,
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "domain": rec.domain, "policy": rec.policy }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/settings")).into_response())
+}
+
+pub async fn admin_federation_unblock_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Form(form): Form<DomainUnblockForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    if !sess.identity.is_admin {
+        return Err(WebError::Forbidden(
+            "Administrator access required.".to_string(),
+        ));
+    }
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    FederationRepo::unblock_domain(&state.pool, &form.domain).await?;
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.federation.unblock_domain",
+        "ap_domain_block",
+        None,
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "domain": form.domain }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/settings")).into_response())
+}
+
+/// RBAC-filtered Topic Tag discovery page (`GET /tags/{slug}`).
+pub async fn tag_topics_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Path(slug): Path<String>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let Some(tag) = TagRepo::find_by_slug(&state.pool, &slug).await? else {
+        return Err(WebError::NotFound("Tag not found".to_string()));
+    };
+    let topics =
+        TagRepo::list_topics_by_tag_rbac(&state.pool, tag.id, &ctx.allowed_boards, 50).await?;
+    let topics_vm: Vec<serde_json::Value> = topics
+        .into_iter()
+        .map(|t| {
+            serde_json::json!({
+                "id": t.topic_id,
+                "title": t.topic_title,
+                "url": state.urls.url_for(&resource_path("topics", t.topic_id, &t.topic_slug)),
+                "board_name": t.board_name,
+                "board_url": state.urls.url_for(&resource_path("boards", t.board_id, &t.board_slug)),
+                "author_name": t.author_name_snapshot,
+                "reply_count": t.reply_count,
+                "last_post_label": fmt_time(t.last_post_at).1,
+            })
+        })
+        .collect();
+
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/tag_view.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: format!("Tag: #{}", tag.name) },
+            "theme": theme,
+            "page_title": format!("Tag #{}", tag.name),
+            "csp_nonce": nonce.0,
+            "csrf_token": auth.session.as_ref().map_or("", |s| s.csrf_token.as_str()),
+            "viewer_authenticated": auth.session.is_some(),
+            "viewer_is_admin": auth.session.as_ref().is_some_and(|s| s.identity.is_admin),
+            "viewer_is_staff": auth.session.as_ref().is_some_and(|s| s.identity.is_staff || s.identity.is_admin),
+            "unread_badge": ctx.unread_badge,
+            "unread_pms_badge": ctx.unread_pms_badge,
+            "unread_notifs_badge": ctx.unread_notifs_badge,
+            "tag": tag,
+            "topics": topics_vm,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+/// Topic OP or board moderator updates optional freeform tags (`POST /topics/{id}/tags`).
+pub async fn topic_tags_update_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(topic_id): Path<i64>,
+    Form(form): Form<TopicTagsForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(topic_id)).await? else {
+        return Err(WebError::NotFound("Topic not found".to_string()));
+    };
+    let is_op = topic.author_id == Some(sess.user.id);
+    let is_mod = eval.can_moderate_board(&sess.identity, BoardId(topic.board_id));
+    if !is_op && !is_mod {
+        return Err(WebError::Forbidden(
+            "Only the topic author or a moderator can update tags.".to_string(),
+        ));
+    }
+    TagRepo::sync_topic_tags(&state.pool, TopicId(topic.id), &form.tags).await?;
+    Ok(Redirect::to(
+        &state
+            .urls
+            .url_for(&resource_path("topics", topic.id, &topic.slug)),
+    )
+    .into_response())
+}
+
+/// Authenticated `@mention` autocomplete JSON endpoint (`GET /api/users/suggest?q=...`).
+pub async fn user_mention_suggest_get(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Query(q): Query<UserSuggestQuery>,
+) -> Result<Response, WebError> {
+    if auth.session.is_none() {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    }
+    let prefix =
+        q.q.as_deref()
+            .map(str::trim)
+            .unwrap_or("")
+            .trim_start_matches('@')
+            .to_ascii_lowercase();
+    if prefix.is_empty() || prefix.len() > 32 {
+        return Ok(Json(serde_json::json!({ "users": [] })).into_response());
+    }
+    let like_pat = format!("{prefix}%");
+    let rows: Vec<(String, String)> = sqlx::query_as(
+        "SELECT username, display_name
+         FROM users
+         WHERE status = 'active'
+           AND (lower(username) LIKE $1 OR lower(display_name) LIKE $1)
+         ORDER BY post_count DESC, username ASC
+         LIMIT 8",
+    )
+    .bind(&like_pat)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+
+    let users: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|(u, d)| serde_json::json!({ "username": u, "display_name": d }))
+        .collect();
+    Ok(Json(serde_json::json!({ "users": users })).into_response())
 }

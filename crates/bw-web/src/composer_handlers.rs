@@ -19,6 +19,7 @@ use bw_db::media::{MediaRepo, NewAttachmentInput};
 use bw_db::polls::{NewPollInput, PollRepo};
 use bw_db::rbac::RbacRepo;
 use bw_db::social::{NotificationRepo, PrefixRepo, WatchRepo};
+use bw_db::tags::TagRepo;
 use bw_db::users::UserRepo;
 use bw_db::wave2::ProbationPolicy;
 use chrono::Utc;
@@ -43,6 +44,7 @@ pub struct NewTopicForm {
     _csrf: Option<String>,
     title: String,
     prefix_id: Option<String>,
+    tags: Option<String>,
     body_raw: String,
     body_format: Option<String>,
     attachment_ids: Option<String>,
@@ -286,6 +288,11 @@ pub async fn new_topic_post(
     .await?;
     MediaRepo::delete_draft(&state.pool, sess.user.user_id(), Some(bid), None).await?;
     apply_embeds_plugin_to_post(&state, first_post.id, &first_post.body_html_cache).await;
+    if let Some(ref raw_tags) = form.tags
+        && !raw_tags.trim().is_empty()
+    {
+        let _ = TagRepo::sync_topic_tags(&state.pool, TopicId(topic.id), raw_tags).await;
+    }
     let _ = BacklinkRepo::sync_for_post(
         &state.pool,
         PostId(first_post.id),

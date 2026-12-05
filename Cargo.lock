@@ -410,6 +410,7 @@ dependencies = [
  "bw-core",
  "bw-db",
  "bw-import",
+ "bw-import-mybb",
  "bw-import-phpbb",
  "bw-import-smf",
  "bw-plugins",
@@ -496,6 +497,24 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "bw-import-mybb"
+version = "0.1.0"
+dependencies = [
+ "bw-bbcode",
+ "bw-core",
+ "bw-db",
+ "bw-import",
+ "chrono",
+ "serde",
+ "serde_json",
  "sqlx",
  "tempfile",
  "thiserror 2.0.21",

@@ -46,10 +46,12 @@ use crate::composer_handlers::{
     edit_post_post, new_topic_get, new_topic_post, post_revisions_get, reply_get, reply_post,
 };
 use crate::ecosystem_handlers::{
-    admin_registry_config_post, admin_registry_install_post, federation_board_actor_get,
-    federation_board_followers_get, federation_board_inbox_post, federation_board_outbox_get,
-    federation_post_object_get, federation_site_actor_get, federation_site_inbox_post,
-    nodeinfo_v21_get, nodeinfo_well_known_get, webfinger_get,
+    admin_federation_block_post, admin_federation_unblock_post, admin_registry_config_post,
+    admin_registry_install_post, federation_board_actor_get, federation_board_followers_get,
+    federation_board_inbox_post, federation_board_outbox_get, federation_post_object_get,
+    federation_site_actor_get, federation_site_inbox_post, nodeinfo_v21_get,
+    nodeinfo_well_known_get, tag_topics_get, topic_tags_update_post, user_mention_suggest_get,
+    webfinger_get,
 };
 use crate::error::WebError;
 use crate::feed_handlers::{board_feed_get, global_feed_get, topic_feed_get};
@@ -113,6 +115,8 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/topics/{topic_id}/solution", post(topic_solution_post))
         .route("/topics/{topic_id}/slow-mode", post(topic_slow_mode_post))
+        .route("/topics/{topic_id}/tags", post(topic_tags_update_post))
+        .route("/tags/{slug}", get(tag_topics_get))
         .route("/posts/{post_id}", get(post_permalink_get))
         .route(
             "/posts/{post_id}/edit",
@@ -255,6 +259,11 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/settings",
             get(admin_settings_get).post(admin_settings_post),
         )
+        .route("/admin/federation/block", post(admin_federation_block_post))
+        .route(
+            "/admin/federation/unblock",
+            post(admin_federation_unblock_post),
+        )
         .route("/admin/boards", get(admin_boards_get))
         .route("/admin/categories", post(admin_create_category_post))
         .route("/admin/boards/create", post(admin_create_board_post))
@@ -338,6 +347,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/plugins/reactions/toggle", post(reaction_toggle_post))
         .route("/events/stream", get(sse_events_get))
         .route("/api/palette", get(command_palette_api_get))
+        .route("/api/users/suggest", get(user_mention_suggest_get))
         .route("/.well-known/webfinger", get(webfinger_get))
         .route("/.well-known/nodeinfo", get(nodeinfo_well_known_get))
         .route("/federation/nodeinfo/2.1", get(nodeinfo_v21_get))

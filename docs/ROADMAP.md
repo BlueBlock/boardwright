@@ -104,6 +104,11 @@ Detailed specification in [docs/specs/V1_2_ECOSYSTEM.md](specs/V1_2_ECOSYSTEM.md
 - **Opt-In ActivityPub Federation Bridge:** WebFinger (`/.well-known/webfinger`), NodeInfo 2.1 (`/.well-known/nodeinfo`), per-board `Group` & site `Application` Actors (P-256 SPKI PEM encrypted at rest with `v2:` Dual-AEAD Cascade + ML-DSA-87 PQ `assertionMethod`), public outbox & `Note` objects, SHA-256 `Digest` + HTTP `Signature` inbox (`Follow`/`Undo`), async `"ap.deliver"` worker fanout, strictly disabled by default and hard-blocked in Private Forum Mode or restricted boards.
 - **Clean-Room `bw-import-phpbb` Adapter:** Read-only phpBB 3.x MySQL auditor (`boardwright audit phpbb`), clean-room phpBB 3.2/3.3 s9e XML & 3.0/3.1 UID BBCode normalizer, `$argon2id$` / `$2y$` password mapping, and `bw-import` IR migration loader (`boardwright import phpbb`).
 
-### Future Ecosystem (`v1.3+`)
-- Additional community importer adapters (`bw-import-mybb`, `bw-import-discourse`).
-- Federated remote replies & moderation defederation domain blocklists.
+### Phase 7 (`v1.3` — Federation Safety, MyBB Importer, Tags & `@mention` Autocomplete) — Complete
+- **ActivityPub Defederation & Remote Replies:** Domain blocklist (`ap_domain_blocks`, `suspend`/`silence` with subdomain matching and immediate follower purge), opt-in moderated federated `Create(Note)` remote replies (`ap_remote_posts` idempotency, `ammonia` HTML sanitization, strict private-board ignore), and `/admin/settings` management UI.
+- **Clean-Room `bw-import-mybb` Adapter:** Read-only MyBB 1.8 MySQL auditor (`boardwright audit mybb`), MyCode quote normalizer, and `bw-import` IR migration loader (`boardwright import mybb`).
+- **Optional Topic Tags & `@mention` Autocomplete:** Up to 5 optional tags per topic (`topic_tags`, `topic_tag_links`, RBAC-filtered `GET /tags/{slug}`), plus authenticated `GET /api/users/suggest` progressive-enhancement `@mention` dropdown in composers.
+
+### Future Ecosystem (`v1.4+`)
+- Additional community importer adapters (e.g., `bw-import-discourse`, `bw-import-xenforo`).
+- Optional search engine adapter (`Tantivy` / `Meilisearch`) for multi-million-post deployments.

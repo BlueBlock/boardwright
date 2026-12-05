@@ -1,0 +1,26 @@
+[package]
+name = "bw-import-mybb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Clean-room MyBB 1.8 read-only auditor and MySQL-to-Boardwright migration adapter"
+
+[lints]
+workspace = true
+
+[dependencies]
+bw-bbcode = { path = "../bw-bbcode" }
+bw-core = { path = "../bw-core" }
+bw-import = { path = "../bw-import" }
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["mysql"] }
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+bw-db = { path = "../bw-db" }
+tempfile = "3"
+tokio.workspace = true

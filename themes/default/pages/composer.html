@@ -34,6 +34,10 @@
         <span>Topic Title</span><br>
         <input type="text" name="title" required value="{{ title_val }}" style="width: 100%; padding: 8px;">
       </label>
+      <label>
+        <span>Tags (optional, comma-separated, up to 5)</span><br>
+        <input type="text" name="tags" placeholder="e.g. rust, homelab, guide" style="width: 100%; padding: 6px 8px;">
+      </label>
       {% elif show_subject -%}
       <label>
         <span>Subject (optional)</span><br>

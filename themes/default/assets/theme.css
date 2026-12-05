@@ -1505,3 +1505,51 @@ a:hover {
 .bw-live-banner[hidden] {
   display: none;
 }
+
+.bw-tag-pill {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  border: 1px solid var(--bw-border-subtle);
+  background: var(--bw-bg-subtle);
+  color: var(--bw-text-secondary);
+  text-decoration: none;
+}
+
+.bw-tag-pill:hover {
+  border-color: var(--bw-accent);
+  color: var(--bw-accent);
+}
+
+.bw-mention-menu {
+  position: absolute;
+  z-index: 950;
+  min-width: 210px;
+  background: var(--bw-bg-surface);
+  border: 1px solid var(--bw-border-strong);
+  border-radius: var(--bw-radius-sm);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  display: grid;
+  padding: 4px;
+}
+
+.bw-mention-menu[hidden] {
+  display: none;
+}
+
+.bw-mention-item {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: var(--bw-text-primary);
+  padding: 5px 8px;
+  border-radius: var(--bw-radius-sm);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.bw-mention-item:hover {
+  background: var(--bw-accent-soft);
+}

@@ -1,0 +1,40 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Tag: #{{ tag.name }}</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h1 style="margin: 0 0 12px 0; font-size: 1.15rem;">Topics tagged <code>#{{ tag.slug }}</code></h1>
+  {% if topics | length == 0 -%}
+    <p>No visible topics carry this tag yet.</p>
+  {% else -%}
+    <table class="bw-table">
+      <thead>
+        <tr>
+          <th>Topic</th>
+          <th>Board</th>
+          <th>Replies</th>
+          <th>Last Post</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in topics -%}
+        <tr>
+          <td>
+            <a href="{{ t.url }}"><strong>{{ t.title }}</strong></a>
+            <div style="font-size: 0.82rem; opacity: 0.75;">by {{ t.author_name }}</div>
+          </td>
+          <td><a href="{{ t.board_url }}">{{ t.board_name }}</a></td>
+          <td>{{ t.reply_count }}</td>
+          <td>{{ t.last_post_label }}</td>
+        </tr>
+        {% endfor -%}
+      </tbody>
+    </table>
+  {% endif -%}
+</section>
+{% endblock %}

@@ -16,6 +16,7 @@ use bw_db::seed::{SeedConfig, seed_synthetic_forum};
 use bw_db::settings::SettingsRepo;
 use bw_db::users::{NewUserInput, UserRepo};
 use bw_import::verify::verify_import;
+use bw_import_mybb::{AuditMybbConfig, ImportMybbConfig, audit_mybb, import_mybb};
 use bw_import_phpbb::{AuditPhpbbConfig, ImportPhpbbConfig, audit_phpbb, import_phpbb};
 use bw_import_smf::SmfError;
 use bw_import_smf::audit::{AuditSmfConfig, audit_smf};
@@ -171,6 +172,24 @@ enum AuditCommand {
         #[arg(long)]
         output_json: Option<PathBuf>,
     },
+    /// Inspect a MyBB 1.8 MySQL/MariaDB database strictly read-only
+    Mybb {
+        /// MySQL/MariaDB connection string (or env BW_MYBB_MYSQL_URL)
+        #[arg(long, env = "BW_MYBB_MYSQL_URL")]
+        mysql_url: String,
+        /// MyBB table prefix
+        #[arg(long, default_value = "mybb_")]
+        prefix: String,
+        /// Optional path to MyBB `uploads/` attachment folder
+        #[arg(long)]
+        uploads_dir: Option<PathBuf>,
+        /// Write Markdown audit report to FILE (or '-' for stdout)
+        #[arg(long)]
+        output_md: Option<PathBuf>,
+        /// Write machine-readable JSON report to FILE (or '-' for stdout)
+        #[arg(long)]
+        output_json: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -228,6 +247,27 @@ enum ImportCommand {
         /// Optional path to phpBB `files/` attachment folder
         #[arg(long)]
         files_dir: Option<PathBuf>,
+        /// Boardwright local attachment/blob storage directory
+        #[arg(long, default_value = "./data")]
+        data_dir: PathBuf,
+        /// Validate, check collisions, and count records without modifying PostgreSQL
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
+    /// Migrate a MyBB 1.8 MySQL/MariaDB database into Boardwright PostgreSQL
+    Mybb {
+        /// Source MySQL/MariaDB connection string (or env BW_MYBB_MYSQL_URL)
+        #[arg(long, env = "BW_MYBB_MYSQL_URL")]
+        mysql_url: String,
+        /// Target PostgreSQL connection URL (or env DATABASE_URL)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// MyBB table prefix
+        #[arg(long, default_value = "mybb_")]
+        prefix: String,
+        /// Optional path to MyBB `uploads/` attachment folder
+        #[arg(long)]
+        uploads_dir: Option<PathBuf>,
         /// Boardwright local attachment/blob storage directory
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
@@ -705,6 +745,84 @@ async fn run() -> Result<(), RunError> {
                     mysql_url,
                     prefix,
                     files_dir,
+                    dry_run,
+                },
+                &pg_pool,
+                &blob_store,
+            )
+            .await
+            .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summary).map_err(anyhow::Error::from)?
+            );
+        }
+        Some(Command::Audit {
+            source:
+                AuditCommand::Mybb {
+                    mysql_url,
+                    prefix,
+                    uploads_dir,
+                    output_md,
+                    output_json,
+                },
+        }) => {
+            eprintln!(
+                "Auditing MyBB database at {}...",
+                mask_dsn_password(&mysql_url)
+            );
+            let report = audit_mybb(&AuditMybbConfig {
+                mysql_url,
+                prefix,
+                uploads_dir,
+            })
+            .await
+            .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+
+            let md = report.to_markdown();
+            if let Some(ref md_path) = output_md {
+                if md_path.as_os_str() == "-" {
+                    println!("{md}");
+                } else {
+                    std::fs::write(md_path, &md).map_err(anyhow::Error::from)?;
+                }
+            } else if output_json.is_none() {
+                println!("{md}");
+            }
+            if let Some(ref json_path) = output_json {
+                let json_str =
+                    serde_json::to_string_pretty(&report).map_err(anyhow::Error::from)?;
+                if json_path.as_os_str() == "-" {
+                    println!("{json_str}");
+                } else {
+                    std::fs::write(json_path, json_str).map_err(anyhow::Error::from)?;
+                }
+            }
+        }
+        Some(Command::Import {
+            target:
+                ImportCommand::Mybb {
+                    mysql_url,
+                    database_url,
+                    prefix,
+                    uploads_dir,
+                    data_dir,
+                    dry_run,
+                },
+        }) => {
+            let pg_pool = connect_pool(&database_url, 12).await?;
+            if !dry_run {
+                run_migrations(&pg_pool).await?;
+                let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
+                run_plugin_migrations(&pg_pool, &plugin_reg).await?;
+                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
+            }
+            let blob_store = LocalBlobStore::new(data_dir);
+            let summary = import_mybb(
+                &ImportMybbConfig {
+                    mysql_url,
+                    prefix,
+                    uploads_dir,
                     dry_run,
                 },
                 &pg_pool,

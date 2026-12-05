@@ -22,6 +22,11 @@
       {% if topic.is_deleted %}{{ ui.badge("Soft-Deleted", "warn") }}{% endif %}
       {% if not topic.is_approved %}{{ ui.badge("Unapproved", "warn") }}{% endif %}
       <span>Started by {{ topic.author_name }} &middot; {{ topic.view_count }} views</span>
+      {% if topic_tags and topic_tags | length > 0 -%}
+        {% for tg in topic_tags -%}
+          <a class="bw-tag-pill" href="{{ tg.url }}">#{{ tg.slug }}</a>
+        {% endfor -%}
+      {% endif -%}
     </div>
     <div class="bw-toolbar-group">
       {% if viewer_authenticated -%}

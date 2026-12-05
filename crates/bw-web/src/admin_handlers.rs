@@ -103,6 +103,8 @@ pub struct AdminSettingsForm {
     pub probation_block_links: Option<String>,
     pub federation_settings_present: Option<String>,
     pub federation_enabled: Option<String>,
+    pub federation_allow_remote_replies: Option<String>,
+    pub federation_moderate_remote_replies: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -385,7 +387,10 @@ pub async fn admin_settings_get(
 
     let probation = ProbationPolicy::load(&state.pool).await?;
     let federation_enabled = FederationRepo::is_enabled(&state.pool).await?;
+    let federation_allow_remote = FederationRepo::allow_remote_replies(&state.pool).await?;
+    let federation_moderate_remote = FederationRepo::moderate_remote_replies(&state.pool).await?;
     let federation_followers = FederationRepo::count_followers(&state.pool, None).await?;
+    let federation_blocks = FederationRepo::list_domain_blocks(&state.pool).await?;
     let tid = theme.id.clone();
     let html = state.themes.load().render(
         &tid,
@@ -407,7 +412,10 @@ pub async fn admin_settings_get(
             },
             "federation": {
                 "enabled": federation_enabled,
+                "allow_remote_replies": federation_allow_remote,
+                "moderate_remote_replies": federation_moderate_remote,
                 "followers": federation_followers,
+                "domain_blocks": federation_blocks,
             },
         }),
     )?;
@@ -517,6 +525,20 @@ pub async fn admin_settings_post(
             &state.pool,
             "federation.enabled",
             serde_json::json!(form.federation_enabled.is_some()),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "federation.allow_remote_replies",
+            serde_json::json!(form.federation_allow_remote_replies.is_some()),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "federation.moderate_remote_replies",
+            serde_json::json!(form.federation_moderate_remote_replies.is_some()),
             uid,
         )
         .await?;
