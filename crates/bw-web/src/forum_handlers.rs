@@ -11,6 +11,7 @@ use bw_core::read_state::{
     effective_read_post_id, is_topic_unread, rollup_board_unread, should_advance_topic_read,
 };
 use bw_core::types::{BoardId, PostId, TopicId, UserId};
+use bw_db::beyond::{BacklinkRepo, SlowModeRepo, SolutionRepo, ThreadmarkRepo};
 use bw_db::forum::{BoardRecord, ForumRepo};
 use bw_db::media::MediaRepo;
 use bw_db::moderation::ModRepo;
@@ -21,6 +22,8 @@ use bw_db::read_state::ReadStateRepo;
 use bw_db::settings::SiteSettings;
 use bw_db::social::{IgnoreRepo, NotificationRepo, PrefixRepo, TopicWatchMode, WatchRepo};
 use bw_db::users::UserRepo;
+use bw_db::wave2::StaffNoteRepo;
+use bw_plugins::reactions::ReactionsRepo;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +111,15 @@ pub struct PaginationMeta {
 #[derive(Debug, Deserialize)]
 pub struct PageQuery {
     pub page: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TopicViewQuery {
+    pub page: Option<String>,
+    pub reader: Option<String>,
+    pub gallery: Option<String>,
+    pub author: Option<String>,
+    pub q: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -477,6 +489,7 @@ struct TopicRowVm {
     is_sticky: bool,
     is_locked: bool,
     is_unread: bool,
+    is_solved: bool,
     prefix_name: Option<String>,
     prefix_color: Option<String>,
     prefix_url: Option<String>,
@@ -640,6 +653,14 @@ pub async fn board_view_get(
         })
         .collect();
 
+    let (enable_solutions, solved_set) = {
+        let tids_i64: Vec<i64> = topics.iter().map(|t| t.id).collect();
+        tokio::try_join!(
+            SolutionRepo::board_solutions_enabled(&state.pool, board_id),
+            SolutionRepo::solved_topic_ids(&state.pool, &tids_i64),
+        )?
+    };
+
     let mut max_last_post_id = 0i64;
     let mut topic_vms = Vec::with_capacity(topics.len());
     for t in topics {
@@ -677,6 +698,7 @@ pub async fn board_view_get(
             is_sticky: t.is_sticky,
             is_locked: t.is_locked,
             is_unread,
+            is_solved: solved_set.contains(&t.id),
             prefix_name,
             prefix_color,
             prefix_url,
@@ -719,6 +741,7 @@ pub async fn board_view_get(
                 "name": board.name,
                 "description": board.description,
                 "max_last_post_id": max_last_post_id,
+                "enable_solutions": enable_solutions,
             },
             "board_base_url": board_base_url,
             "prefixes": prefixes_vm,
@@ -743,7 +766,7 @@ pub async fn topic_view_get(
     Extension(nonce): Extension<CspNonce>,
     Extension(auth): Extension<AuthContext>,
     Path(id_and_slug): Path<String>,
-    Query(q): Query<PageQuery>,
+    Query(q): Query<TopicViewQuery>,
 ) -> Result<Response, WebError> {
     let Some((raw_id, supplied_slug)) = parse_id_and_slug(&id_and_slug) else {
         return Err(WebError::NotFound("Topic not found".to_string()));
@@ -803,7 +826,32 @@ pub async fn topic_view_get(
         return Ok(redir);
     }
 
-    let total_posts = if can_see_hidden_topic {
+    let reader_mode = matches!(q.reader.as_deref(), Some("1" | "true" | "yes"));
+    let gallery_mode = matches!(q.gallery.as_deref(), Some("1" | "true" | "yes"));
+    let author_filter = q
+        .author
+        .as_deref()
+        .and_then(|raw| raw.trim().parse::<i64>().ok())
+        .filter(|&id| id > 0)
+        .map(UserId);
+    let search_q =
+        q.q.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+    let has_post_filter = reader_mode || author_filter.is_some() || search_q.is_some();
+
+    let total_posts = if has_post_filter {
+        ForumRepo::count_topic_posts_filtered(
+            &state.pool,
+            topic_id,
+            reader_mode,
+            author_filter,
+            search_q.as_deref(),
+            &ctx.settings.search_ts_config,
+        )
+        .await?
+    } else if can_see_hidden_topic {
         ModRepo::count_topic_posts_all(&state.pool, topic_id).await?
     } else {
         i64::from(topic.reply_count.max(0)) + 1
@@ -812,7 +860,7 @@ pub async fn topic_view_get(
         .urls
         .url_for(&resource_path("topics", topic.id, &topic.slug));
     let pagination = build_pagination_meta(
-        topic_base_url,
+        topic_base_url.clone(),
         req_page,
         total_posts,
         ctx.settings.posts_per_page,
@@ -821,7 +869,19 @@ pub async fn topic_view_get(
     let per_page = i64::from(ctx.settings.posts_per_page);
     let (board_opt, posts) =
         tokio::try_join!(ForumRepo::get_board(&state.pool, board_id), async {
-            if can_see_hidden_topic {
+            if has_post_filter {
+                ForumRepo::list_topic_posts_filtered(
+                    &state.pool,
+                    topic_id,
+                    reader_mode,
+                    author_filter,
+                    search_q.as_deref(),
+                    &ctx.settings.search_ts_config,
+                    per_page,
+                    offset,
+                )
+                .await
+            } else if can_see_hidden_topic {
                 ModRepo::list_topic_posts_for_mod(&state.pool, topic_id, per_page, offset).await
             } else {
                 ForumRepo::list_topic_posts_with_authors(&state.pool, topic_id, per_page, offset)
@@ -1000,6 +1060,147 @@ pub async fn topic_view_get(
         (false, HashSet::new())
     };
 
+    let (
+        threadmarks,
+        backlinks,
+        enable_solutions,
+        solution_post_id,
+        slow_mode_seconds,
+        gallery_items,
+        reply_draft,
+    ) = tokio::try_join!(
+        ThreadmarkRepo::list_for_topic(&state.pool, topic_id),
+        BacklinkRepo::list_for_topic_rbac(&state.pool, topic_id, &ctx.allowed_boards),
+        SolutionRepo::board_solutions_enabled(&state.pool, board_id),
+        SolutionRepo::get_topic_solution_post_id(&state.pool, topic_id),
+        SlowModeRepo::get_topic_slow_mode(&state.pool, topic_id),
+        async {
+            if gallery_mode {
+                ThreadmarkRepo::list_topic_gallery(&state.pool, topic_id).await
+            } else {
+                Ok(Vec::new())
+            }
+        },
+        async {
+            if let Some(ref sess) = auth.session {
+                MediaRepo::get_draft(&state.pool, sess.user.user_id(), None, Some(topic_id)).await
+            } else {
+                Ok(None)
+            }
+        },
+    )?;
+
+    let is_topic_op = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| topic.author_id == Some(s.user.id));
+    let is_board_mod = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| eval.can_moderate_board(&s.identity, board_id));
+    let can_manage_threadmarks = is_topic_op || is_board_mod;
+    let can_mark_solution = enable_solutions && (is_topic_op || is_board_mod);
+
+    let threadmark_map: HashMap<i64, (String, String)> = threadmarks
+        .iter()
+        .map(|tm| (tm.post_id, (tm.label.clone(), tm.category.clone())))
+        .collect();
+    let threadmarks_vm: Vec<serde_json::Value> = threadmarks
+        .iter()
+        .map(|tm| {
+            serde_json::json!({
+                "post_id": tm.post_id,
+                "label": tm.label,
+                "category": tm.category,
+                "url": state.urls.url_for(&format!("/posts/{}", tm.post_id)),
+            })
+        })
+        .collect();
+    let backlinks_vm: Vec<serde_json::Value> = backlinks
+        .into_iter()
+        .map(|bl| {
+            serde_json::json!({
+                "source_post_id": bl.source_post_id,
+                "source_topic_title": bl.source_topic_title,
+                "source_board_name": bl.source_board_name,
+                "author_name": bl.author_name,
+                "url": state.urls.url_for(&format!("/posts/{}", bl.source_post_id)),
+            })
+        })
+        .collect();
+    let gallery_vm: Vec<serde_json::Value> = gallery_items
+        .into_iter()
+        .map(|g| {
+            let is_image = g.mime_type.starts_with("image/") && g.mime_type != "image/svg+xml";
+            serde_json::json!({
+                "attachment_id": g.attachment_id,
+                "post_id": g.post_id,
+                "filename": g.filename,
+                "mime_type": g.mime_type,
+                "is_image": is_image,
+                "size_label": human_size(g.size_bytes),
+                "author_name": g.author_name,
+                "url": state.urls.url_for(&format!("/attachments/{}/{}", g.attachment_id, slugify(&g.filename))),
+                "post_url": state.urls.url_for(&format!("/posts/{}", g.post_id)),
+            })
+        })
+        .collect();
+    let solution_banner = if let Some(spid) = solution_post_id {
+        if let Some(sp) = ForumRepo::get_post(&state.pool, PostId(spid)).await? {
+            let excerpt: String = sp
+                .body_raw
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(260)
+                .collect();
+            Some(serde_json::json!({
+                "post_id": sp.id,
+                "author_name": sp.author_name_snapshot,
+                "excerpt": excerpt,
+                "url": state.urls.url_for(&format!("/posts/{}", sp.id)),
+            }))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let reactions_enabled = state.is_plugin_enabled("reactions").await;
+    let reactions_map = if reactions_enabled {
+        ReactionsRepo::summaries_for_posts(
+            &state.pool,
+            &post_ids,
+            auth.session.as_ref().map(|s| s.user.user_id()),
+        )
+        .await?
+    } else {
+        HashMap::new()
+    };
+
+    let viewer_is_staff_topic = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| s.identity.is_staff || s.identity.is_admin);
+    let topic_staff_notes_vm: Vec<serde_json::Value> = if viewer_is_staff_topic {
+        StaffNoteRepo::list_for_target(&state.pool, "topic", topic.id)
+            .await?
+            .into_iter()
+            .map(|n| {
+                serde_json::json!({
+                    "id": n.id,
+                    "author_name": n.author_name_snapshot,
+                    "body": n.body,
+                    "created_label": fmt_time(n.created_at).1,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let mut post_vms = Vec::with_capacity(posts.len());
     for (idx, p) in posts.into_iter().enumerate() {
         let ordinal = offset + i64::try_from(idx).unwrap_or(0) + 1;
@@ -1070,6 +1271,13 @@ pub async fn topic_view_get(
             "can_report": can_report_post,
             "can_bookmark": can_bookmark,
             "bookmarked": bookmarked_set.contains(&PostId(p.id)),
+            "reactions": reactions_map.get(&PostId(p.id)).cloned().unwrap_or_default(),
+            "is_solution": solution_post_id == Some(p.id),
+            "can_mark_solution": can_mark_solution,
+            "threadmark_label": threadmark_map.get(&p.id).map(|(l, _)| l.as_str()),
+            "threadmark_category": threadmark_map.get(&p.id).map(|(_, c)| c.as_str()),
+            "can_threadmark": can_manage_threadmarks,
+            "author_id": p.author_id,
             "author_name": p.author_name_snapshot,
             "author_url": p.author_id.map(|uid| state.urls.url_for(&resource_path("users", uid, ""))),
             "author_group": p.author_group_name,
@@ -1232,6 +1440,8 @@ pub async fn topic_view_get(
             "topic": {
                 "id": topic.id,
                 "title": topic.title,
+                "base_url": topic_base_url,
+                "author_id": topic.author_id,
                 "prefix_name": topic_prefix_name,
                 "author_name": topic.author_name_snapshot,
                 "is_sticky": topic.is_sticky,
@@ -1239,7 +1449,23 @@ pub async fn topic_view_get(
                 "is_deleted": topic.deleted_at.is_some(),
                 "is_approved": topic.is_approved,
                 "view_count": topic.view_count,
+                "slow_mode_seconds": slow_mode_seconds,
+                "enable_solutions": enable_solutions,
+                "solution_post_id": solution_post_id,
             },
+            "threadmarks": threadmarks_vm,
+            "backlinks": backlinks_vm,
+            "gallery_items": gallery_vm,
+            "solution_banner": solution_banner,
+            "reader_mode": reader_mode,
+            "gallery_mode": gallery_mode,
+            "author_filter": author_filter.map(|u| u.0),
+            "topic_search_q": search_q.unwrap_or_default(),
+            "can_manage_threadmarks": can_manage_threadmarks,
+            "can_mark_solution": can_mark_solution,
+            "reactions_enabled": reactions_enabled,
+            "staff_notes": topic_staff_notes_vm,
+            "quick_reply_draft": reply_draft.map(|d| d.body_raw).unwrap_or_default(),
             "mod_tools": {
                 "show": show_mod_tools,
                 "can_lock": can_mod_lock,
@@ -1681,6 +1907,27 @@ pub async fn profile_get(
         Vec::new()
     };
 
+    let viewer_is_staff = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| s.identity.is_staff || s.identity.is_admin);
+    let user_staff_notes_vm: Vec<serde_json::Value> = if viewer_is_staff {
+        StaffNoteRepo::list_for_target(&state.pool, "user", target.id)
+            .await?
+            .into_iter()
+            .map(|n| {
+                serde_json::json!({
+                    "id": n.id,
+                    "author_name": n.author_name_snapshot,
+                    "body": n.body,
+                    "created_label": fmt_time(n.created_at).1,
+                })
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let can_pm = !is_owner && auth.session.is_some() && eval.can_global(viewer, "pm.use");
     let profile_base_url = state
         .urls
@@ -1703,6 +1950,8 @@ pub async fn profile_get(
             "csrf_token": auth.session.as_ref().map_or("", |s| s.csrf_token.as_str()),
             "viewer_authenticated": auth.session.is_some(),
             "viewer_is_admin": auth.session.as_ref().is_some_and(|s| s.identity.is_admin),
+            "viewer_is_staff": viewer_is_staff,
+            "staff_notes": user_staff_notes_vm,
             "unread_badge": ctx.unread_badge,
             "tab": tab,
             "show_bookmarks_tab": show_bookmarks_tab,

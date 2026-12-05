@@ -93,4 +93,46 @@
     </tbody>
   </table>
 </section>
+
+<section class="bw-panel" style="padding: 16px; margin-top: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Signed Community Plugin Registry (PQ ML-DSA-87 / SLH-DSA-256f)</h2>
+  <p class="bw-text-muted" style="margin-top: 0;">Point to any static HTTPS or local PQ-signed <code>index.json</code> catalog. Installed plugins remain disabled until you explicitly review capabilities and click <strong>Enable &amp; Pin</strong> above.</p>
+  <form method="post" action="{{ url_for('/admin/plugins/registry/config') }}" style="display: grid; gap: 8px; max-width: 640px; margin-bottom: 14px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Registry Index URL
+      <input type="text" name="registry_url" value="{{ registry.url | default('') }}" placeholder="https://plugins.example.com/index.json" style="width: 100%; padding: 6px;">
+    </label>
+    <label>Pinned Trusted PQ Public Keys (one per line: <code>mldsa87:&lt;hex&gt;</code> or <code>slhdsa256f:&lt;hex&gt;</code>)
+      <textarea name="trusted_keys" rows="3" style="width: 100%; padding: 6px; font-family: monospace; font-size: 0.82rem;">{{ registry.trusted_keys_text | default('') }}</textarea>
+    </label>
+    <div><button class="bw-btn bw-btn--sm" type="submit">Save Registry Settings</button></div>
+  </form>
+
+  {% if registry and registry.error -%}
+    <div class="bw-alert bw-alert--warn" style="margin-bottom: 10px;">{{ registry.error }}</div>
+  {% elif registry and registry.name -%}
+    <p style="margin: 0 0 8px 0;"><strong>{{ registry.name }}</strong> &middot; <span class="bw-plugin-badge bw-plugin-badge--verified">Verified: {{ registry.verified_algorithms }}</span></p>
+    <table class="bw-table">
+      <thead><tr><th>Plugin</th><th>Capabilities</th><th>Digest (SHA-512)</th><th>Install</th></tr></thead>
+      <tbody>
+        {% for rp in registry.plugins -%}
+        <tr>
+          <td><strong>{{ rp.name }}</strong> (<code>{{ rp.id }}</code> v{{ rp.version }})<br><span class="bw-text-muted">{{ rp.description }}</span></td>
+          <td><code>{{ rp.capabilities | join(", ") }}</code></td>
+          <td><code style="font-size: 0.75rem;">{{ rp.bwp_sha512[:16] }}&hellip;</code></td>
+          <td>
+            <form method="post" action="{{ url_for('/admin/plugins/registry/install') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="plugin_id" value="{{ rp.id }}">
+              <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Verify &amp; Install</button>
+            </form>
+          </td>
+        </tr>
+        {% else -%}
+        <tr><td colspan="4" class="bw-text-muted">No plugins listed in this registry.</td></tr>
+        {% endfor -%}
+      </tbody>
+    </table>
+  {% endif -%}
+</section>
 {% endblock %}

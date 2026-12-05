@@ -54,6 +54,19 @@
         <option value="recycle_bin"{% if settings.deletion_mode == 'recycle_bin' %} selected{% endif %}>Move to Recycle Bin</option>
       </select>
     </label>
+    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">New-Member Probation (Anti-Spam)</legend>
+      <label>Probation Post Threshold (0 = off; members graduate automatically once post count reaches threshold)
+        <input type="number" name="probation_post_threshold" value="{{ probation.post_threshold | default(0) }}" min="0" max="100" style="padding: 6px; width: 90px;">
+      </label>
+      <label><input type="checkbox" name="probation_block_links" value="1"{% if probation.links_only %} checked{% endif %}> Hold only posts containing external links during probation (uncheck to hold all posts)</label>
+    </fieldset>
+    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">ActivityPub Federation Bridge (Opt-In)</legend>
+      <input type="hidden" name="federation_settings_present" value="1">
+      <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub federation for guest-readable public boards (automatically blocked in Private Forum Mode)</label>
+      <small style="opacity: 0.8;">Active remote followers: {{ federation.followers | default(0) }} &middot; Discovery: <code>/.well-known/webfinger</code> &amp; <code>/.well-known/nodeinfo</code></small>
+    </fieldset>
     <div><button class="bw-btn bw-btn--primary" type="submit">Save Settings</button></div>
   </form>
 </section>

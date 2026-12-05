@@ -22,7 +22,7 @@
     })();
   </script>
 </head>
-<body>
+<body data-bw-palette-url="{{ url_for('/api/palette') }}" data-bw-sse-url="{{ url_for('/events/stream') }}">
   <header class="bw-site-header">
     <div class="bw-wrap">
       <div class="bw-header-top">
@@ -47,6 +47,7 @@
             <noscript><button class="bw-btn bw-btn--sm" type="submit">Go</button></noscript>
           </form>
           {% endif -%}
+          <button class="bw-btn bw-btn--sm" type="button" data-bw-open-palette title="Quick jump (Ctrl+K or /)">Jump (Ctrl+K)</button>
           <span class="bw-btn bw-btn--sm" title="Active theme">{{ theme.name }} ({{ theme.color_scheme }})</span>
           {% if viewer_authenticated -%}
           <a class="bw-btn bw-btn--sm" href="{{ url_for('/messages') }}">PMs <span id="bw-nav-pms" class="bw-nav-badge">{{ unread_pms_badge | default("0") }}</span></a>
@@ -103,6 +104,19 @@
       <span>Powered by Boardwright</span>
     </div>
   </footer>
+
+  <dialog id="bw-palette-dialog" class="bw-palette-dialog" aria-label="Command Palette">
+    <div class="bw-palette-box">
+      <div class="bw-palette-header">
+        <input id="bw-palette-input" type="search" placeholder="Jump to board, page, or tool... (Esc to close)" autocomplete="off">
+        <button class="bw-btn bw-btn--sm" type="button" data-bw-close-palette>Esc</button>
+      </div>
+      <ul id="bw-palette-list" class="bw-palette-list" role="listbox"></ul>
+      <div class="bw-palette-footer">
+        <span>Shortcuts: <kbd>Ctrl+K</kbd> or <kbd>/</kbd> Palette &middot; <kbd>j</kbd>/<kbd>k</kbd> Next/Prev post</span>
+      </div>
+    </div>
+  </dialog>
 
   {% for js_url in theme.scripts -%}
   <script src="{{ js_url }}" defer></script>

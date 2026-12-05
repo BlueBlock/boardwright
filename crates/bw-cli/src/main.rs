@@ -16,6 +16,7 @@ use bw_db::seed::{SeedConfig, seed_synthetic_forum};
 use bw_db::settings::SettingsRepo;
 use bw_db::users::{NewUserInput, UserRepo};
 use bw_import::verify::verify_import;
+use bw_import_phpbb::{AuditPhpbbConfig, ImportPhpbbConfig, audit_phpbb, import_phpbb};
 use bw_import_smf::SmfError;
 use bw_import_smf::audit::{AuditSmfConfig, audit_smf};
 use bw_import_smf::reader::{ImportSmfConfig, import_smf};
@@ -88,6 +89,11 @@ enum Command {
         #[command(subcommand)]
         action: PluginCommand,
     },
+    /// Export a self-contained static HTML "Time Capsule" archive of public boards
+    Archive {
+        #[command(subcommand)]
+        action: ArchiveCommand,
+    },
     /// Audit a source forum database prior to migration
     Audit {
         #[command(subcommand)]
@@ -102,6 +108,22 @@ enum Command {
     Dev {
         #[command(subcommand)]
         action: DevCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ArchiveCommand {
+    /// Export all guest-readable public boards, topics, posts, and attachments to static HTML
+    Export {
+        /// PostgreSQL connection URL (or set DATABASE_URL)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// Target output directory for the static HTML archive
+        #[arg(long, default_value = "./archive-export")]
+        out_dir: PathBuf,
+        /// Local BlobStore data directory to copy referenced attachments from (optional)
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
     },
 }
 
@@ -130,6 +152,24 @@ enum AuditCommand {
         /// Return exit code 2 if missing attachment files exceed 0
         #[arg(long, default_value_t = false)]
         fail_on_missing_attach: bool,
+    },
+    /// Inspect a phpBB 3.x MySQL/MariaDB database strictly read-only
+    Phpbb {
+        /// MySQL/MariaDB connection string (or env BW_PHPBB_MYSQL_URL)
+        #[arg(long, env = "BW_PHPBB_MYSQL_URL")]
+        mysql_url: String,
+        /// phpBB table prefix
+        #[arg(long, default_value = "phpbb_")]
+        prefix: String,
+        /// Optional path to phpBB `files/` attachment folder
+        #[arg(long)]
+        files_dir: Option<PathBuf>,
+        /// Write Markdown audit report to FILE (or '-' for stdout)
+        #[arg(long)]
+        output_md: Option<PathBuf>,
+        /// Write machine-readable JSON report to FILE (or '-' for stdout)
+        #[arg(long)]
+        output_json: Option<PathBuf>,
     },
 }
 
@@ -173,6 +213,27 @@ enum ImportCommand {
         /// Boardwright local attachment/blob storage directory
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
+    },
+    /// Migrate a phpBB 3.x MySQL/MariaDB database into Boardwright PostgreSQL
+    Phpbb {
+        /// Source MySQL/MariaDB connection string (or env BW_PHPBB_MYSQL_URL)
+        #[arg(long, env = "BW_PHPBB_MYSQL_URL")]
+        mysql_url: String,
+        /// Target PostgreSQL connection URL (or env DATABASE_URL)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// phpBB table prefix
+        #[arg(long, default_value = "phpbb_")]
+        prefix: String,
+        /// Optional path to phpBB `files/` attachment folder
+        #[arg(long)]
+        files_dir: Option<PathBuf>,
+        /// Boardwright local attachment/blob storage directory
+        #[arg(long, default_value = "./data")]
+        data_dir: PathBuf,
+        /// Validate, check collisions, and count records without modifying PostgreSQL
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
     },
 }
 
@@ -246,6 +307,38 @@ enum PluginCommand {
         plugin_id: String,
         #[arg(long, env = "DATABASE_URL")]
         database_url: String,
+    },
+    /// Build and post-quantum sign a static Community Center plugin registry index.json
+    RegistryBuild {
+        /// Directory containing .bwp plugin bundles
+        #[arg(long)]
+        bwp_dir: PathBuf,
+        /// Base download URL prefix for .bwp files
+        #[arg(long, default_value = "")]
+        base_url: String,
+        /// Display name of the plugin registry
+        #[arg(long, default_value = "Boardwright Community Registry")]
+        name: String,
+        /// Output path for the signed registry envelope JSON
+        #[arg(long, default_value = "./index.json")]
+        out: PathBuf,
+        /// Path to ML-DSA-87 secret key file (hex)
+        #[arg(long)]
+        mldsa87_key: Option<PathBuf>,
+        /// Path to SLH-DSA-SHAKE-256f secret key file (hex)
+        #[arg(long)]
+        slhdsa256f_key: Option<PathBuf>,
+    },
+    /// Verify a signed static plugin registry index.json against trusted PQ public keys
+    RegistryVerify {
+        /// Path to signed registry index.json
+        #[arg(long)]
+        index: PathBuf,
+        #[arg(long = "trusted-key")]
+        trusted_keys: Vec<String>,
+        /// Policy: "any_pqc" (default) or "require_dual_pqc"
+        #[arg(long, default_value = "any_pqc")]
+        policy: String,
     },
 }
 
@@ -472,6 +565,16 @@ async fn run() -> Result<(), RunError> {
         Some(Command::Plugin { action }) => {
             run_plugin_cli(action).await?;
         }
+        Some(Command::Archive {
+            action:
+                ArchiveCommand::Export {
+                    database_url,
+                    out_dir,
+                    data_dir,
+                },
+        }) => {
+            export_static_archive(&database_url, &out_dir, data_dir.as_deref()).await?;
+        }
         Some(Command::Audit {
             source:
                 AuditCommand::Smf {
@@ -535,6 +638,84 @@ async fn run() -> Result<(), RunError> {
             if !report.blocking_issues.is_empty() {
                 return Err(RunError::Blocked(report.blocking_issues.join("; ")));
             }
+        }
+        Some(Command::Audit {
+            source:
+                AuditCommand::Phpbb {
+                    mysql_url,
+                    prefix,
+                    files_dir,
+                    output_md,
+                    output_json,
+                },
+        }) => {
+            eprintln!(
+                "Auditing phpBB database at {}...",
+                mask_dsn_password(&mysql_url)
+            );
+            let report = audit_phpbb(&AuditPhpbbConfig {
+                mysql_url,
+                prefix,
+                files_dir,
+            })
+            .await
+            .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+
+            let md = report.to_markdown();
+            if let Some(ref md_path) = output_md {
+                if md_path.as_os_str() == "-" {
+                    println!("{md}");
+                } else {
+                    std::fs::write(md_path, &md).map_err(anyhow::Error::from)?;
+                }
+            } else if output_json.is_none() {
+                println!("{md}");
+            }
+            if let Some(ref json_path) = output_json {
+                let json_str =
+                    serde_json::to_string_pretty(&report).map_err(anyhow::Error::from)?;
+                if json_path.as_os_str() == "-" {
+                    println!("{json_str}");
+                } else {
+                    std::fs::write(json_path, json_str).map_err(anyhow::Error::from)?;
+                }
+            }
+        }
+        Some(Command::Import {
+            target:
+                ImportCommand::Phpbb {
+                    mysql_url,
+                    database_url,
+                    prefix,
+                    files_dir,
+                    data_dir,
+                    dry_run,
+                },
+        }) => {
+            let pg_pool = connect_pool(&database_url, 12).await?;
+            if !dry_run {
+                run_migrations(&pg_pool).await?;
+                let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
+                run_plugin_migrations(&pg_pool, &plugin_reg).await?;
+                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
+            }
+            let blob_store = LocalBlobStore::new(data_dir);
+            let summary = import_phpbb(
+                &ImportPhpbbConfig {
+                    mysql_url,
+                    prefix,
+                    files_dir,
+                    dry_run,
+                },
+                &pg_pool,
+                &blob_store,
+            )
+            .await
+            .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summary).map_err(anyhow::Error::from)?
+            );
         }
         Some(Command::Import {
             target:
@@ -924,6 +1105,59 @@ async fn run_plugin_cli(action: PluginCommand) -> Result<(), RunError> {
             InstalledPluginRepo::disable(&pool, &plugin_id).await?;
             println!("Disabled plugin '{plugin_id}'.");
         }
+        PluginCommand::RegistryBuild {
+            bwp_dir,
+            base_url,
+            name,
+            out,
+            mldsa87_key,
+            slhdsa256f_key,
+        } => {
+            let ml_sk = mldsa87_key
+                .as_deref()
+                .map(std::fs::read_to_string)
+                .transpose()
+                .map_err(anyhow::Error::from)?;
+            let slh_sk = slhdsa256f_key
+                .as_deref()
+                .map(std::fs::read_to_string)
+                .transpose()
+                .map_err(anyhow::Error::from)?;
+            let env = bw_plugins::registry::build_signed_registry_index(
+                &bwp_dir,
+                &base_url,
+                &name,
+                ml_sk.as_deref(),
+                slh_sk.as_deref(),
+            )
+            .map_err(|e| RunError::Blocked(e.to_string()))?;
+            let json = serde_json::to_string_pretty(&env).map_err(anyhow::Error::from)?;
+            std::fs::write(&out, json).map_err(anyhow::Error::from)?;
+            println!(
+                "Built PQ-signed plugin registry '{}' -> {} (signatures={})",
+                name,
+                out.display(),
+                env.signatures.len()
+            );
+        }
+        PluginCommand::RegistryVerify {
+            index,
+            trusted_keys,
+            policy,
+        } => {
+            let sig_policy = bw_plugins::wasm::SignaturePolicy::from_config_str(&policy)
+                .map_err(|e| RunError::Config(e.to_string()))?;
+            let raw = std::fs::read_to_string(&index).map_err(anyhow::Error::from)?;
+            let verified =
+                bw_plugins::registry::verify_registry_envelope(&raw, &trusted_keys, sig_policy)
+                    .map_err(|e| RunError::Blocked(e.to_string()))?;
+            println!(
+                "Verified registry '{}' ({} plugins, algos=[{}])",
+                verified.index.registry_name,
+                verified.index.plugins.len(),
+                verified.verified_algorithms.join(",")
+            );
+        }
     }
     Ok(())
 }
@@ -1044,4 +1278,221 @@ fn percentile_ms(sorted: &[Duration], pct: usize) -> f64 {
     }
     let idx = ((sorted.len() - 1) * pct) / 100;
     sorted[idx].as_secs_f64() * 1000.0
+}
+
+fn html_esc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+async fn export_static_archive(
+    database_url: &str,
+    out_dir: &std::path::Path,
+    data_dir: Option<&std::path::Path>,
+) -> Result<(), RunError> {
+    let pool = connect_pool(database_url, 4).await?;
+    let settings = SettingsRepo::load_all(&pool).await?;
+    let snap = bw_db::rbac::RbacRepo::load_permission_snapshot(&pool).await?;
+    let eval = bw_core::rbac::PermissionEvaluator::new(&snap);
+
+    let (cats, all_boards) = ForumRepo::list_categories_and_boards(&pool).await?;
+    let public_boards: Vec<_> = all_boards
+        .into_iter()
+        .filter(|b| eval.can_board(None, "board.view", bw_core::types::BoardId(b.id)))
+        .collect();
+
+    std::fs::create_dir_all(out_dir.join("assets")).map_err(anyhow::Error::from)?;
+    std::fs::create_dir_all(out_dir.join("boards")).map_err(anyhow::Error::from)?;
+    std::fs::create_dir_all(out_dir.join("topics")).map_err(anyhow::Error::from)?;
+    std::fs::create_dir_all(out_dir.join("media")).map_err(anyhow::Error::from)?;
+
+    let css = r#"body{font-family:system-ui,-apple-system,sans-serif;max-width:960px;margin:24px auto;padding:0 16px;line-height:1.55;color:#1f2937;background:#f9fafb}
+a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:6px;padding:14px 16px;margin-bottom:14px}
+.post{border-top:1px solid #e5e7eb;padding:12px 0}.post:first-child{border-top:none}
+.meta{font-size:.85rem;color:#6b7280;margin-bottom:6px}.badge{display:inline-block;padding:2px 6px;border-radius:4px;background:#e0f2fe;color:#0369a1;font-size:.75rem;font-weight:600}"#;
+    std::fs::write(out_dir.join("assets/style.css"), css).map_err(anyhow::Error::from)?;
+
+    let mut index_html = format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{}</title><link rel=\"stylesheet\" href=\"assets/style.css\"></head><body><h1>{} — Static Archive</h1>",
+        html_esc(&settings.site_name),
+        html_esc(&settings.site_name)
+    );
+
+    let mut exported_topics = 0usize;
+    let mut exported_posts = 0usize;
+    let mut exported_files = 0usize;
+
+    for cat in &cats {
+        let cat_boards: Vec<_> = public_boards
+            .iter()
+            .filter(|b| b.category_id == cat.id)
+            .collect();
+        if cat_boards.is_empty() {
+            continue;
+        }
+        index_html.push_str(&format!(
+            "<section class=\"card\"><h2>{}</h2><ul>",
+            html_esc(&cat.name)
+        ));
+        for b in cat_boards {
+            index_html.push_str(&format!(
+                "<li><a href=\"boards/board-{}.html\"><strong>{}</strong></a> — {} ({} topics, {} posts)</li>",
+                b.id,
+                html_esc(&b.name),
+                html_esc(&b.description),
+                b.topic_count,
+                b.post_count
+            ));
+
+            let topics =
+                ForumRepo::list_board_topics(&pool, bw_core::types::BoardId(b.id), 10_000, 0)
+                    .await?;
+            let mut board_html = format!(
+                "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{} — {}</title><link rel=\"stylesheet\" href=\"../assets/style.css\"></head><body><p><a href=\"../index.html\">&larr; Index</a></p><h1>{}</h1><section class=\"card\"><ul>",
+                html_esc(&b.name),
+                html_esc(&settings.site_name),
+                html_esc(&b.name)
+            );
+            for t in &topics {
+                exported_topics += 1;
+                board_html.push_str(&format!(
+                    "<li><a href=\"../topics/topic-{}.html\">{}</a> <span class=\"meta\">by {} &middot; {} replies</span></li>",
+                    t.id,
+                    html_esc(&t.title),
+                    html_esc(&t.author_name_snapshot),
+                    t.reply_count
+                ));
+
+                let posts = ForumRepo::list_topic_posts_with_authors(
+                    &pool,
+                    bw_core::types::TopicId(t.id),
+                    50_000,
+                    0,
+                )
+                .await?;
+                let threadmarks = bw_db::beyond::ThreadmarkRepo::list_for_topic(
+                    &pool,
+                    bw_core::types::TopicId(t.id),
+                )
+                .await?;
+                let solution_pid = bw_db::beyond::SolutionRepo::get_topic_solution_post_id(
+                    &pool,
+                    bw_core::types::TopicId(t.id),
+                )
+                .await?;
+
+                let post_ids: Vec<bw_core::types::PostId> =
+                    posts.iter().map(|p| bw_core::types::PostId(p.id)).collect();
+                let att_map =
+                    bw_db::media::MediaRepo::list_attachments_for_posts(&pool, &post_ids).await?;
+
+                let mut topic_html = format!(
+                    "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{} — {}</title><link rel=\"stylesheet\" href=\"../assets/style.css\"></head><body><p><a href=\"../index.html\">Index</a> &rsaquo; <a href=\"../boards/board-{}.html\">{}</a></p><h1>{}</h1>",
+                    html_esc(&t.title),
+                    html_esc(&settings.site_name),
+                    b.id,
+                    html_esc(&b.name),
+                    html_esc(&t.title)
+                );
+                if !threadmarks.is_empty() {
+                    topic_html.push_str("<div class=\"card\"><strong>Threadmarks:</strong><ul>");
+                    for tm in &threadmarks {
+                        topic_html.push_str(&format!(
+                            "<li><a href=\"#post-{}\">[{}] {}</a></li>",
+                            tm.post_id,
+                            html_esc(&tm.category),
+                            html_esc(&tm.label)
+                        ));
+                    }
+                    topic_html.push_str("</ul></div>");
+                }
+                topic_html.push_str("<section class=\"card\">");
+                for p in &posts {
+                    exported_posts += 1;
+                    let sol_badge = if solution_pid == Some(p.id) {
+                        " <span class=\"badge\">Accepted Solution</span>"
+                    } else {
+                        ""
+                    };
+                    topic_html.push_str(&format!(
+                        "<article id=\"post-{}\" class=\"post\"><div class=\"meta\"><strong>{}</strong> &middot; {}{}</div><div class=\"body\">{}</div>",
+                        p.id,
+                        html_esc(&p.author_name_snapshot),
+                        p.created_at.format("%Y-%m-%d %H:%M UTC"),
+                        sol_badge,
+                        p.body_html_cache
+                    ));
+                    if let Some(atts) = att_map.get(&bw_core::types::PostId(p.id))
+                        && !atts.is_empty()
+                    {
+                        topic_html.push_str("<div class=\"meta\">Attachments: ");
+                        for a in atts {
+                            let safe_name: String = a
+                                .filename
+                                .chars()
+                                .map(|c| {
+                                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                                        c
+                                    } else {
+                                        '_'
+                                    }
+                                })
+                                .collect();
+                            let rel_media = format!("media/{}_{}", a.id, safe_name);
+                            if let Some(ddir) = data_dir {
+                                let src = ddir.join(&a.storage_key);
+                                if src.is_file()
+                                    && std::fs::copy(&src, out_dir.join(&rel_media)).is_ok()
+                                {
+                                    exported_files += 1;
+                                }
+                            }
+                            topic_html.push_str(&format!(
+                                "<a href=\"../{rel_media}\">{}</a> ",
+                                html_esc(&a.filename)
+                            ));
+                        }
+                        topic_html.push_str("</div>");
+                    }
+                    topic_html.push_str("</article>");
+                }
+                topic_html.push_str("</section></body></html>");
+                std::fs::write(
+                    out_dir.join(format!("topics/topic-{}.html", t.id)),
+                    topic_html,
+                )
+                .map_err(anyhow::Error::from)?;
+            }
+            board_html.push_str("</ul></section></body></html>");
+            std::fs::write(
+                out_dir.join(format!("boards/board-{}.html", b.id)),
+                board_html,
+            )
+            .map_err(anyhow::Error::from)?;
+        }
+        index_html.push_str("</ul></section>");
+    }
+
+    index_html.push_str("</body></html>");
+    std::fs::write(out_dir.join("index.html"), index_html).map_err(anyhow::Error::from)?;
+    println!(
+        "Exported static Time Capsule archive to {}: {} public boards, {} topics, {} posts, {} media files.",
+        out_dir.display(),
+        public_boards.len(),
+        exported_topics,
+        exported_posts,
+        exported_files
+    );
+    Ok(())
 }

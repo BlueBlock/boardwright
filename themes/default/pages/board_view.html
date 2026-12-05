@@ -46,6 +46,10 @@
       {% endif -%}
       <a class="bw-btn bw-btn--sm{% if active_filter == 'unanswered' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unanswered">Unanswered</a>
       <a class="bw-btn bw-btn--sm{% if active_filter == 'polls' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=polls">Polls</a>
+      {% if board.enable_solutions -%}
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'solved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=solved">Solved</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'unsolved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unsolved">Unsolved</a>
+      {% endif -%}
       {% for pf in prefixes -%}
       <a class="bw-btn bw-btn--sm{% if pf.active %} bw-btn--primary{% endif %}" href="{{ pf.url }}">[{{ pf.name }}]</a>
       {% endfor -%}
@@ -108,6 +112,9 @@
           <td>
             {% if t.is_unread -%}
               <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}">New</a>
+            {% endif -%}
+            {% if t.is_solved -%}
+              <span class="bw-badge">Solved</span>
             {% endif -%}
             {% if t.prefix_name -%}
               <a class="bw-badge" href="{{ t.prefix_url }}">[{{ t.prefix_name }}]</a>

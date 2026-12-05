@@ -343,3 +343,210 @@ fn dual_cipher_cascade_and_keyring_rotation_work() {
     assert!(ring.decrypt_with_status(aad, &tampered).is_err());
     assert!(ring.decrypt_with_status(b"wrong-aad", &v2_blob).is_err());
 }
+
+#[test]
+fn strip_image_metadata_removes_jpeg_exif_png_text_and_webp_exif() {
+    use bw_core::media::{extract_internal_topic_and_post_refs, strip_image_metadata};
+
+    // 1. Synthetic JPEG: SOI + APP0 (keep) + APP1 EXIF GPS (strip) + COM (strip) + SOS scan + EOI
+    let mut jpeg = Vec::new();
+    jpeg.extend_from_slice(&[0xFF, 0xD8]);
+    // APP0 JFIF (length = 2 + 5)
+    jpeg.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x07]);
+    jpeg.extend_from_slice(b"JFIF\0");
+    // APP1 EXIF with secret GPS tag
+    let exif_payload = b"Exif\0\0GPS_SECRET_COORD";
+    let app1_len = u16::try_from(exif_payload.len() + 2).expect("u16");
+    jpeg.extend_from_slice(&[0xFF, 0xE1]);
+    jpeg.extend_from_slice(&app1_len.to_be_bytes());
+    jpeg.extend_from_slice(exif_payload);
+    // COM comment
+    let com_payload = b"CAMERA_SERIAL_999";
+    let com_len = u16::try_from(com_payload.len() + 2).expect("u16");
+    jpeg.extend_from_slice(&[0xFF, 0xFE]);
+    jpeg.extend_from_slice(&com_len.to_be_bytes());
+    jpeg.extend_from_slice(com_payload);
+    // SOS + minimal scan + EOI
+    jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x04, 0x11, 0x22, 0xFF, 0xD9]);
+
+    let clean_jpeg = strip_image_metadata("image/jpeg", &jpeg);
+    assert!(clean_jpeg.starts_with(&[0xFF, 0xD8, 0xFF, 0xE0]));
+    assert!(!clean_jpeg.windows(10).any(|w| w == b"GPS_SECRET"));
+    assert!(!clean_jpeg.windows(13).any(|w| w == b"CAMERA_SERIAL"));
+    assert!(clean_jpeg.ends_with(&[0xFF, 0xD9]));
+
+    // 2. Synthetic PNG: signature + IHDR + tEXt (strip) + eXIf (strip) + IEND
+    let png_chunk = |kind: &[u8; 4], data: &[u8]| {
+        let mut c = Vec::new();
+        c.extend_from_slice(&u32::try_from(data.len()).expect("u32").to_be_bytes());
+        c.extend_from_slice(kind);
+        c.extend_from_slice(data);
+        c.extend_from_slice(&[0, 0, 0, 0]);
+        c
+    };
+    let mut png = Vec::from(b"\x89PNG\r\n\x1a\n".as_slice());
+    png.extend_from_slice(&png_chunk(b"IHDR", &[0; 13]));
+    png.extend_from_slice(&png_chunk(b"tEXt", b"Author\0PrivateName"));
+    png.extend_from_slice(&png_chunk(b"eXIf", b"GPS_EXIF_DATA"));
+    png.extend_from_slice(&png_chunk(b"IEND", &[]));
+    let clean_png = strip_image_metadata("image/png", &png);
+    assert!(clean_png.windows(4).any(|w| w == b"IHDR"));
+    assert!(!clean_png.windows(11).any(|w| w == b"PrivateName"));
+    assert!(!clean_png.windows(13).any(|w| w == b"GPS_EXIF_DATA"));
+
+    // 3. Synthetic WebP: RIFF WEBP + VP8X (EXIF flag set) + EXIF (strip) + VP8
+    let mut webp_body = Vec::from(b"WEBP".as_slice());
+    webp_body.extend_from_slice(b"VP8X");
+    webp_body.extend_from_slice(&10_u32.to_le_bytes());
+    webp_body.extend_from_slice(&[0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    webp_body.extend_from_slice(b"EXIF");
+    webp_body.extend_from_slice(&8_u32.to_le_bytes());
+    webp_body.extend_from_slice(b"GPS_WEBP");
+    webp_body.extend_from_slice(b"VP8 ");
+    webp_body.extend_from_slice(&4_u32.to_le_bytes());
+    webp_body.extend_from_slice(b"DATA");
+    let mut webp = Vec::from(b"RIFF".as_slice());
+    webp.extend_from_slice(&u32::try_from(webp_body.len()).expect("u32").to_le_bytes());
+    webp.extend_from_slice(&webp_body);
+    let clean_webp = strip_image_metadata("image/webp", &webp);
+    assert!(!clean_webp.windows(8).any(|w| w == b"GPS_WEBP"));
+    assert_eq!(clean_webp[20] & 0x08, 0);
+
+    // 4. Internal backlink extraction
+    let (tids, pids) = extract_internal_topic_and_post_refs(
+        "See [guide](/topics/42-homelab-build) and https://example.com/posts/105#post-105 and /topics/7",
+    );
+    assert_eq!(tids, vec![7, 42]);
+    assert_eq!(pids, vec![105]);
+}
+
+#[test]
+fn webauthn_es256_registration_authentication_and_sign_count_rollback() {
+    use bw_core::webauthn::{
+        COSE_ALG_ES256, WebAuthnError, b64url_encode, generate_challenge, verify_authentication,
+        verify_registration,
+    };
+    use ciborium::Value as CborValue;
+    use ring::rand::SystemRandom;
+    use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair};
+    use sha2::{Digest as _, Sha256};
+
+    let rng = SystemRandom::new();
+    let pkcs8 =
+        EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &rng).expect("keygen");
+    let kp = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, pkcs8.as_ref(), &rng)
+        .expect("from pkcs8");
+    let pub_bytes = kp.public_key().as_ref(); // 0x04 || x(32) || y(32)
+    assert_eq!(pub_bytes.len(), 65);
+
+    let cose_key = CborValue::Map(vec![
+        (CborValue::Integer(1.into()), CborValue::Integer(2.into())),
+        (
+            CborValue::Integer(3.into()),
+            CborValue::Integer(i64::from(COSE_ALG_ES256).into()),
+        ),
+        (
+            CborValue::Integer((-1).into()),
+            CborValue::Integer(1.into()),
+        ),
+        (
+            CborValue::Integer((-2).into()),
+            CborValue::Bytes(pub_bytes[1..33].to_vec()),
+        ),
+        (
+            CborValue::Integer((-3).into()),
+            CborValue::Bytes(pub_bytes[33..65].to_vec()),
+        ),
+    ]);
+    let mut cose_bytes = Vec::new();
+    ciborium::into_writer(&cose_key, &mut cose_bytes).expect("encode cose");
+
+    let rp_id = "forum.example.com";
+    let origin = "https://forum.example.com";
+    let (reg_challenge, _) = generate_challenge();
+    let cred_id = b"synthetic-cred-id-001";
+
+    let mut reg_auth_data = Vec::new();
+    reg_auth_data.extend_from_slice(&Sha256::digest(rp_id.as_bytes()));
+    reg_auth_data.push(0x41); // UP | AT
+    reg_auth_data.extend_from_slice(&1_u32.to_be_bytes());
+    reg_auth_data.extend_from_slice(&[0u8; 16]); // aaguid
+    reg_auth_data.extend_from_slice(&u16::try_from(cred_id.len()).expect("u16").to_be_bytes());
+    reg_auth_data.extend_from_slice(cred_id);
+    reg_auth_data.extend_from_slice(&cose_bytes);
+
+    let att_obj = CborValue::Map(vec![
+        (
+            CborValue::Text("fmt".to_string()),
+            CborValue::Text("none".to_string()),
+        ),
+        (
+            CborValue::Text("authData".to_string()),
+            CborValue::Bytes(reg_auth_data),
+        ),
+    ]);
+    let mut att_bytes = Vec::new();
+    ciborium::into_writer(&att_obj, &mut att_bytes).expect("encode att");
+
+    let reg_client_data = serde_json::json!({
+        "type": "webauthn.create",
+        "challenge": b64url_encode(&reg_challenge),
+        "origin": origin,
+    })
+    .to_string();
+
+    let reg = verify_registration(
+        reg_client_data.as_bytes(),
+        &att_bytes,
+        &reg_challenge,
+        rp_id,
+        origin,
+    )
+    .expect("registration verifies");
+    assert_eq!(reg.credential_id, cred_id);
+    assert_eq!(reg.algorithm, COSE_ALG_ES256);
+
+    // Authenticate with sign_count = 2 (> 1)
+    let (login_challenge, _) = generate_challenge();
+    let login_cd = serde_json::json!({
+        "type": "webauthn.get",
+        "challenge": b64url_encode(&login_challenge),
+        "origin": origin,
+    })
+    .to_string();
+    let mut login_ad = Vec::new();
+    login_ad.extend_from_slice(&Sha256::digest(rp_id.as_bytes()));
+    login_ad.push(0x01); // UP
+    login_ad.extend_from_slice(&2_u32.to_be_bytes());
+
+    let mut signed = login_ad.clone();
+    signed.extend_from_slice(&Sha256::digest(login_cd.as_bytes()));
+    let sig = kp.sign(&rng, &signed).expect("sign assertion");
+
+    let auth = verify_authentication(
+        login_cd.as_bytes(),
+        &login_ad,
+        sig.as_ref(),
+        &reg.public_key_cose,
+        reg.sign_count,
+        &login_challenge,
+        rp_id,
+        origin,
+    )
+    .expect("authentication verifies");
+    assert_eq!(auth.new_sign_count, 2);
+
+    // Replaying with sign_count = 2 against stored sign_count = 2 must fail with SignCountRollback
+    let err = verify_authentication(
+        login_cd.as_bytes(),
+        &login_ad,
+        sig.as_ref(),
+        &reg.public_key_cose,
+        2,
+        &login_challenge,
+        rp_id,
+        origin,
+    )
+    .expect_err("cloned counter rollback must fail");
+    assert!(matches!(err, WebAuthnError::SignCountRollback));
+}

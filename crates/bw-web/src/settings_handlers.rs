@@ -8,8 +8,10 @@ use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
 use bw_core::password::{hash_password, verify_password};
 use bw_core::types::{BodyFormat, PasswordScheme};
 use bw_db::auth::AuthRepo;
+use bw_db::beyond::PasskeyRepo;
 use bw_db::profile::ProfileRepo;
 use bw_db::users::UserRepo;
+use bw_db::wave2::DataExportRepo;
 use hmac::{Hmac, Mac};
 use rand::RngCore as _;
 use rand::rngs::OsRng;
@@ -90,6 +92,41 @@ async fn render_settings_account(
     };
     let ctx = load_viewer_context(state, &auth_ctx).await?;
     let totp = AuthRepo::get_user_totp(&state.pool, sess.user.user_id()).await?;
+    let passkeys = PasskeyRepo::list_for_user(&state.pool, sess.user.user_id()).await?;
+    let passkeys_vm: Vec<serde_json::Value> = passkeys
+        .into_iter()
+        .map(|pk| {
+            let alg_label = match pk.algorithm {
+                -35 => "ES384 (P-384)",
+                -7 => "ES256 (P-256)",
+                -257 => "RS256",
+                _ => "COSE",
+            };
+            serde_json::json!({
+                "id": pk.id,
+                "label": pk.label,
+                "algorithm": alg_label,
+                "created_label": pk.created_at.format("%Y-%m-%d").to_string(),
+                "last_used_label": pk.last_used_at.map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()),
+            })
+        })
+        .collect();
+    let data_exports = DataExportRepo::list_for_user(&state.pool, sess.user.user_id()).await?;
+    let data_exports_vm: Vec<serde_json::Value> = data_exports
+        .into_iter()
+        .map(|ex| {
+            let size_kb = (ex.byte_size + 1023) / 1024;
+            serde_json::json!({
+                "id": ex.id,
+                "status": ex.status,
+                "size_label": format!("{size_kb} KB"),
+                "created_label": fmt_time(ex.created_at).1,
+                "download_url": state.urls.url_for(&format!("/settings/account/export/{}", ex.id)),
+                "error_message": ex.error_message,
+            })
+        })
+        .collect();
+
     let has_feed_token: Option<i64> =
         sqlx::query_scalar("SELECT user_id FROM user_feed_tokens WHERE user_id = $1")
             .bind(sess.user.id)
@@ -113,6 +150,8 @@ async fn render_settings_account(
             "unread_badge": ctx.unread_badge,
             "email": sess.user.email,
             "totp_enabled": totp.is_some_and(|t| t.enabled),
+            "passkeys": passkeys_vm,
+            "data_exports": data_exports_vm,
             "has_feed_token": has_feed_token.is_some(),
             "new_feed_token": new_feed_token,
             "notice": notice,

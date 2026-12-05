@@ -53,6 +53,33 @@
   </div>
 
   <div>
+    <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Passkeys &amp; Hardware Security Keys (WebAuthn)</h2>
+    <p style="margin: 0 0 8px 0;">Sign in passwordlessly with Touch ID, Windows Hello, or a hardware security key.</p>
+    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px;">
+      <input type="text" data-bw-passkey-label placeholder="Key label (e.g. YubiKey / Laptop)" style="padding: 6px;">
+      <button class="bw-btn bw-btn--primary" type="button" data-bw-passkey-register data-csrf="{{ csrf_token }}" data-start-url="{{ url_for('/auth/passkeys/register/start') }}" data-finish-url="{{ url_for('/auth/passkeys/register/finish') }}">Register New Passkey</button>
+      <span data-bw-passkey-status style="font-size: 0.85rem;"></span>
+    </div>
+    {% if passkeys and passkeys | length > 0 -%}
+    <ul style="margin: 0; padding-left: 18px; display: grid; gap: 6px;">
+      {% for pk in passkeys -%}
+      <li style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <strong>{{ pk.label }}</strong>
+        <span class="bw-badge">{{ pk.algorithm }}</span>
+        <small>Added {{ pk.created_label }}{% if pk.last_used_label %} &middot; Last used {{ pk.last_used_label }}{% endif %}</small>
+        <form method="post" action="{{ url_for('/auth/passkeys/' ~ pk.id ~ '/delete') }}" style="display: inline;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Revoke</button>
+        </form>
+      </li>
+      {% endfor -%}
+    </ul>
+    {% else -%}
+    <p style="margin: 0; opacity: 0.75;">No passkeys enrolled yet.</p>
+    {% endif -%}
+  </div>
+
+  <div>
     <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Private RSS / Atom Feed Token</h2>
     {% if new_feed_token -%}
       <p>Your new feed token: <code>{{ new_feed_token }}</code> (use <code>?token={{ new_feed_token }}</code> on <code>/feed</code>)</p>
@@ -72,6 +99,32 @@
       </form>
       {% endif -%}
     </div>
+  </div>
+
+  <div>
+    <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Download My Data (GDPR / Portability Export)</h2>
+    <p style="margin: 0 0 8px 0;">Request a ZIP archive containing your profile metadata, authored posts, and authored PM messages.</p>
+    <form method="post" action="{{ url_for('/settings/account/export') }}" style="margin-bottom: 10px;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--primary" type="submit">Request Data Export (.zip)</button>
+    </form>
+    {% if data_exports and data_exports | length > 0 -%}
+    <ul style="margin: 0; padding-left: 18px; display: grid; gap: 6px;">
+      {% for ex in data_exports -%}
+      <li style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <span class="bw-badge">{{ ex.status }}</span>
+        <small>Requested {{ ex.created_label }}</small>
+        {% if ex.status == 'ready' -%}
+          <a class="bw-btn bw-btn--sm" href="{{ ex.download_url }}">Download ZIP ({{ ex.size_label }})</a>
+        {% elif ex.status == 'failed' -%}
+          <small>{{ ex.error_message }}</small>
+        {% else -%}
+          <small>Building in background — refresh shortly.</small>
+        {% endif -%}
+      </li>
+      {% endfor -%}
+    </ul>
+    {% endif -%}
   </div>
 </section>
 {% endblock %}

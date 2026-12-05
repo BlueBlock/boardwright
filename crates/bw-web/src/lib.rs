@@ -3,9 +3,11 @@
 pub mod admin_handlers;
 pub mod auth_handlers;
 pub mod auth_middleware;
+pub mod beyond_handlers;
 pub mod client_ip;
 pub mod composer_handlers;
 pub mod config;
+pub mod ecosystem_handlers;
 pub mod error;
 pub mod feed_handlers;
 pub mod forum_handlers;
@@ -26,6 +28,7 @@ pub mod state;
 pub mod themes;
 pub mod unread_handlers;
 pub mod url;
+pub mod wave2_handlers;
 pub mod webhooks;
 pub mod worker;
 

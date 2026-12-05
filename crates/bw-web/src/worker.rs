@@ -4,11 +4,14 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use bw_core::types::UserId;
 use bw_db::jobs::{JobRecord, JobsRepo};
 use bw_plugins::activity::ActivityRepo;
 
+use crate::ecosystem_handlers::deliver_ap_activity;
 use crate::mailer::SmtpMailer;
 use crate::state::AppState;
+use crate::wave2_handlers::build_user_data_export_zip;
 use crate::webhooks::{WEBHOOK_RETRY_DELAYS_SECS, dispatch_webhook_delivery};
 
 pub async fn run_job_worker_loop(state: AppState) {
@@ -135,6 +138,45 @@ pub async fn execute_claimed_job(state: &AppState, mailer: &SmtpMailer, job: Job
                 Ok(())
             }
         },
+        "user.export_data" => {
+            let export_id = job
+                .payload
+                .get("export_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let user_id = job
+                .payload
+                .get("user_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if export_id <= 0 || user_id <= 0 {
+                Err("invalid user.export_data payload".to_string())
+            } else {
+                build_user_data_export_zip(state, UserId(user_id), export_id).await
+            }
+        }
+        "ap.deliver" => {
+            let actor_key = job
+                .payload
+                .get("actor_key")
+                .and_then(|v| v.as_str())
+                .unwrap_or("site");
+            let inbox_url = job
+                .payload
+                .get("inbox_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let activity = job
+                .payload
+                .get("activity")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            if inbox_url.is_empty() {
+                Err("invalid ap.deliver payload".to_string())
+            } else {
+                deliver_ap_activity(state, actor_key, inbox_url, &activity).await
+            }
+        }
         other => {
             tracing::warn!(kind = %other, job_id = job.id, "unhandled background job kind");
             Ok(())

@@ -24,11 +24,13 @@
         <input type="checkbox" name="remember_me" value="1">
         <span>Keep me signed in (30 days)</span>
       </label>
-      <div style="display: flex; gap: 8px; align-items: center;">
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
         <button class="bw-btn bw-btn--primary" type="submit">Sign In</button>
+        <button class="bw-btn" type="button" data-bw-passkey-login data-start-url="{{ url_for('/auth/passkeys/login/start') }}" data-finish-url="{{ url_for('/auth/passkeys/login/finish') }}">Sign in with Passkey</button>
         <a href="{{ url_for('/password-reset') }}">Forgot password?</a>
         {% if registration_open %}<a href="{{ url_for('/register') }}">Register</a>{% endif %}
       </div>
+      <p data-bw-passkey-status style="margin: 0; font-size: 0.85rem; opacity: 0.85;"></p>
     </form>
   </div>
 </section>

@@ -21,6 +21,7 @@ bw-bbcode = { path = "../bw-bbcode" }
 bw-core = { path = "../bw-core" }
 bw-db = { path = "../bw-db" }
 bw-import = { path = "../bw-import" }
+bw-import-phpbb = { path = "../bw-import-phpbb" }
 bw-import-smf = { path = "../bw-import-smf" }
 bw-plugins = { path = "../bw-plugins" }
 bw-web = { path = "../bw-web" }

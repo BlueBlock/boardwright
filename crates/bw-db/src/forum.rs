@@ -381,6 +381,8 @@ impl ForumRepo {
         let filter_sql = match filter {
             "unanswered" => "AND t.reply_count = 0",
             "polls" => "AND t.poll_id IS NOT NULL",
+            "solved" => "AND t.solution_post_id IS NOT NULL",
+            "unsolved" => "AND t.solution_post_id IS NULL",
             "mine" if viewer_id.is_some() => "AND t.author_id = $2",
             "unread" if viewer_id.is_some() => {
                 "AND t.last_post_id IS NOT NULL AND NOT COALESCE(trs.is_unwatched, FALSE)
@@ -1158,6 +1160,85 @@ impl ForumRepo {
         .fetch_all(pool)
         .await?;
         Ok(rows)
+    }
+
+    /// Lists posts inside `topic_id` filtered by Reader Mode (threadmarked posts only),
+    /// author ID (`OP Only` or any author), and/or in-thread FTS query.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_topic_posts_filtered(
+        pool: &PgPool,
+        topic_id: TopicId,
+        reader_only: bool,
+        author_id: Option<UserId>,
+        search_q: Option<&str>,
+        ts_config: &str,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<PostWithAuthorRecord>, DbError> {
+        let q_clean = search_q.map(str::trim).filter(|s| !s.is_empty());
+        let rows = sqlx::query_as::<_, PostWithAuthorRecord>(
+            "SELECT p.id, p.topic_id, p.board_id, p.author_id, p.author_name_snapshot,
+                    g.name AS author_group_name,
+                    COALESCE(g.is_staff, FALSE) AS author_is_staff,
+                    COALESCE(g.is_admin, FALSE) AS author_is_admin,
+                    COALESCE(u.post_count, 0) AS author_post_count,
+                    COALESCE(u.custom_title, '') AS author_custom_title,
+                    COALESCE(u.signature_html_cache, '') AS author_signature_html,
+                    (u.avatar_attachment_id IS NOT NULL) AS author_has_avatar,
+                    u.created_at AS author_joined_at,
+                    p.subject, p.body_raw, p.body_format, p.body_html_cache,
+                    p.is_approved, p.deleted_at, p.edited_at, p.edit_reason, p.created_at
+             FROM posts p
+             LEFT JOIN users u ON u.id = p.author_id
+             LEFT JOIN groups g ON g.id = u.primary_group_id
+             WHERE p.topic_id = $1
+               AND p.deleted_at IS NULL
+               AND p.is_approved = TRUE
+               AND (NOT $2 OR EXISTS (SELECT 1 FROM topic_threadmarks tm WHERE tm.post_id = p.id))
+               AND ($3::bigint IS NULL OR p.author_id = $3)
+               AND ($4::text IS NULL OR p.search_tsv @@ websearch_to_tsquery($5::regconfig, $4))
+             ORDER BY p.created_at ASC, p.id ASC
+             LIMIT $6 OFFSET $7",
+        )
+        .bind(topic_id.0)
+        .bind(reader_only)
+        .bind(author_id.map(|u| u.0))
+        .bind(q_clean)
+        .bind(ts_config)
+        .bind(limit.clamp(1, 200))
+        .bind(offset.max(0))
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
+    pub async fn count_topic_posts_filtered(
+        pool: &PgPool,
+        topic_id: TopicId,
+        reader_only: bool,
+        author_id: Option<UserId>,
+        search_q: Option<&str>,
+        ts_config: &str,
+    ) -> Result<i64, DbError> {
+        let q_clean = search_q.map(str::trim).filter(|s| !s.is_empty());
+        let cnt: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)
+             FROM posts p
+             WHERE p.topic_id = $1
+               AND p.deleted_at IS NULL
+               AND p.is_approved = TRUE
+               AND (NOT $2 OR EXISTS (SELECT 1 FROM topic_threadmarks tm WHERE tm.post_id = p.id))
+               AND ($3::bigint IS NULL OR p.author_id = $3)
+               AND ($4::text IS NULL OR p.search_tsv @@ websearch_to_tsquery($5::regconfig, $4))",
+        )
+        .bind(topic_id.0)
+        .bind(reader_only)
+        .bind(author_id.map(|u| u.0))
+        .bind(q_clean)
+        .bind(ts_config)
+        .fetch_one(pool)
+        .await?;
+        Ok(cnt)
     }
 
     pub async fn get_post(pool: &PgPool, post_id: PostId) -> Result<Option<PostRecord>, DbError> {

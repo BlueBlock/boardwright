@@ -4,6 +4,7 @@
 pub mod blob;
 pub mod crypto;
 pub mod diff;
+pub mod media;
 pub mod password;
 pub mod plugin;
 pub mod rbac;
@@ -11,5 +12,6 @@ pub mod read_state;
 pub mod ssrf;
 pub mod totp;
 pub mod types;
+pub mod webauthn;
 
 pub const CRATE_NAME: &str = "bw-core";

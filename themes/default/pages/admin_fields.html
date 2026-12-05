@@ -61,14 +61,19 @@
   {% endfor -%}
 </section>
 
-<section class="bw-panel" style="padding: 16px;">
-  <h2 style="margin-top: 0; font-size: 1.05rem;">Smileys</h2>
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Smileys &amp; Custom Smiley Packs</h2>
   <form method="post" action="{{ url_for('/admin/smileys') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="text" name="code" placeholder="Code e.g. :)" required style="padding: 6px;">
     <input type="text" name="filename" placeholder="Filename e.g. smile.png" required style="padding: 6px;">
     <input type="text" name="description" placeholder="Description" style="padding: 6px;">
     <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Smiley</button>
+  </form>
+  <form method="post" action="{{ url_for('/admin/smileys/pack') }}" enctype="multipart/form-data" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; padding: 8px; background: var(--bw-bg-subtle); border-radius: 4px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label><strong>Upload Smiley Pack (.zip of PNG/GIF/WebP):</strong> <input type="file" name="pack" accept=".zip" required></label>
+    <button class="bw-btn bw-btn--sm" type="submit">Import Pack</button>
   </form>
   {% for s in smileys -%}
   <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
@@ -77,6 +82,24 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
     </form>
+  </div>
+  {% endfor -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Post Reactions (bw-reactions)</h2>
+  <form method="post" action="{{ url_for('/admin/reactions') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="reaction_key" placeholder="key (e.g. fire)" required style="padding: 6px; width: 120px;">
+    <input type="text" name="emoji" placeholder="emoji (e.g. 🔥)" required style="padding: 6px; width: 90px;">
+    <input type="text" name="label" placeholder="Label (e.g. Fire)" required style="padding: 6px; width: 140px;">
+    <input type="number" name="sort_order" value="10" style="padding: 6px; width: 70px;">
+    <label><input type="checkbox" name="is_enabled" value="1" checked> Enabled</label>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Reaction</button>
+  </form>
+  {% for rx in reaction_types -%}
+  <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
+    <span>{{ rx.emoji }} <strong>{{ rx.label }}</strong> (<code>{{ rx.reaction_key }}</code>, order {{ rx.sort_order }}, {% if rx.is_enabled %}enabled{% else %}disabled{% endif %})</span>
   </div>
   {% endfor -%}
 </section>

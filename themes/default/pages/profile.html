@@ -41,6 +41,34 @@
   <div>Posts: {{ profile.post_count }} &middot; Topics: {{ profile.topic_count }} &middot; Joined: {{ profile.joined_label }}{% if profile.last_active_label %} &middot; Last Active: {{ profile.last_active_label }}{% endif %}</div>
 </section>
 
+{% if viewer_is_staff -%}
+<section class="bw-panel" style="padding: 14px 16px; margin-bottom: 16px; border-left: 3px solid var(--bw-warning, #f59e0b);">
+  <h2 style="margin: 0 0 8px 0; font-size: 0.98rem;">Private Staff Notes (Visible to Staff Only)</h2>
+  <form method="post" action="{{ url_for('/mod/notes') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="target_type" value="user">
+    <input type="hidden" name="target_id" value="{{ profile.id }}">
+    <input type="hidden" name="next" value="{{ profile_base_url }}">
+    <input type="text" name="body" required placeholder="Add private moderation note about this member..." style="flex: 1; min-width: 240px; padding: 6px 8px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Add Staff Note</button>
+  </form>
+  {% if staff_notes | length == 0 -%}
+    <p style="margin: 0; font-size: 0.85rem; opacity: 0.75;">No staff notes recorded for this member.</p>
+  {% else -%}
+    {% for sn in staff_notes -%}
+    <div style="display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 4px 0; font-size: 0.88rem; border-top: 1px solid var(--bw-border-subtle);">
+      <span><strong>{{ sn.author_name }}</strong> ({{ sn.created_label }}): {{ sn.body }}</span>
+      <form method="post" action="{{ url_for('/mod/notes/' ~ sn.id ~ '/delete') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ profile_base_url }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+      </form>
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</section>
+{% endif -%}
+
 <div class="bw-toolbar" style="margin-bottom: 12px;">
   <div class="bw-toolbar-group">
     <a class="bw-btn{% if tab == 'overview' %} bw-btn--primary{% endif %}" href="{{ profile_base_url }}">Overview</a>

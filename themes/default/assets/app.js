@@ -231,6 +231,469 @@
     });
   }
 
+  function b64urlToBuf(str) {
+    const pad = "=".repeat((4 - (str.length % 4)) % 4);
+    const bin = atob(str.replace(/-/g, "+").replace(/_/g, "/") + pad);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out.buffer;
+  }
+
+  function bufToB64url(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function initHighlightAndMultiQuote() {
+    const STORAGE_KEY = "bw_multiquote_v1";
+    const insertBtn = document.querySelector("[data-bw-insert-quotes]");
+    const countEl = document.querySelector("[data-bw-quote-count]");
+    const replyArea = document.querySelector("#quick-reply textarea[name='body_raw'], textarea[name='body_raw']");
+
+    function loadQueue() {
+      try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]"); } catch (_) { return []; }
+    }
+    function saveQueue(items) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(items)); } catch (_) {}
+      if (insertBtn && countEl) {
+        countEl.textContent = String(items.length);
+        insertBtn.hidden = items.length === 0;
+      }
+    }
+    function appendQuote(author, postId, snippet) {
+      if (!replyArea) return;
+      const lines = snippet.trim().split(/\r?\n/).map((l) => `> ${l}`).join("\n");
+      const block = `> **${author}** ([#${postId}](/posts/${postId})):\n${lines}\n\n`;
+      replyArea.value = (replyArea.value ? replyArea.value.trimEnd() + "\n\n" : "") + block;
+      replyArea.dispatchEvent(new Event("input", { bubbles: true }));
+      replyArea.focus();
+    }
+
+    saveQueue(loadQueue());
+
+    document.querySelectorAll("[data-bw-multiquote]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const postId = btn.getAttribute("data-post-id") || "";
+        const author = btn.getAttribute("data-author") || "Member";
+        const article = btn.closest("article");
+        const bodyEl = article ? article.querySelector(".bw-post-body") : null;
+        const text = (bodyEl ? bodyEl.innerText : "").trim().slice(0, 600);
+        const q = loadQueue();
+        if (!q.some((x) => x.postId === postId)) {
+          q.push({ postId, author, text });
+          saveQueue(q);
+          btn.textContent = "Queued ✓";
+        }
+      });
+    });
+
+    if (insertBtn && replyArea) {
+      insertBtn.addEventListener("click", () => {
+        const q = loadQueue();
+        q.forEach((item) => appendQuote(item.author, item.postId, item.text));
+        saveQueue([]);
+      });
+    }
+
+    // Highlight-to-Quote popover on post body selections
+    if (replyArea) {
+      const pop = document.createElement("button");
+      pop.type = "button";
+      pop.className = "bw-btn bw-btn--sm bw-btn--primary bw-quote-popover";
+      pop.textContent = "Quote selection";
+      pop.hidden = true;
+      document.body.appendChild(pop);
+
+      let pendingSel = null;
+      document.addEventListener("mouseup", () => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed) { pop.hidden = true; return; }
+        const text = sel.toString().trim();
+        if (text.length < 3) { pop.hidden = true; return; }
+        const anchor = sel.anchorNode && sel.anchorNode.nodeType === 3 ? sel.anchorNode.parentElement : sel.anchorNode;
+        const body = anchor && anchor.closest ? anchor.closest(".bw-post-body") : null;
+        if (!body) { pop.hidden = true; return; }
+        const article = body.closest("article");
+        const postId = article ? (article.id || "").replace("post-", "") : "";
+        const authorBtn = article ? article.querySelector("[data-bw-multiquote]") : null;
+        const author = authorBtn ? authorBtn.getAttribute("data-author") || "Member" : "Member";
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        pendingSel = { author, postId, text: text.slice(0, 800) };
+        pop.style.left = `${Math.max(8, rect.left + window.scrollX)}px`;
+        pop.style.top = `${Math.max(8, rect.top + window.scrollY - 34)}px`;
+        pop.hidden = false;
+      });
+
+      pop.addEventListener("click", () => {
+        if (pendingSel) {
+          appendQuote(pendingSel.author, pendingSel.postId, pendingSel.text);
+          pendingSel = null;
+        }
+        pop.hidden = true;
+      });
+    }
+  }
+
+  function initAutoSaveAndPasteUpload() {
+    document.querySelectorAll("[data-bw-composer-form]").forEach((form) => {
+      const textarea = form.querySelector("textarea[name='body_raw']");
+      const csrfInput = form.querySelector("input[name='_csrf']");
+      const draftUrl = form.getAttribute("data-draft-url");
+      const uploadUrl = form.getAttribute("data-upload-url");
+      const topicId = form.getAttribute("data-topic-id") || "";
+      const boardId = form.getAttribute("data-board-id") || "";
+      const draftStatus = document.querySelector("[data-bw-draft-status]");
+      const uploadStatus = form.querySelector("[data-bw-upload-status]");
+      const attachIdsInput = form.querySelector("[data-bw-attachment-ids]");
+      if (!textarea || !csrfInput) return;
+
+      let timer = null;
+      if (draftUrl) {
+        textarea.addEventListener("input", () => {
+          clearTimeout(timer);
+          timer = setTimeout(async () => {
+            const params = new URLSearchParams();
+            params.set("_csrf", csrfInput.value);
+            if (topicId) params.set("topic_id", topicId);
+            if (boardId) params.set("board_id", boardId);
+            params.set("body_raw", textarea.value);
+            const fmtSel = form.querySelector("select[name='body_format']");
+            if (fmtSel) params.set("body_format", fmtSel.value);
+            try {
+              const resp = await fetch(draftUrl, { method: "POST", body: params });
+              if (resp.ok && draftStatus) draftStatus.textContent = "Draft saved";
+            } catch (_) {}
+          }, 2500);
+        });
+      }
+
+      async function uploadFile(file) {
+        if (!uploadUrl || !file) return;
+        if (uploadStatus) uploadStatus.textContent = `Uploading ${file.name || "image"}...`;
+        const fd = new FormData();
+        fd.append("file", file, file.name || "pasted-image.png");
+        try {
+          const resp = await fetch(uploadUrl, {
+            method: "POST",
+            headers: { "x-csrf-token": csrfInput.value },
+            body: fd
+          });
+          if (!resp.ok) {
+            if (uploadStatus) uploadStatus.textContent = "Upload failed";
+            return;
+          }
+          const data = await resp.json();
+          if (attachIdsInput) {
+            const cur = attachIdsInput.value ? attachIdsInput.value.split(",").filter(Boolean) : [];
+            cur.push(String(data.id));
+            attachIdsInput.value = cur.join(",");
+          }
+          const md = data.mime_type && data.mime_type.startsWith("image/")
+            ? `\n![${data.filename}](/attachments/${data.id})\n`
+            : `\n[${data.filename}](/attachments/${data.id})\n`;
+          textarea.value += md;
+          textarea.dispatchEvent(new Event("input", { bubbles: true }));
+          if (uploadStatus) uploadStatus.textContent = `Uploaded ${data.filename} (EXIF stripped)`;
+        } catch (_) {
+          if (uploadStatus) uploadStatus.textContent = "Upload error";
+        }
+      }
+
+      textarea.addEventListener("paste", (e) => {
+        const items = e.clipboardData && e.clipboardData.items;
+        if (!items) return;
+        for (const it of items) {
+          if (it.kind === "file" && it.type.startsWith("image/")) {
+            e.preventDefault();
+            uploadFile(it.getAsFile());
+            break;
+          }
+        }
+      });
+
+      textarea.addEventListener("dragover", (e) => { e.preventDefault(); });
+      textarea.addEventListener("drop", (e) => {
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (!files || !files.length) return;
+        e.preventDefault();
+        Array.from(files).forEach(uploadFile);
+      });
+    });
+  }
+
+  function initWebAuthnPasskeys() {
+    const regBtn = document.querySelector("[data-bw-passkey-register]");
+    const loginBtn = document.querySelector("[data-bw-passkey-login]");
+    const statusEl = document.querySelector("[data-bw-passkey-status]");
+
+    if (regBtn) {
+      regBtn.addEventListener("click", async () => {
+        if (!window.PublicKeyCredential) {
+          if (statusEl) statusEl.textContent = "Passkeys are not supported in this browser.";
+          return;
+        }
+        const csrf = regBtn.getAttribute("data-csrf") || "";
+        const startUrl = regBtn.getAttribute("data-start-url");
+        const finishUrl = regBtn.getAttribute("data-finish-url");
+        const labelInput = document.querySelector("[data-bw-passkey-label]");
+        try {
+          if (statusEl) statusEl.textContent = "Touch your security key or biometric sensor...";
+          const r1 = await fetch(startUrl, { method: "POST", headers: { "x-csrf-token": csrf } });
+          if (!r1.ok) throw new Error("Failed to start registration");
+          const opts = await r1.json();
+          const challengeB64 = opts.challenge;
+          opts.challenge = b64urlToBuf(opts.challenge);
+          opts.user.id = b64urlToBuf(opts.user.id);
+          opts.excludeCredentials = (opts.excludeCredentials || []).map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
+          const cred = await navigator.credentials.create({ publicKey: opts });
+          const r2 = await fetch(finishUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-csrf-token": csrf },
+            body: JSON.stringify({
+              challenge: challengeB64,
+              client_data_json: bufToB64url(cred.response.clientDataJSON),
+              attestation_object: bufToB64url(cred.response.attestationObject),
+              label: labelInput ? labelInput.value : "Passkey"
+            })
+          });
+          if (!r2.ok) throw new Error("Passkey verification failed");
+          window.location.reload();
+        } catch (err) {
+          if (statusEl) statusEl.textContent = err.message || "Passkey registration cancelled.";
+        }
+      });
+    }
+
+    if (loginBtn) {
+      loginBtn.addEventListener("click", async () => {
+        if (!window.PublicKeyCredential) {
+          if (statusEl) statusEl.textContent = "Passkeys are not supported in this browser.";
+          return;
+        }
+        const startUrl = loginBtn.getAttribute("data-start-url");
+        const finishUrl = loginBtn.getAttribute("data-finish-url");
+        const userInput = document.querySelector("input[name='identifier']");
+        const nextInput = document.querySelector("input[name='next']");
+        try {
+          if (statusEl) statusEl.textContent = "Waiting for passkey...";
+          const r1 = await fetch(startUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ username: userInput ? userInput.value : "" })
+          });
+          if (!r1.ok) throw new Error("Failed to start passkey login");
+          const opts = await r1.json();
+          const challengeB64 = opts.challenge;
+          opts.challenge = b64urlToBuf(opts.challenge);
+          opts.allowCredentials = (opts.allowCredentials || []).map((c) => ({ ...c, id: b64urlToBuf(c.id) }));
+          const assertion = await navigator.credentials.get({ publicKey: opts });
+          const r2 = await fetch(finishUrl, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              challenge: challengeB64,
+              credential_id: bufToB64url(assertion.rawId),
+              client_data_json: bufToB64url(assertion.response.clientDataJSON),
+              authenticator_data: bufToB64url(assertion.response.authenticatorData),
+              signature: bufToB64url(assertion.response.signature),
+              next: nextInput ? nextInput.value : null
+            })
+          });
+          if (!r2.ok) throw new Error("Passkey sign-in failed");
+          const res = await r2.json();
+          window.location.assign(res.redirect || "/");
+        } catch (err) {
+          if (statusEl) statusEl.textContent = err.message || "Passkey login cancelled.";
+        }
+      });
+    }
+  }
+
+  function isTypingTarget(el) {
+    if (!el) return false;
+    const tag = (el.tagName || "").toLowerCase();
+    return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
+  }
+
+  function initCommandPaletteAndKeys() {
+    const dialog = document.getElementById("bw-palette-dialog");
+    const input = document.getElementById("bw-palette-input");
+    const list = document.getElementById("bw-palette-list");
+    const paletteUrl = document.body.getAttribute("data-bw-palette-url");
+    let items = null;
+    let activeIdx = 0;
+
+    function render(filter) {
+      if (!list || !items) return;
+      const q = (filter || "").trim().toLowerCase();
+      const filtered = items.filter((it) =>
+        !q || it.label.toLowerCase().includes(q) || it.group.toLowerCase().includes(q)
+      );
+      list.innerHTML = "";
+      activeIdx = 0;
+      filtered.slice(0, 25).forEach((it, idx) => {
+        const li = document.createElement("li");
+        li.className = "bw-palette-item" + (idx === 0 ? " is-active" : "");
+        const a = document.createElement("a");
+        a.href = it.url;
+        const grp = document.createElement("span");
+        grp.className = "bw-palette-group";
+        grp.textContent = it.group;
+        const lbl = document.createElement("span");
+        lbl.textContent = it.label;
+        a.appendChild(grp);
+        a.appendChild(lbl);
+        li.appendChild(a);
+        list.appendChild(li);
+      });
+    }
+
+    async function openPalette() {
+      if (!dialog || !input) return;
+      if (!items && paletteUrl) {
+        try {
+          const r = await fetch(paletteUrl, { headers: { accept: "application/json" } });
+          if (r.ok) {
+            const d = await r.json();
+            items = d.items || [];
+          }
+        } catch (_) {
+          items = [];
+        }
+      }
+      if (typeof dialog.showModal === "function" && !dialog.open) {
+        dialog.showModal();
+      }
+      input.value = "";
+      render("");
+      input.focus();
+    }
+
+    document.querySelectorAll("[data-bw-open-palette]").forEach((btn) => {
+      btn.addEventListener("click", openPalette);
+    });
+    document.querySelectorAll("[data-bw-close-palette]").forEach((btn) => {
+      btn.addEventListener("click", () => { if (dialog && dialog.open) dialog.close(); });
+    });
+
+    if (input && list && dialog) {
+      input.addEventListener("input", () => render(input.value));
+      input.addEventListener("keydown", (e) => {
+        const rows = Array.from(list.querySelectorAll(".bw-palette-item"));
+        if (!rows.length) return;
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          rows[activeIdx]?.classList.remove("is-active");
+          activeIdx = (activeIdx + 1) % rows.length;
+          rows[activeIdx]?.classList.add("is-active");
+          rows[activeIdx]?.scrollIntoView({ block: "nearest" });
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          rows[activeIdx]?.classList.remove("is-active");
+          activeIdx = (activeIdx - 1 + rows.length) % rows.length;
+          rows[activeIdx]?.classList.add("is-active");
+          rows[activeIdx]?.scrollIntoView({ block: "nearest" });
+        } else if (e.key === "Enter") {
+          const link = rows[activeIdx]?.querySelector("a");
+          if (link) {
+            e.preventDefault();
+            window.location.assign(link.href);
+          }
+        }
+      });
+      dialog.addEventListener("click", (e) => {
+        if (e.target === dialog) dialog.close();
+      });
+    }
+
+    // Global keyboard shortcuts: Ctrl/Cmd+K, '/', and j/k post navigation
+    let postIndex = -1;
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        openPalette();
+        return;
+      }
+      if (isTypingTarget(e.target) || (dialog && dialog.open)) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        openPalette();
+      } else if (e.key === "j" || e.key === "k") {
+        const posts = Array.from(document.querySelectorAll("#bw-post-list > article, #bw-post-list > details"));
+        if (!posts.length) return;
+        e.preventDefault();
+        if (postIndex >= 0 && posts[postIndex]) posts[postIndex].classList.remove("bw-post--focused");
+        postIndex = e.key === "j"
+          ? Math.min(posts.length - 1, postIndex + 1)
+          : Math.max(0, postIndex <= 0 ? 0 : postIndex - 1);
+        posts[postIndex].classList.add("bw-post--focused");
+        posts[postIndex].scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  }
+
+  function initLiveSseUpdates() {
+    if (typeof window.EventSource !== "function") return;
+    const baseUrl = document.body.getAttribute("data-bw-sse-url");
+    if (!baseUrl) return;
+    const banner = document.getElementById("bw-live-reply-banner");
+    const bannerText = banner ? banner.querySelector("[data-bw-live-reply-text]") : null;
+    const topicId = banner ? banner.getAttribute("data-bw-sse-topic") : null;
+    const notifBadge = document.getElementById("bw-nav-notifs");
+    if (!topicId && !notifBadge) return;
+
+    const url = topicId ? `${baseUrl}?topic_id=${encodeURIComponent(topicId)}` : baseUrl;
+    let newReplies = 0;
+    try {
+      const es = new EventSource(url);
+      es.addEventListener("topic_reply", (ev) => {
+        if (!banner || !bannerText) return;
+        newReplies += 1;
+        let author = "";
+        try {
+          const payload = JSON.parse(ev.data || "{}");
+          if (payload.author_name) author = ` (latest by ${payload.author_name})`;
+        } catch (_) {}
+        bannerText.textContent = `${newReplies} new ${newReplies === 1 ? "reply" : "replies"}${author}`;
+        banner.hidden = false;
+      });
+      es.addEventListener("user_alert", () => {
+        if (!notifBadge) return;
+        const cur = parseInt(notifBadge.textContent || "0", 10);
+        notifBadge.textContent = String(Number.isFinite(cur) ? cur + 1 : 1);
+      });
+    } catch (_) {}
+  }
+
+  function initReactionButtons() {
+    document.querySelectorAll("[data-bw-reaction-form]").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = form.querySelector("button");
+        const countEl = form.querySelector("[data-bw-rx-count]");
+        const params = new URLSearchParams(new FormData(form));
+        try {
+          const resp = await fetch(form.action, {
+            method: "POST",
+            headers: { accept: "application/json" },
+            body: params
+          });
+          if (!resp.ok) {
+            form.submit();
+            return;
+          }
+          const data = await resp.json();
+          if (btn) btn.classList.toggle("bw-reaction-pill--active", Boolean(data.active));
+          if (countEl && typeof data.count === "number") countEl.textContent = String(data.count);
+        } catch (_) {
+          form.submit();
+        }
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initThemePicker();
     initCategoryCollapse();
@@ -238,5 +701,11 @@
     initCopyButtons();
     initMultiQuoteAndComposer();
     initLightbox();
+    initHighlightAndMultiQuote();
+    initAutoSaveAndPasteUpload();
+    initWebAuthnPasskeys();
+    initCommandPaletteAndKeys();
+    initLiveSseUpdates();
+    initReactionButtons();
   });
 })();

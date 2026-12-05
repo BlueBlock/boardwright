@@ -10,14 +10,17 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
 use bw_core::blob::attachment_storage_key;
 use bw_core::diff::{DiffLine, compute_line_diff};
+use bw_core::media::strip_image_metadata;
 use bw_core::plugin::{ModerationDecision, PostGuardInput};
 use bw_core::types::{AttachmentId, BoardId, BodyFormat, PostId, TopicId, UserId};
+use bw_db::beyond::{BacklinkRepo, SlowModeRepo};
 use bw_db::forum::{CreateReplyInput, CreateTopicInput, ForumRepo};
 use bw_db::media::{MediaRepo, NewAttachmentInput};
 use bw_db::polls::{NewPollInput, PollRepo};
 use bw_db::rbac::RbacRepo;
 use bw_db::social::{NotificationRepo, PrefixRepo, WatchRepo};
 use bw_db::users::UserRepo;
+use bw_db::wave2::ProbationPolicy;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -25,12 +28,13 @@ use sqlx::types::ipnetwork::IpNetwork;
 
 use crate::auth_middleware::{AuthContext, verify_csrf};
 use crate::client_ip::ResolvedClientIp;
+use crate::ecosystem_handlers::maybe_enqueue_ap_post_fanout;
 use crate::error::WebError;
 use crate::forum_handlers::{
     SiteChrome, fmt_time, load_viewer_context, resolve_page_theme, resource_path,
 };
 use crate::security_headers::CspNonce;
-use crate::state::AppState;
+use crate::state::{AppState, LiveEvent};
 use crate::url::slugify;
 use crate::webhooks::enqueue_domain_event;
 
@@ -224,6 +228,14 @@ pub async fn new_topic_post(
         ctx.settings.default_post_format,
     );
     let mut is_approved = eval.can_board(Some(&sess.identity), "post.bypass_approval", bid);
+    let probation = ProbationPolicy::load(&state.pool).await?;
+    if probation.should_hold_post(
+        sess.user.post_count,
+        sess.identity.is_staff || sess.identity.is_admin,
+        &body_raw,
+    ) {
+        is_approved = false;
+    }
     let guard_input = PostGuardInput {
         author_id: sess.user.user_id(),
         board_id: bid,
@@ -274,6 +286,13 @@ pub async fn new_topic_post(
     .await?;
     MediaRepo::delete_draft(&state.pool, sess.user.user_id(), Some(bid), None).await?;
     apply_embeds_plugin_to_post(&state, first_post.id, &first_post.body_html_cache).await;
+    let _ = BacklinkRepo::sync_for_post(
+        &state.pool,
+        PostId(first_post.id),
+        TopicId(topic.id),
+        &body_raw,
+    )
+    .await;
 
     if let Some(q) = form
         .poll_question
@@ -339,6 +358,7 @@ pub async fn new_topic_post(
             }),
         )
         .await;
+        maybe_enqueue_ap_post_fanout(&state, bid, PostId(first_post.id)).await;
     }
 
     Ok(Redirect::to(
@@ -467,6 +487,14 @@ pub async fn reply_post(
         .filter(|s| !s.is_empty())
         .map_or_else(|| format!("Re: {}", topic.title), ToOwned::to_owned);
     let mut is_approved = eval.can_board(Some(&sess.identity), "post.bypass_approval", bid);
+    let probation = ProbationPolicy::load(&state.pool).await?;
+    if probation.should_hold_post(
+        sess.user.post_count,
+        sess.identity.is_staff || sess.identity.is_admin,
+        &body_raw,
+    ) {
+        is_approved = false;
+    }
     let guard_input = PostGuardInput {
         author_id: sess.user.user_id(),
         board_id: bid,
@@ -485,6 +513,21 @@ pub async fn reply_post(
                     return Err(WebError::Forbidden(user_message));
                 }
             }
+        }
+    }
+
+    if !eval.can_moderate_board(&sess.identity, bid) {
+        let slow_secs = SlowModeRepo::get_topic_slow_mode(&state.pool, tid).await?;
+        if let Some(wait_secs) =
+            SlowModeRepo::remaining_cooldown_secs(&state.pool, tid, sess.user.user_id(), slow_secs)
+                .await?
+        {
+            return Err(WebError::TooManyRequests {
+                retry_after: u64::try_from(wait_secs).unwrap_or(1),
+                message: format!(
+                    "Slow mode is active in this topic. Please wait {wait_secs}s before replying again."
+                ),
+            });
         }
     }
 
@@ -514,8 +557,15 @@ pub async fn reply_post(
     .await?;
     MediaRepo::delete_draft(&state.pool, sess.user.user_id(), None, Some(tid)).await?;
     apply_embeds_plugin_to_post(&state, post.id, &post.body_html_cache).await;
+    let _ = BacklinkRepo::sync_for_post(&state.pool, PostId(post.id), tid, &body_raw).await;
 
     if is_approved {
+        let _ = state.live_tx.send(LiveEvent::TopicReply {
+            topic_id: tid.0,
+            board_id: bid.0,
+            post_id: post.id,
+            author_name: sess.user.display_name.clone(),
+        });
         dispatch_post_notifications(
             &state,
             &ctx,
@@ -542,6 +592,7 @@ pub async fn reply_post(
             }),
         )
         .await;
+        maybe_enqueue_ap_post_fanout(&state, bid, PostId(post.id)).await;
     }
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{}", post.id))).into_response())
@@ -666,6 +717,13 @@ pub async fn edit_post_post(
     )
     .await?;
     apply_embeds_plugin_to_post(&state, updated.id, &updated.body_html_cache).await;
+    let _ = BacklinkRepo::sync_for_post(
+        &state.pool,
+        PostId(updated.id),
+        TopicId(updated.topic_id),
+        body_raw,
+    )
+    .await;
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{post_id}"))).into_response())
 }
@@ -919,6 +977,8 @@ pub async fn attachment_upload_post(
     };
 
     let detected_mime = detect_mime_from_magic(&filename, &bytes);
+    // Strip EXIF, GPS, XMP, and text metadata losslessly from JPEG/PNG/WebP uploads.
+    let bytes = bytes::Bytes::from(strip_image_metadata(&detected_mime, &bytes));
     let mut sha = Sha256::new();
     sha.update(&bytes);
     let digest = sha.finalize().to_vec();
@@ -1243,6 +1303,9 @@ async fn dispatch_post_notifications(
             serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
         )
         .await;
+        let _ = state.live_tx.send(LiveEvent::UserAlert {
+            user_id: target_id.0,
+        });
     }
 
     // 2. Watched topic reply / watched board new topic notifications
@@ -1270,6 +1333,7 @@ async fn dispatch_post_notifications(
                     serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
                 )
                 .await;
+                let _ = state.live_tx.send(LiveEvent::UserAlert { user_id: uid.0 });
             }
         }
     } else if let Ok(subs) =
@@ -1295,6 +1359,7 @@ async fn dispatch_post_notifications(
                 serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
             )
             .await;
+            let _ = state.live_tx.send(LiveEvent::UserAlert { user_id: uid.0 });
         }
     }
 }

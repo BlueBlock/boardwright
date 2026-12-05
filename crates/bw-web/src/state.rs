@@ -20,7 +20,7 @@ use bw_db::settings::{SettingsRepo, SiteSettings};
 use rand::RngCore;
 use rand::rngs::OsRng;
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, broadcast};
 use zeroize::Zeroizing;
 
 use crate::auth_middleware::AuthContext;
@@ -37,6 +37,20 @@ pub struct SiteMetadataSnapshot {
     pub settings: SiteSettings,
     pub snapshot: PermissionSnapshot,
     pub loaded_at: Instant,
+}
+
+/// Lightweight in-process real-time events streamed via optional SSE (`/events/stream`).
+#[derive(Debug, Clone)]
+pub enum LiveEvent {
+    TopicReply {
+        topic_id: i64,
+        board_id: i64,
+        post_id: i64,
+        author_name: String,
+    },
+    UserAlert {
+        user_id: i64,
+    },
 }
 
 #[derive(Clone)]
@@ -64,6 +78,7 @@ pub struct AppState {
     pub dev_switcher_enabled: bool,
     pub dev_switcher_users: Arc<ArcSwap<Vec<DevSwitcherUser>>>,
     pub metrics: Arc<RuntimeMetrics>,
+    pub live_tx: broadcast::Sender<LiveEvent>,
 }
 
 impl AppState {
@@ -140,6 +155,8 @@ impl AppState {
 
         let max_hashes = config.security.max_concurrent_hashes.max(2);
 
+        let (live_tx, _) = broadcast::channel(256);
+
         Ok(Self {
             config: Arc::new(config),
             urls,
@@ -164,6 +181,7 @@ impl AppState {
             dev_switcher_enabled: false,
             dev_switcher_users: Arc::new(ArcSwap::from_pointee(Vec::new())),
             metrics: Arc::new(RuntimeMetrics::default()),
+            live_tx,
         })
     }
 

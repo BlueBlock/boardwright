@@ -13,6 +13,7 @@ use bw_core::types::{
     AccountStatus, BoardId, BodyFormat, CategoryId, GroupId, PasswordScheme, UserId,
 };
 use bw_db::admin::AdminRepo;
+use bw_db::federation::FederationRepo;
 use bw_db::forum::ForumRepo;
 use bw_db::jobs::JobsRepo;
 use bw_db::moderation::AuditRepo;
@@ -21,8 +22,10 @@ use bw_db::profile::ProfileRepo;
 use bw_db::settings::SettingsRepo;
 use bw_db::social::PrefixRepo;
 use bw_db::users::{NewUserInput, UserRepo};
+use bw_db::wave2::ProbationPolicy;
 use bw_db::webhooks::WebhookRepo;
 use bw_plugins::activity::ActivityRepo;
+use bw_plugins::reactions::ReactionsRepo;
 use bw_plugins::wasm::scan_disk_wasm_plugins;
 use serde::Deserialize;
 use sqlx::types::ipnetwork::IpNetwork;
@@ -30,6 +33,7 @@ use zeroize::Zeroizing;
 
 use crate::auth_middleware::{AuthContext, AuthenticatedSession, verify_csrf};
 use crate::client_ip::ResolvedClientIp;
+use crate::ecosystem_handlers::load_registry_preview;
 use crate::error::WebError;
 use crate::forum_handlers::{SiteChrome, fmt_time, load_viewer_context};
 use crate::security_headers::CspNonce;
@@ -95,6 +99,10 @@ pub struct AdminSettingsForm {
     pub topics_per_page: i32,
     pub posts_per_page: i32,
     pub deletion_mode: String,
+    pub probation_post_threshold: Option<i32>,
+    pub probation_block_links: Option<String>,
+    pub federation_settings_present: Option<String>,
+    pub federation_enabled: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -375,6 +383,9 @@ pub async fn admin_settings_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
+    let probation = ProbationPolicy::load(&state.pool).await?;
+    let federation_enabled = FederationRepo::is_enabled(&state.pool).await?;
+    let federation_followers = FederationRepo::count_followers(&state.pool, None).await?;
     let tid = theme.id.clone();
     let html = state.themes.load().render(
         &tid,
@@ -390,6 +401,14 @@ pub async fn admin_settings_get(
             "viewer_is_staff": true,
             "unread_badge": ctx.unread_badge,
             "settings": ctx.settings,
+            "probation": {
+                "post_threshold": probation.post_threshold,
+                "links_only": probation.links_only,
+            },
+            "federation": {
+                "enabled": federation_enabled,
+                "followers": federation_followers,
+            },
         }),
     )?;
     Ok(Html(html).into_response())
@@ -477,6 +496,31 @@ pub async fn admin_settings_post(
         uid,
     )
     .await?;
+    if let Some(thresh) = form.probation_post_threshold {
+        SettingsRepo::set_raw(
+            &state.pool,
+            "security.probation_post_threshold",
+            serde_json::json!(thresh.clamp(0, 100)),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "security.probation_block_links",
+            serde_json::json!(form.probation_block_links.is_some()),
+            uid,
+        )
+        .await?;
+    }
+    if form.federation_settings_present.is_some() {
+        SettingsRepo::set_raw(
+            &state.pool,
+            "federation.enabled",
+            serde_json::json!(form.federation_enabled.is_some()),
+            uid,
+        )
+        .await?;
+    }
 
     state
         .allow_guest_access
@@ -526,6 +570,12 @@ pub async fn admin_boards_get(
         .into_iter()
         .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "sort_order": c.sort_order }))
         .collect();
+    let sol_rows: Vec<(i64, bool)> = sqlx::query_as("SELECT id, enable_solutions FROM boards")
+        .fetch_all(&state.pool)
+        .await
+        .map_err(bw_db::error::DbError::from)?;
+    let sol_map: HashMap<i64, bool> = sol_rows.into_iter().collect();
+
     let boards_vm: Vec<serde_json::Value> = boards
         .into_iter()
         .map(|b| {
@@ -541,6 +591,7 @@ pub async fn admin_boards_get(
                 "require_prefix": b.require_prefix,
                 "is_recycle_bin": b.is_recycle_bin,
                 "redirect_url": b.redirect_url,
+                "enable_solutions": sol_map.get(&b.id).copied().unwrap_or(false),
             })
         })
         .collect();
@@ -1300,10 +1351,11 @@ pub async fn admin_fields_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
-    let (fields, prefixes, smileys) = tokio::try_join!(
+    let (fields, prefixes, smileys, reaction_types) = tokio::try_join!(
         ProfileRepo::list_fields(&state.pool),
         PrefixRepo::list_all_prefixes(&state.pool),
         AdminRepo::list_smileys(&state.pool),
+        ReactionsRepo::list_all_types(&state.pool),
     )?;
 
     let tid = theme.id.clone();
@@ -1329,6 +1381,7 @@ pub async fn admin_fields_get(
             "smileys": smileys.into_iter().map(|s| serde_json::json!({
                 "id": s.id, "code": s.code, "filename": s.filename, "description": s.description
             })).collect::<Vec<_>>(),
+            "reaction_types": reaction_types,
         }),
     )?;
     Ok(Html(html).into_response())
@@ -1662,6 +1715,7 @@ pub async fn admin_plugins_get(
         })
         .collect();
 
+    let registry_preview = load_registry_preview(&state).await;
     let tid = theme.id.clone();
     let html = state.themes.load().render(
         &tid,
@@ -1680,6 +1734,14 @@ pub async fn admin_plugins_get(
             "embeds_fetch_metadata": fetch_meta,
             "plugins_dir": state.config.plugins.plugins_dir.display().to_string(),
             "wasm_plugins": wasm_vm,
+            "registry": {
+                "url": registry_preview.registry_url,
+                "trusted_keys_text": registry_preview.trusted_keys_text,
+                "verified_algorithms": registry_preview.verified_algorithms.join(", "),
+                "error": registry_preview.error,
+                "name": registry_preview.index.as_ref().map(|i| i.registry_name.clone()),
+                "plugins": registry_preview.index.map(|i| i.plugins).unwrap_or_default(),
+            },
         }),
     )?;
     Ok(Html(html).into_response())

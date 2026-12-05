@@ -2,8 +2,10 @@
 
 pub mod admin;
 pub mod auth;
+pub mod beyond;
 pub mod blob;
 pub mod error;
+pub mod federation;
 pub mod forum;
 pub mod jobs;
 pub mod media;
@@ -20,6 +22,7 @@ pub mod seed;
 pub mod settings;
 pub mod social;
 pub mod users;
+pub mod wave2;
 pub mod webhooks;
 
 pub use pool::MIGRATOR;

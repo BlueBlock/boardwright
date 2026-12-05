@@ -17,6 +17,8 @@
     <div class="bw-toolbar-group">
       {% if topic.is_sticky %}{{ ui.badge("Sticky", "mod") }}{% endif %}
       {% if topic.is_locked %}{{ ui.badge("Locked", "warn") }}{% endif %}
+      {% if topic.solution_post_id %}{{ ui.badge("Solved", "member") }}{% endif %}
+      {% if topic.slow_mode_seconds and topic.slow_mode_seconds > 0 %}{{ ui.badge("Slow Mode: " ~ topic.slow_mode_seconds ~ "s", "warn") }}{% endif %}
       {% if topic.is_deleted %}{{ ui.badge("Soft-Deleted", "warn") }}{% endif %}
       {% if not topic.is_approved %}{{ ui.badge("Unapproved", "warn") }}{% endif %}
       <span>Started by {{ topic.author_name }} &middot; {{ topic.view_count }} views</span>
@@ -39,7 +41,77 @@
       {% endif -%}
     </div>
   </div>
+  <div class="bw-toolbar bw-thread-nav" style="margin-top: 10px; margin-bottom: 0; flex-wrap: wrap; gap: 6px;">
+    <div class="bw-toolbar-group" style="flex-wrap: wrap; gap: 6px;">
+      <a class="bw-btn bw-btn--sm{% if not reader_mode and not gallery_mode and not author_filter and not topic_search_q %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}">All Posts</a>
+      {% if threadmarks | length > 0 -%}
+      <a class="bw-btn bw-btn--sm{% if reader_mode %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?reader=1">Reader Mode ({{ threadmarks | length }})</a>
+      {% endif -%}
+      {% if topic.author_id -%}
+      <a class="bw-btn bw-btn--sm{% if author_filter == topic.author_id %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?author={{ topic.author_id }}">OP Only</a>
+      {% endif -%}
+      <a class="bw-btn bw-btn--sm{% if gallery_mode %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?gallery=1">Thread Gallery</a>
+    </div>
+    <form method="get" action="{{ topic.base_url }}" style="display: inline-flex; gap: 4px; align-items: center;">
+      <input type="search" name="q" value="{{ topic_search_q }}" placeholder="Search this topic..." style="padding: 4px 8px; font-size: 0.85rem;">
+      <button class="bw-btn bw-btn--sm" type="submit">Find</button>
+    </form>
+  </div>
 </section>
+
+{% if threadmarks | length > 0 -%}
+<details class="bw-panel" style="padding: 10px 14px; margin-bottom: 12px;">
+  <summary style="cursor: pointer; font-weight: 600;">Threadmarks ({{ threadmarks | length }})</summary>
+  <ol style="margin: 8px 0 0 18px; display: grid; gap: 4px;">
+    {% for tm in threadmarks -%}
+    <li>
+      <span class="bw-badge">{{ tm.category }}</span>
+      <a href="{{ tm.url }}">{{ tm.label }}</a>
+    </li>
+    {% endfor -%}
+  </ol>
+</details>
+{% endif -%}
+
+{% if solution_banner -%}
+<section class="bw-panel bw-solution-banner" style="padding: 12px 16px; margin-bottom: 12px; border-left: 4px solid var(--bw-accent, #22c55e);">
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+    <strong>Accepted Solution by {{ solution_banner.author_name }}</strong>
+    <a class="bw-btn bw-btn--sm" href="{{ solution_banner.url }}">Jump to Solution</a>
+  </div>
+  {% if solution_banner.excerpt -%}
+  <p style="margin: 6px 0 0 0; opacity: 0.9;">{{ solution_banner.excerpt }}</p>
+  {% endif -%}
+</section>
+{% endif -%}
+
+{% if gallery_mode -%}
+<section class="bw-panel" style="padding: 14px 16px; margin-bottom: 14px;">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+    <h2 style="margin: 0; font-size: 1.05rem;">Thread Media Gallery ({{ gallery_items | length }})</h2>
+    <a class="bw-btn bw-btn--sm" href="{{ topic.base_url }}">Back to Thread</a>
+  </div>
+  {% if gallery_items | length == 0 -%}
+    <p>No attachments have been posted in this topic yet.</p>
+  {% else -%}
+  <div class="bw-gallery-grid">
+    {% for g in gallery_items -%}
+    <figure class="bw-gallery-card">
+      {% if g.is_image -%}
+      <a href="{{ g.url }}" target="_blank" rel="noopener"><img src="{{ g.url }}" alt="{{ g.filename }}" loading="lazy"></a>
+      {% else -%}
+      <a class="bw-btn bw-btn--sm" href="{{ g.url }}">{{ g.filename }}</a>
+      {% endif -%}
+      <figcaption>
+        <span>{{ g.filename }} ({{ g.size_label }})</span>
+        <a href="{{ g.post_url }}">Post #{{ g.post_id }} by {{ g.author_name }}</a>
+      </figcaption>
+    </figure>
+    {% endfor -%}
+  </div>
+  {% endif -%}
+</section>
+{% endif -%}
 
 {% if mod_tools and mod_tools.show -%}
 <details class="bw-panel" style="padding: 12px 16px; margin-bottom: 12px;">
@@ -79,6 +151,23 @@
       </form>
       {% endif -%}
     </div>
+
+    {% if mod_tools.can_lock -%}
+    <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/slow-mode') }}" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label>Slow Mode:
+        <select name="slow_mode_seconds">
+          <option value="0"{% if topic.slow_mode_seconds == 0 %} selected{% endif %}>Off</option>
+          <option value="30"{% if topic.slow_mode_seconds == 30 %} selected{% endif %}>30s</option>
+          <option value="60"{% if topic.slow_mode_seconds == 60 %} selected{% endif %}>1 min</option>
+          <option value="300"{% if topic.slow_mode_seconds == 300 %} selected{% endif %}>5 min</option>
+          <option value="600"{% if topic.slow_mode_seconds == 600 %} selected{% endif %}>10 min</option>
+          <option value="3600"{% if topic.slow_mode_seconds == 3600 %} selected{% endif %}>1 hour</option>
+        </select>
+      </label>
+      <button class="bw-btn bw-btn--sm" type="submit">Set Slow Mode</button>
+    </form>
+    {% endif -%}
 
     {% if mod_tools.can_move -%}
     <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/move') }}" style="display: flex; gap: 6px; align-items: center;">
@@ -129,9 +218,38 @@
       {% endfor -%}
     </div>
     {% endif -%}
+
+    {% if viewer_is_staff -%}
+    <div style="border-top: 1px solid var(--bw-border-subtle); padding-top: 10px;">
+      <strong style="display: block; margin-bottom: 6px;">Private Staff Notes (Staff Only)</strong>
+      <form method="post" action="{{ url_for('/mod/notes') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="target_type" value="topic">
+        <input type="hidden" name="target_id" value="{{ topic.id }}">
+        <input type="hidden" name="next" value="{{ topic.base_url }}">
+        <input type="text" name="body" required placeholder="Add private staff note on this topic..." style="flex: 1; min-width: 220px; padding: 4px 8px;">
+        <button class="bw-btn bw-btn--sm" type="submit">Add Note</button>
+      </form>
+      {% for sn in staff_notes -%}
+      <div style="display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 4px 0; font-size: 0.86rem;">
+        <span><strong>{{ sn.author_name }}</strong> ({{ sn.created_label }}): {{ sn.body }}</span>
+        <form method="post" action="{{ url_for('/mod/notes/' ~ sn.id ~ '/delete') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="next" value="{{ topic.base_url }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+        </form>
+      </div>
+      {% endfor -%}
+    </div>
+    {% endif -%}
   </div>
 </details>
 {% endif -%}
+
+<div id="bw-live-reply-banner" class="bw-alert bw-alert--info bw-live-banner" data-bw-sse-topic="{{ topic.id }}" hidden>
+  <span data-bw-live-reply-text>New replies posted</span>
+  <a class="bw-btn bw-btn--sm bw-btn--primary" href="{{ topic.base_url }}">Click to reload</a>
+</div>
 
 <div class="bw-toolbar">
   {% include "partials/pagination.html" %}
@@ -253,7 +371,59 @@
         <div class="bw-signature">{{ p.author_signature_html | safe }}</div>
         {% endif -%}
 
+        {% if reactions_enabled and p.reactions | length > 0 -%}
+        <div class="bw-reactions-bar" aria-label="Post reactions">
+          {% for rx in p.reactions -%}
+            {% if viewer_authenticated -%}
+            <form method="post" action="{{ url_for('/plugins/reactions/toggle') }}" style="display: inline;" data-bw-reaction-form>
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="post_id" value="{{ p.id }}">
+              <input type="hidden" name="reaction_key" value="{{ rx.reaction_key }}">
+              <button class="bw-reaction-pill{% if rx.reacted %} bw-reaction-pill--active{% endif %}" type="submit" title="{{ rx.label }}">
+                <span>{{ rx.emoji }}</span>
+                <span data-bw-rx-count>{{ rx.count }}</span>
+              </button>
+            </form>
+            {% elif rx.count > 0 -%}
+            <span class="bw-reaction-pill" title="{{ rx.label }}">
+              <span>{{ rx.emoji }}</span>
+              <span>{{ rx.count }}</span>
+            </span>
+            {% endif -%}
+          {% endfor -%}
+        </div>
+        {% endif -%}
+
         <footer class="bw-post-actions" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+          {% if can_reply -%}
+            <button class="bw-btn bw-btn--sm" type="button" data-bw-multiquote data-post-id="{{ p.id }}" data-author="{{ p.author_name }}">+ Quote</button>
+          {% endif -%}
+          {% if p.is_solution -%}
+            <span class="bw-badge bw-badge--new">Accepted Solution</span>
+          {% endif -%}
+          {% if p.can_mark_solution -%}
+            <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/solution') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="post_id" value="{% if p.is_solution %}0{% else %}{{ p.id }}{% endif %}">
+              <button class="bw-btn bw-btn--sm" type="submit">{% if p.is_solution %}Unmark Solution{% else %}Mark Solution{% endif %}</button>
+            </form>
+          {% endif -%}
+          {% if p.threadmark_label -%}
+            <span class="bw-badge">Threadmark: {{ p.threadmark_label }}</span>
+            {% if p.can_threadmark -%}
+            <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/threadmarks/' ~ p.id ~ '/delete') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Remove Threadmark</button>
+            </form>
+            {% endif -%}
+          {% elif p.can_threadmark -%}
+            <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/threadmarks') }}" style="display: inline-flex; gap: 4px;">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="post_id" value="{{ p.id }}">
+              <input type="text" name="label" placeholder="Threadmark label..." required style="padding: 3px 6px; font-size: 0.85rem; width: 140px;">
+              <button class="bw-btn bw-btn--sm" type="submit">+ Threadmark</button>
+            </form>
+          {% endif -%}
           {% if p.can_edit -%}
             <a class="bw-btn bw-btn--sm" href="{{ p.edit_url }}">{{ icons.icon("edit", "") }} Edit</a>
           {% endif -%}
@@ -298,6 +468,20 @@
   {% endfor -%}
 </div>
 
+{% if backlinks | length > 0 -%}
+<details class="bw-panel" style="padding: 12px 16px; margin-bottom: 12px;">
+  <summary style="cursor: pointer; font-weight: 600;">Referenced in {{ backlinks | length }} other topic{% if backlinks | length != 1 %}s{% endif %}</summary>
+  <ul style="margin: 8px 0 0 18px; display: grid; gap: 4px;">
+    {% for bl in backlinks -%}
+    <li>
+      <a href="{{ bl.url }}">{{ bl.source_topic_title }}</a>
+      <span style="opacity: 0.75;">in {{ bl.source_board_name }} &middot; by {{ bl.author_name }}</span>
+    </li>
+    {% endfor -%}
+  </ul>
+</details>
+{% endif -%}
+
 <div class="bw-toolbar">
   {% include "partials/pagination.html" %}
 </div>
@@ -308,12 +492,17 @@
 </section>
 {% elif can_reply -%}
 <section id="quick-reply" class="bw-panel" style="padding: 16px;">
-  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;">
     <h2 style="margin: 0; font-size: 1rem;">Quick Reply</h2>
-    <a class="bw-btn bw-btn--sm" href="{{ url_for('/topics/' ~ topic.id ~ '/reply') }}">Full Composer</a>
+    <div style="display: flex; gap: 6px; align-items: center;">
+      <span data-bw-draft-status style="font-size: 0.8rem; opacity: 0.75;"></span>
+      <button class="bw-btn bw-btn--sm" type="button" data-bw-insert-quotes hidden>Insert Quotes (<span data-bw-quote-count>0</span>)</button>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/topics/' ~ topic.id ~ '/reply') }}">Full Composer</a>
+    </div>
   </div>
-  <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/reply') }}" style="display: grid; gap: 10px;">
+  <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/reply') }}" style="display: grid; gap: 10px;" data-bw-composer-form data-draft-url="{{ url_for('/composer/drafts') }}" data-upload-url="{{ url_for('/composer/attachments') }}" data-topic-id="{{ topic.id }}">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="attachment_ids" value="" data-bw-attachment-ids>
     {% if allow_format_choice -%}
     <label>
       Format:
@@ -323,9 +512,10 @@
       </select>
     </label>
     {% endif -%}
-    <textarea name="body_raw" rows="6" required placeholder="Write your reply..."></textarea>
-    <div>
+    <textarea name="body_raw" rows="6" required placeholder="Write your reply... (Paste or drop images to upload — EXIF/GPS metadata is stripped automatically)">{{ quick_reply_draft }}</textarea>
+    <div style="display: flex; gap: 8px; align-items: center;">
       <button class="bw-btn bw-btn--primary" type="submit">Post Reply</button>
+      <span data-bw-upload-status style="font-size: 0.85rem; opacity: 0.8;"></span>
     </div>
   </form>
 </section>

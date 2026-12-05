@@ -35,10 +35,21 @@ use crate::auth_handlers::{
     totp_setup_post, two_factor_get, two_factor_post, verify_email_get,
 };
 use crate::auth_middleware::session_and_guard_middleware;
+use crate::beyond_handlers::{
+    admin_board_solutions_post, passkey_delete_post, passkey_login_finish_post,
+    passkey_login_start_post, passkey_register_finish_post, passkey_register_start_post,
+    threadmark_delete_post, threadmark_upsert_post, topic_slow_mode_post, topic_solution_post,
+};
 use crate::composer_handlers::{
     attachment_download_by_id_get, attachment_download_with_name_get, attachment_upload_post,
     avatar_get, composer_preview_post, draft_delete, draft_save_post, edit_post_get,
     edit_post_post, new_topic_get, new_topic_post, post_revisions_get, reply_get, reply_post,
+};
+use crate::ecosystem_handlers::{
+    admin_registry_config_post, admin_registry_install_post, federation_board_actor_get,
+    federation_board_followers_get, federation_board_inbox_post, federation_board_outbox_get,
+    federation_post_object_get, federation_site_actor_get, federation_site_inbox_post,
+    nodeinfo_v21_get, nodeinfo_well_known_get, webfinger_get,
 };
 use crate::error::WebError;
 use crate::feed_handlers::{board_feed_get, global_feed_get, topic_feed_get};
@@ -75,6 +86,11 @@ use crate::state::AppState;
 use crate::unread_handlers::{
     mark_read_post, topic_unread_jump_get, unread_get, unread_replies_get,
 };
+use crate::wave2_handlers::{
+    account_export_download_get, account_export_request_post, admin_reaction_upsert_post,
+    admin_smiley_pack_upload_post, command_palette_api_get, mod_staff_note_create_post,
+    mod_staff_note_delete_post, reaction_toggle_post, smiley_asset_get, sse_events_get,
+};
 
 pub fn build_router(state: AppState) -> Router {
     let app_routes = Router::new()
@@ -87,6 +103,16 @@ pub fn build_router(state: AppState) -> Router {
         .route("/topics/{id_and_slug}", get(topic_view_get))
         .route("/topics/{topic_id}/unread", get(topic_unread_jump_get))
         .route("/topics/{topic_id}/reply", get(reply_get).post(reply_post))
+        .route(
+            "/topics/{topic_id}/threadmarks",
+            post(threadmark_upsert_post),
+        )
+        .route(
+            "/topics/{topic_id}/threadmarks/{post_id}/delete",
+            post(threadmark_delete_post),
+        )
+        .route("/topics/{topic_id}/solution", post(topic_solution_post))
+        .route("/topics/{topic_id}/slow-mode", post(topic_slow_mode_post))
         .route("/posts/{post_id}", get(post_permalink_get))
         .route(
             "/posts/{post_id}/edit",
@@ -116,6 +142,24 @@ pub fn build_router(state: AppState) -> Router {
         .route("/logout", post(logout_post))
         .route("/2fa", get(two_factor_get).post(two_factor_post))
         .route(
+            "/auth/passkeys/register/start",
+            post(passkey_register_start_post),
+        )
+        .route(
+            "/auth/passkeys/register/finish",
+            post(passkey_register_finish_post),
+        )
+        .route("/auth/passkeys/{id}/delete", post(passkey_delete_post))
+        .route("/auth/passkeys/login/start", post(passkey_login_start_post))
+        .route(
+            "/auth/passkeys/login/finish",
+            post(passkey_login_finish_post),
+        )
+        .route(
+            "/admin/boards/{board_id}/solutions",
+            post(admin_board_solutions_post),
+        )
+        .route(
             "/settings/account/2fa-setup",
             get(totp_setup_get).post(totp_setup_post),
         )
@@ -123,6 +167,14 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/settings/account",
             get(settings_account_get).post(settings_account_post),
+        )
+        .route(
+            "/settings/account/export",
+            post(account_export_request_post),
+        )
+        .route(
+            "/settings/account/export/{id}",
+            get(account_export_download_get),
         )
         .route(
             "/settings/profile",
@@ -183,6 +235,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/mod/bans", get(mod_bans_get).post(mod_bans_post))
         .route("/mod/bans/{id}/delete", post(mod_ban_delete_post))
         .route("/mod/audit", get(mod_audit_get))
+        .route("/mod/notes", post(mod_staff_note_create_post))
+        .route("/mod/notes/{id}/delete", post(mod_staff_note_delete_post))
         .route(
             "/mod/topics/{id}/reply-bans",
             post(mod_topic_reply_ban_post),
@@ -242,7 +296,9 @@ pub fn build_router(state: AppState) -> Router {
             post(admin_delete_prefix_post),
         )
         .route("/admin/smileys", post(admin_create_smiley_post))
+        .route("/admin/smileys/pack", post(admin_smiley_pack_upload_post))
         .route("/admin/smileys/{id}/delete", post(admin_delete_smiley_post))
+        .route("/admin/reactions", post(admin_reaction_upsert_post))
         .route("/admin/themes", get(admin_themes_get))
         .route("/admin/themes/settings", post(admin_themes_settings_post))
         .route("/admin/themes/reload", post(admin_themes_reload_post))
@@ -251,6 +307,14 @@ pub fn build_router(state: AppState) -> Router {
             post(admin_themes_board_override_post),
         )
         .route("/admin/plugins", get(admin_plugins_get))
+        .route(
+            "/admin/plugins/registry/config",
+            post(admin_registry_config_post),
+        )
+        .route(
+            "/admin/plugins/registry/install",
+            post(admin_registry_install_post),
+        )
         .route("/admin/plugins/{id}/toggle", post(admin_plugin_toggle_post))
         .route(
             "/admin/plugins/{id}/settings",
@@ -271,8 +335,31 @@ pub fn build_router(state: AppState) -> Router {
         .route("/plugins/activity", get(activity_page_get))
         .route("/plugins/bookmarks", get(bookmarks_list_get))
         .route("/plugins/bookmarks/toggle", post(bookmarks_toggle_post))
+        .route("/plugins/reactions/toggle", post(reaction_toggle_post))
+        .route("/events/stream", get(sse_events_get))
+        .route("/api/palette", get(command_palette_api_get))
+        .route("/.well-known/webfinger", get(webfinger_get))
+        .route("/.well-known/nodeinfo", get(nodeinfo_well_known_get))
+        .route("/federation/nodeinfo/2.1", get(nodeinfo_v21_get))
+        .route("/federation/actor", get(federation_site_actor_get))
+        .route("/federation/inbox", post(federation_site_inbox_post))
+        .route("/federation/boards/{id}", get(federation_board_actor_get))
+        .route(
+            "/federation/boards/{id}/outbox",
+            get(federation_board_outbox_get),
+        )
+        .route(
+            "/federation/boards/{id}/followers",
+            get(federation_board_followers_get),
+        )
+        .route(
+            "/federation/boards/{id}/inbox",
+            post(federation_board_inbox_post),
+        )
+        .route("/federation/posts/{id}", get(federation_post_object_get))
         .route("/healthz", get(healthz_handler))
         .route("/readyz", get(readyz_handler))
+        .route("/assets/smileys/{filename}", get(smiley_asset_get))
         .route("/assets/{*path}", get(core_asset_handler))
         .route(
             "/themes/{theme_id}/assets/{*path}",
@@ -293,7 +380,9 @@ pub fn build_router(state: AppState) -> Router {
         Router::new()
             .route(&trailing_root, get(board_index_get))
             .nest(&base, app_routes)
-            // Keep root health/readiness endpoints reachable for container probes.
+            // Keep root health/readiness & well-known discovery endpoints reachable when nested.
+            .route("/.well-known/webfinger", get(webfinger_get))
+            .route("/.well-known/nodeinfo", get(nodeinfo_well_known_get))
             .route("/healthz", get(healthz_handler))
             .route("/readyz", get(readyz_handler))
     };

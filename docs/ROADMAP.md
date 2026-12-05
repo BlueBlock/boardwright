@@ -83,8 +83,27 @@ Boardwright builds the **standalone core forum first** (validated against realis
 
 ---
 
-### Post-v1.0: Divergence & Ecosystem
-- `bw-reactions` plugin (post reactions / topic ratings).
-- Optional SSE / WebSocket real-time topic updates and alert badges.
-- Optional ActivityPub federation bridge.
-- Community importer adapters (`bw-import-phpbb`, `bw-import-mybb`).
+### Phase 5 (`v1.1` — Beyond Classic Forum) — Complete
+Detailed specification in [docs/specs/V1_1_BEYOND_CLASSIC.md](specs/V1_1_BEYOND_CLASSIC.md).
+
+- **Wave 1 (Complete):**
+  - Threadmarks + Reader Mode + Thread Gallery + In-Thread Search / OP-Only Author Filter.
+  - Server-saved cross-device Drafts + Highlight-to-Quote + Cross-Page Multi-Quote + Paste-to-Upload with lossless EXIF/GPS metadata stripping.
+  - Wiki-grade RBAC-filtered Internal Backlinks ("Mentioned In...") + Per-Board Accepted Solution (Q&A / Solved) mode.
+  - Self-hosted Passkeys / WebAuthn (pure Rust, ES256/ES384/RS256), Per-Topic Slow Mode, and `boardwright archive export` static HTML "Time Capsule".
+- **Wave 2 (Complete):**
+  - Optional SSE (`GET /events/stream`) non-intrusive live reply banners & unread alert badge updates.
+  - `bw-reactions` first-party plugin + Custom Smiley Pack `.zip` Manager.
+  - Zero-config Command Palette (`Ctrl+K` / `/`) & `j`/`k` post navigation (`GET /api/palette`).
+  - New-Member Probation (`security.probation_post_threshold` / `probation_block_links`), Private Staff Notes (`staff_notes`), and Self-Serve "Download My Data" async ZIP export.
+
+### Phase 6 (`v1.2` — Ecosystem, Federation & Importers) — Complete
+Detailed specification in [docs/specs/V1_2_ECOSYSTEM.md](specs/V1_2_ECOSYSTEM.md).
+
+- **Signed Community Center Static Plugin Registry:** Post-quantum dual-family signed (`ML-DSA-87` + `SLH-DSA-SHAKE-256f`) static `index.json` catalog, SHA-512/SHA-256 pinned `.bwp` verification, CLI (`boardwright plugin registry-build` / `registry-verify`), and `/admin/plugins` one-click installer (disabled until explicit capability approval).
+- **Opt-In ActivityPub Federation Bridge:** WebFinger (`/.well-known/webfinger`), NodeInfo 2.1 (`/.well-known/nodeinfo`), per-board `Group` & site `Application` Actors (P-256 SPKI PEM encrypted at rest with `v2:` Dual-AEAD Cascade + ML-DSA-87 PQ `assertionMethod`), public outbox & `Note` objects, SHA-256 `Digest` + HTTP `Signature` inbox (`Follow`/`Undo`), async `"ap.deliver"` worker fanout, strictly disabled by default and hard-blocked in Private Forum Mode or restricted boards.
+- **Clean-Room `bw-import-phpbb` Adapter:** Read-only phpBB 3.x MySQL auditor (`boardwright audit phpbb`), clean-room phpBB 3.2/3.3 s9e XML & 3.0/3.1 UID BBCode normalizer, `$argon2id$` / `$2y$` password mapping, and `bw-import` IR migration loader (`boardwright import phpbb`).
+
+### Future Ecosystem (`v1.3+`)
+- Additional community importer adapters (`bw-import-mybb`, `bw-import-discourse`).
+- Federated remote replies & moderation defederation domain blocklists.

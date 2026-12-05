@@ -20,6 +20,7 @@ bw-db = { path = "../bw-db" }
 bw-plugins = { path = "../bw-plugins" }
 bytes.workspace = true
 chrono.workspace = true
+futures-util = "0.3"
 hex.workspace = true
 hmac.workspace = true
 http.workspace = true
@@ -31,6 +32,7 @@ minijinja.workspace = true
 qrcode.workspace = true
 rand.workspace = true
 reqwest.workspace = true
+ring.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -45,9 +47,12 @@ tracing.workspace = true
 url.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 bcrypt.workspace = true
+ciborium.workspace = true
 http-body-util = "0.1"
+ring.workspace = true
 sha1.workspace = true
 tempfile = "3"

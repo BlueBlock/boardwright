@@ -334,6 +334,8 @@ fn is_2fa_enrollment_allowlisted(rel: &str) -> bool {
 fn is_private_guest_allowlisted(rel: &str) -> bool {
     rel == "/login"
         || rel == "/2fa"
+        || rel == "/auth/passkeys/login/start"
+        || rel == "/auth/passkeys/login/finish"
         || rel == "/register"
         || rel == "/verify-email"
         || rel == "/password-reset"

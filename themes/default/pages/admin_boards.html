@@ -66,6 +66,11 @@
       <label><input type="checkbox" name="is_recycle_bin" value="1"{% if b.is_recycle_bin %} checked{% endif %}> RecycleBin</label>
       <button class="bw-btn bw-btn--sm" type="submit">Update</button>
     </form>
+    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/solutions') }}" style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label><input type="checkbox" name="enable_solutions" value="1"{% if b.enable_solutions %} checked{% endif %}> Enable Q&amp;A Accepted Solutions</label>
+      <button class="bw-btn bw-btn--sm" type="submit">Save Q&amp;A Mode</button>
+    </form>
     <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/moderators') }}" style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="text" name="username" placeholder="Assign board mod username" style="padding: 4px;">

@@ -105,6 +105,12 @@ impl<'a> PermissionEvaluator<'a> {
         self.evaluate(viewer, perm_key, Some(board_id))
     }
 
+    pub fn can_moderate_board(&self, viewer: &ViewerIdentity, board_id: BoardId) -> bool {
+        self.can_board(Some(viewer), "mod.lock_any", board_id)
+            || self.can_board(Some(viewer), "mod.delete_any", board_id)
+            || self.can_board(Some(viewer), "mod.approve_posts", board_id)
+    }
+
     pub fn allowed_boards(&self, viewer: Option<&ViewerIdentity>) -> Vec<BoardId> {
         self.snapshot
             .board_profiles
