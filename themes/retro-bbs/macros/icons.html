@@ -1,0 +1,25 @@
+{% macro icon(name, label="") -%}
+<span class="bw-icon bw-icon--ascii bw-icon--{{ name }}"{% if label %} role="img" aria-label="{{ label }}"{% else %} aria-hidden="true"{% endif %}>
+  {%- if name == "unread" -%}[NEW]
+  {%- elif name == "read" -%}[   ]
+  {%- elif name == "sticky" -%}[PIN]
+  {%- elif name == "locked" -%}[LOCK]
+  {%- elif name == "poll" -%}[?]
+  {%- elif name == "quote" -%}[Q]
+  {%- elif name == "edit" -%}[E]
+  {%- elif name == "delete" -%}[X]
+  {%- elif name == "restore" -%}[R]
+  {%- elif name == "report" -%}[!]
+  {%- elif name == "search" -%}[S]
+  {%- elif name == "bell" -%}[*]
+  {%- elif name == "pm" -%}[PM]
+  {%- elif name == "attach" -%}[+]
+  {%- elif name == "external" -%}[->]
+  {%- elif name == "user" -%}[U]
+  {%- elif name == "mod" -%}[M]
+  {%- elif name == "admin" -%}[A]
+  {%- elif name == "theme" -%}[T]
+  {%- else -%}[*]
+  {%- endif -%}
+</span>
+{%- endmacro %}

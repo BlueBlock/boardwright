@@ -1,0 +1,27 @@
+//! PostgreSQL repositories, migrations, and storage implementations for Boardwright.
+
+pub mod admin;
+pub mod auth;
+pub mod blob;
+pub mod error;
+pub mod forum;
+pub mod jobs;
+pub mod media;
+pub mod moderation;
+pub mod plugins;
+pub mod pm;
+pub mod polls;
+pub mod pool;
+pub mod profile;
+pub mod rbac;
+pub mod read_state;
+pub mod s3_blob;
+pub mod seed;
+pub mod settings;
+pub mod social;
+pub mod users;
+pub mod webhooks;
+
+pub use pool::MIGRATOR;
+
+pub const CRATE_NAME: &str = "bw-db";

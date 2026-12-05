@@ -1,0 +1,90 @@
+# Boardwright — Roadmap & Level of Effort (LOE)
+
+Boardwright is structured as a **side-project-friendly, wave-based OSS roadmap**. Rather than disappearing into an 18-month dark tunnel before shipping anything, every wave delivers an independently useful, verifiable release.
+
+---
+
+## 1. Realistic Level of Effort (LOE)
+
+Estimates below assume **1 experienced engineer** (AI-assisted vs. traditional full-time equivalent) building a production-grade forum capable of migrating a multi-year, hundreds-of-thousands-of-posts SMF community.
+
+| Workstream | Key Scope | AI-Assisted (FT equiv) | Traditional (FT equiv) | Risk |
+|---|---|---:|---:|---|
+| **0. Audit CLI & BBCode Spike** | `bw-import-smf` audit, `bw-bbcode` corpus test, Postgres schema spike | 1–2 wks | 2–4 wks | Low |
+| **1. Core Domain, DB, Auth & RBAC** | Postgres + `sqlx`, Argon2id + SMF bcrypt/SHA-1 upgrade, sessions, CSRF, 2FA, groups, board perms, bans | 3–4 wks | 6–8 wks | Medium |
+| **2. SMF Importer Engine** | Wave 1 + Wave 2 tables across SMF 2.0/2.1, attachment pipeline, dry-run & parity verification, delta sync | 3–5 wks | 6–10 wks | **High** |
+| **3. BBCode / Rendering & Embeds** | Clean-room `bw-bbcode`, `ammonia`, Markdown support, `bw-embeds` fallback cache | 2–4 wks | 5–8 wks | **High** |
+| **4. Core Forum UI (SSR + HTMX)** | Board index, topic list, numbered pagination, composer + drafts + preview + multi-quote, lightbox, PMs, polls, alerts, Light/Dark responsive theme | 5–8 wks | 12–16 wks | Medium |
+| **5. Unread Engine, Search & Mod Tools** | Cutoff-safe unread engine, PG FTS permission-filtered search, move/split/merge/lock/sticky/soft-delete/reports/warnings/audit log | 3–4 wks | 6–10 wks | **High** |
+| **6. Admin UI, Jobs & Ops** | Admin panel, SMTP queue + digests, `bw-activity`, legacy redirects, Docker Compose, observability | 3–4 wks | 6–8 wks | Medium |
+| **7. Plugin Traits, WASM Runtime & Webhooks** | `BoardwrightPlugin` registry, `extism` WASM sandbox + `plg_kv_store`, signed webhooks | 2–4 wks | 5–7 wks | Medium |
+| **8. Security, Beta & Release** | XSS/CSRF/IDOR/SSRF audit, load tests, staging migration rehearsal, docs | 2–3 wks | 4–6 wks | Medium |
+| **Total — Single-Backend v1.0** | **PostgreSQL-only, compile-time plugins + webhooks** | **~6–9 months** | **~12–18 months** | — |
+
+> **Side-project calendar translation (10–15 hrs/week, AI-assisted):** Expect **~12–18 calendar months** to reach v1.0 — with public OSS milestones shipping along the way starting in Month 1.
+
+---
+
+## 2. Phase Plan (Core Product First)
+
+Boardwright builds the **standalone core forum first** (validated against realistic synthetic scale via `boardwright dev seed`) and layers the SMF 2.0/2.1 migration suite on top of a clean, source-agnostic core.
+
+### Phase 1 (`v0.1`): Standalone Core Forum
+**Goal:** A fast, self-hostable, themeable interactive forum backed by PostgreSQL, validated with live theme prototypes and synthetic scale data.
+
+- **Scope:**
+  - Live HTML/CSS theme prototypes (`themes/default/` Light/Dark + `themes/retro-bbs/` Amber/Green) for Board Index, Board View, and Topic/Post View.
+  - Core PostgreSQL schema (`bw-db`), `LocalBlobStore`, and `boardwright dev seed` synthetic scale seeder (`50k+` posts).
+  - Clean-room `bw-bbcode` + `pulldown-cmark` + `ammonia` HTML sanitizer + FTS plaintext extraction.
+  - Multi-theme SSR browsing (`site.base_path` support), `/recent`, attachments + lightbox, and permission-filtered PostgreSQL FTS `/search`.
+  - Auth & security core: Argon2id, hashed DB sessions, CSRF, TOTP 2FA (+ per-group `require_2fa`), 4 registration modes + invite codes, `PrivateForumGuard` (`allow_guest_access = false`), Cloudflare/trusted-proxy IP resolution, and 3-layer anti-login-hammering (`auth_lockouts`).
+  - Composer & authoring: Markdown + optional BBCode toggle, clipboard image paste + EXIF strip/thumbnails, multi-quote, HTMX live preview, drafts, `post_revisions`.
+  - Cutoff-safe unread engine (`/unread`, `/unread/replies`, `/topics/{id}/unread`, `POST /mark-read`).
+
+### Phase 2 (`v0.5`): Daily-Driver Public Beta
+**Goal:** Feature-complete daily-driver community forum ready for live beta testing.
+
+- **Scope:**
+  - Threaded Private Messages (`joined_at_pm_id` privacy fences, custom labels), interactive polls, rich profiles + custom fields, `/settings/*`.
+  - User Ignore (post stub + PM block + quote collapse), curated per-board Topic Prefixes, per-topic ignore/mute, RSS/Atom + revocable private feed tokens.
+  - Complete moderation suite: lock, sticky, move, split, merge, soft-delete/restore/Recycle Bin/hard-purge, `topic_reply_bans`, approval queue, reports, warnings, bans, audit log.
+  - Essential admin UI + `/admin/themes` hot-reload & user/board theme switcher.
+  - First-party plugins: `bw-embeds` (SSRF-safe) and `bw-bookmarks`.
+
+### Phase 3 (`v0.8`): Migration Suite (`bw-import` + `bw-import-smf`)
+**Goal:** Auditable, repeatable, dry-runnable migration from SMF 2.0 and 2.1 into a working Boardwright instance.
+
+**`boardwright audit smf` CLI Specification:**
+- **Inputs:**
+  - `--mysql-url <DSN>` (read-only connection to source SMF DB or staging copy) and `--prefix <smf_>`
+  - Optional `--attachments-dir <PATH>` (supports `<id>=<path>` overrides)
+  - Optional `--output-md <FILE>` and `--output-json <FILE>`
+- **Checks Performed (strictly read-only, non-PII):**
+  1. **Version & Schema Detection:** Detect SMF 2.0 vs. 2.1, charset/collation, table list, and flag any non-stock third-party mod tables.
+  2. **Scale & Health Metrics:** Member, category, board, topic, post, PM, poll, ban, and attachment counts; oldest/newest post dates; orphan & CI collision checks.
+  3. **Password Hash Audit:** Breakdown of `bcrypt` (`$2y$`) vs. legacy `sha1` vs. empty/unknown hashes (no secrets printed — counts only).
+  4. **Attachment Integrity Check:** Verify upload directory resolution, count present vs. missing files on disk, thumbnail linkage, total disk size.
+  5. **BBCode Corpus Audit (`bw-bbcode`):** Stream all posts through `bw-bbcode`; emit tag frequency histogram, list of unknown/custom BBCode tags, unclosed/malformed nesting counts, and HTML entity stats.
+- **Importer & Cutover Scope:**
+  - Generic `bw-import` IR + `bw-import-smf` full SMF 2.0/2.1 import (users, transparent `smf_bcrypt`/`smf_sha1` verify-and-rehash on login, boards with inverted `count_posts`, topics/posts preserving `smf_bbcode`, attachments, polls, BCC-split PMs, permissions, bans, read state, drafts, audit logs).
+  - `--dry-run`, Post-Import Parity Verifier, SMF legacy URL redirect middleware (`?topic=X.msgY`, `?board=X.0`, `?action=dlattach`, `?action=profile`), and `--delta` incremental cutover sync.
+
+### Phase 4 (`v1.0`): Production Ready
+**Goal:** Operational polish, background jobs, CDN/S3 offloading, and security hardening for production communities.
+
+- **Scope:**
+  - Complete admin panel + diagnostic views (`/admin/maintenance`).
+  - Background `jobs` runner (`FOR UPDATE SKIP LOCKED`): SMTP mail queue, notification emails, digests, periodic pruning.
+  - `bw-activity` plugin (board-index activity panel + historical board/forum stats).
+  - Stabilized v1 `BoardwrightPlugin` trait API + **sandboxed drop-in WASM third-party plugins (`extism` + `./plugins/<id>/plugin.toml` + `plg_kv_store`)** + HMAC-SHA256 signed outgoing webhooks.
+  - S3/R2 `BlobStore` + short-lived `presign_get` RBAC-preserving CDN offloading.
+  - Official `Dockerfile` + `docker-compose.yml` + `boardwright setup` wizard + Caddy/nginx/Cloudflare origin guides.
+  - Security audit (XSS, CSRF, IDOR, SSRF, upload MIME/path validation, anti-hammering flood tests) and load benchmarks.
+
+---
+
+### Post-v1.0: Divergence & Ecosystem
+- `bw-reactions` plugin (post reactions / topic ratings).
+- Optional SSE / WebSocket real-time topic updates and alert badges.
+- Optional ActivityPub federation bridge.
+- Community importer adapters (`bw-import-phpbb`, `bw-import-mybb`).

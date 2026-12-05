@@ -1,0 +1,1300 @@
+//! Composer handlers (New Topic, Reply, Edit keeping format, Revisions, Preview, Drafts,
+//! Multipart Attachments, and Sandboxed Serving + X-Accel-Redirect).
+
+use std::sync::atomic::Ordering;
+
+use axum::Json;
+use axum::extract::{Extension, Multipart, Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
+use bw_core::blob::attachment_storage_key;
+use bw_core::diff::{DiffLine, compute_line_diff};
+use bw_core::plugin::{ModerationDecision, PostGuardInput};
+use bw_core::types::{AttachmentId, BoardId, BodyFormat, PostId, TopicId, UserId};
+use bw_db::forum::{CreateReplyInput, CreateTopicInput, ForumRepo};
+use bw_db::media::{MediaRepo, NewAttachmentInput};
+use bw_db::polls::{NewPollInput, PollRepo};
+use bw_db::rbac::RbacRepo;
+use bw_db::social::{NotificationRepo, PrefixRepo, WatchRepo};
+use bw_db::users::UserRepo;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use sqlx::types::ipnetwork::IpNetwork;
+
+use crate::auth_middleware::{AuthContext, verify_csrf};
+use crate::client_ip::ResolvedClientIp;
+use crate::error::WebError;
+use crate::forum_handlers::{
+    SiteChrome, fmt_time, load_viewer_context, resolve_page_theme, resource_path,
+};
+use crate::security_headers::CspNonce;
+use crate::state::AppState;
+use crate::url::slugify;
+use crate::webhooks::enqueue_domain_event;
+
+#[derive(Debug, Deserialize)]
+pub struct NewTopicForm {
+    _csrf: Option<String>,
+    title: String,
+    prefix_id: Option<String>,
+    body_raw: String,
+    body_format: Option<String>,
+    attachment_ids: Option<String>,
+    poll_question: Option<String>,
+    poll_choices: Option<String>,
+    poll_max_votes: Option<i16>,
+    poll_change_vote: Option<String>,
+    poll_hide_results_mode: Option<String>,
+    poll_expires_days: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ReplyForm {
+    _csrf: Option<String>,
+    subject: Option<String>,
+    body_raw: String,
+    body_format: Option<String>,
+    attachment_ids: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EditPostForm {
+    _csrf: Option<String>,
+    subject: Option<String>,
+    body_raw: String,
+    edit_reason: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PreviewForm {
+    _csrf: Option<String>,
+    body_raw: String,
+    body_format: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DraftForm {
+    _csrf: Option<String>,
+    board_id: Option<i64>,
+    topic_id: Option<i64>,
+    subject: Option<String>,
+    body_raw: Option<String>,
+    body_format: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DraftQuery {
+    board_id: Option<i64>,
+    topic_id: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UploadedAttachmentJson {
+    pub id: i64,
+    pub filename: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+}
+
+pub async fn new_topic_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Path(board_id): Path<i64>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok((
+            StatusCode::FOUND,
+            [(header::LOCATION, state.urls.url_for("/login"))],
+        )
+            .into_response());
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let bid = BoardId(board_id);
+    if !eval.can_board(Some(&sess.identity), "topic.create", bid) {
+        return Err(WebError::Forbidden("Cannot create topics here".to_string()));
+    }
+    let Some(board) = ForumRepo::get_board(&state.pool, bid).await? else {
+        return Err(WebError::NotFound("Board not found".to_string()));
+    };
+    let draft = MediaRepo::get_draft(&state.pool, sess.user.user_id(), Some(bid), None).await?;
+    let prefixes = PrefixRepo::list_board_prefixes(&state.pool, bid).await?;
+    let prefixes_vm: Vec<serde_json::Value> = prefixes
+        .into_iter()
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
+        .collect();
+    let can_create_poll = eval.can_board(Some(&sess.identity), "topic.create_poll", bid);
+
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/composer.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "New Topic".to_string() },
+            "theme": theme,
+            "page_title": format!("New Topic — {}", board.name),
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "back_url": state.urls.url_for(&resource_path("boards", board.id, &board.slug)),
+            "back_label": board.name,
+            "form_action": state.urls.url_for(&format!("/boards/{board_id}/new-topic")),
+            "show_title": true,
+            "show_subject": false,
+            "is_edit": false,
+            "prefixes": prefixes_vm,
+            "require_prefix": board.require_prefix,
+            "can_create_poll": can_create_poll,
+            "allow_format_choice": ctx.settings.allow_format_choice,
+            "format_val": draft.as_ref().map_or("markdown", |d| d.body_format.as_str()),
+            "title_val": draft.as_ref().map_or("", |d| d.subject.as_str()),
+            "body_val": draft.as_ref().map_or("", |d| d.body_raw.as_str()),
+            "submit_label": "Publish Topic",
+            "error": serde_json::Value::Null,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn new_topic_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Path(board_id): Path<i64>,
+    axum::Form(form): axum::Form<NewTopicForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let bid = BoardId(board_id);
+    if !eval.can_board(Some(&sess.identity), "topic.create", bid) {
+        return Err(WebError::Forbidden("Cannot create topics here".to_string()));
+    }
+
+    let title = form.title.trim().to_string();
+    let body_raw = form.body_raw.trim().to_string();
+    if title.is_empty() || body_raw.is_empty() {
+        return Err(WebError::BadRequest(
+            "Topic title and message body cannot be empty.".to_string(),
+        ));
+    }
+
+    let Some(board) = ForumRepo::get_board(&state.pool, bid).await? else {
+        return Err(WebError::NotFound("Board not found".to_string()));
+    };
+    let chosen_prefix_id = form
+        .prefix_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse::<i64>()
+                .map_err(|_| WebError::BadRequest("Invalid topic prefix.".to_string()))
+        })
+        .transpose()?;
+    if board.require_prefix && chosen_prefix_id.is_none() {
+        return Err(WebError::BadRequest(
+            "A topic prefix is required in this board.".to_string(),
+        ));
+    }
+    if let Some(pid) = chosen_prefix_id
+        && !PrefixRepo::is_prefix_allowed_on_board(&state.pool, bid, pid).await?
+    {
+        return Err(WebError::BadRequest(
+            "Selected prefix is not allowed in this board.".to_string(),
+        ));
+    }
+
+    let format = resolve_chosen_format(
+        ctx.settings.allow_format_choice,
+        form.body_format.as_deref(),
+        ctx.settings.default_post_format,
+    );
+    let mut is_approved = eval.can_board(Some(&sess.identity), "post.bypass_approval", bid);
+    let guard_input = PostGuardInput {
+        author_id: sess.user.user_id(),
+        board_id: bid,
+        topic_id: None,
+        subject: title.clone(),
+        body_raw: body_raw.clone(),
+    };
+    for plugin in state.plugins.plugins() {
+        if state.is_plugin_enabled(plugin.metadata().id).await
+            && let Ok(decision) = plugin.before_post_create(&guard_input).await
+        {
+            match decision {
+                ModerationDecision::Allow => {}
+                ModerationDecision::HoldForApproval { .. } => is_approved = false,
+                ModerationDecision::Reject { user_message } => {
+                    return Err(WebError::Forbidden(user_message));
+                }
+            }
+        }
+    }
+    let slug = slugify(&title);
+
+    let (topic, first_post) = ForumRepo::create_topic(
+        &state.pool,
+        CreateTopicInput {
+            board_id: bid,
+            prefix_id: chosen_prefix_id,
+            author_id: sess.user.user_id(),
+            author_name_snapshot: sess.user.display_name.clone(),
+            title,
+            slug: slug.clone(),
+            body_raw: body_raw.clone(),
+            body_format: format,
+            is_approved,
+            ip_addr: Some(IpNetwork::from(client_ip)),
+            ts_config: ctx.settings.search_ts_config.clone(),
+        },
+    )
+    .await?;
+
+    let attach_ids = parse_id_list(form.attachment_ids.as_deref());
+    MediaRepo::attach_drafts_to_post(
+        &state.pool,
+        PostId(first_post.id),
+        sess.user.user_id(),
+        &attach_ids,
+    )
+    .await?;
+    MediaRepo::delete_draft(&state.pool, sess.user.user_id(), Some(bid), None).await?;
+    apply_embeds_plugin_to_post(&state, first_post.id, &first_post.body_html_cache).await;
+
+    if let Some(q) = form
+        .poll_question
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        && eval.can_board(Some(&sess.identity), "topic.create_poll", bid)
+    {
+        let choices: Vec<String> = form
+            .poll_choices
+            .as_deref()
+            .unwrap_or("")
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if choices.len() >= 2 {
+            PollRepo::create_poll_for_topic(
+                &state.pool,
+                TopicId(topic.id),
+                NewPollInput {
+                    question: q,
+                    author_id: Some(sess.user.user_id()),
+                    max_votes: form.poll_max_votes.unwrap_or(1).max(1),
+                    change_vote: form.poll_change_vote.is_some(),
+                    hide_results_mode: form
+                        .poll_hide_results_mode
+                        .as_deref()
+                        .unwrap_or("always_visible"),
+                    guest_vote: false,
+                    expires_in_days: form.poll_expires_days,
+                    choices: &choices,
+                },
+            )
+            .await?;
+        }
+    }
+
+    if is_approved {
+        dispatch_post_notifications(
+            &state,
+            &ctx,
+            sess.user.user_id(),
+            &sess.user.display_name,
+            bid,
+            TopicId(topic.id),
+            PostId(first_post.id),
+            &body_raw,
+            format,
+            true,
+        )
+        .await;
+        enqueue_domain_event(
+            &state,
+            "topic.created",
+            serde_json::json!({
+                "topic_id": topic.id,
+                "board_id": bid.0,
+                "title": topic.title,
+                "author_id": sess.user.id,
+                "author_name": sess.user.display_name,
+                "url": format!("{}{}", state.urls.public_url, resource_path("topics", topic.id, &topic.slug)),
+            }),
+        )
+        .await;
+    }
+
+    Ok(Redirect::to(
+        &state
+            .urls
+            .url_for(&resource_path("topics", topic.id, &slug)),
+    )
+    .into_response())
+}
+
+pub async fn reply_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Path(topic_id): Path<i64>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok((
+            StatusCode::FOUND,
+            [(header::LOCATION, state.urls.url_for("/login"))],
+        )
+            .into_response());
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let tid = TopicId(topic_id);
+    let Some(topic) = ForumRepo::get_topic(&state.pool, tid).await? else {
+        return Err(WebError::NotFound("Topic not found".to_string()));
+    };
+    let ban = ForumRepo::get_topic_reply_ban(&state.pool, tid, sess.user.user_id()).await?;
+    if !eval.can_reply_to_topic(
+        Some(&sess.identity),
+        BoardId(topic.board_id),
+        topic.is_locked,
+        ban.as_ref().map(|b| b.expires_at),
+        Utc::now(),
+    ) {
+        return Err(WebError::Forbidden(
+            "Cannot reply to this topic".to_string(),
+        ));
+    }
+    let draft = MediaRepo::get_draft(&state.pool, sess.user.user_id(), None, Some(tid)).await?;
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let theme_id = theme.id.clone();
+
+    let html = state.themes.load().render(
+        &theme_id,
+        "pages/composer.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Reply".to_string() },
+            "theme": theme,
+            "page_title": format!("Reply — {}", topic.title),
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "back_url": state.urls.url_for(&resource_path("topics", topic.id, &topic.slug)),
+            "back_label": topic.title,
+            "form_action": state.urls.url_for(&format!("/topics/{topic_id}/reply")),
+            "show_title": false,
+            "show_subject": true,
+            "is_edit": false,
+            "allow_format_choice": ctx.settings.allow_format_choice,
+            "format_val": draft.as_ref().map_or("markdown", |d| d.body_format.as_str()),
+            "subject_val": draft.as_ref().map_or("", |d| d.subject.as_str()),
+            "body_val": draft.as_ref().map_or("", |d| d.body_raw.as_str()),
+            "submit_label": "Post Reply",
+            "error": serde_json::Value::Null,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn reply_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Path(topic_id): Path<i64>,
+    axum::Form(form): axum::Form<ReplyForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let tid = TopicId(topic_id);
+    let Some(topic) = ForumRepo::get_topic(&state.pool, tid).await? else {
+        return Err(WebError::NotFound("Topic not found".to_string()));
+    };
+    let bid = BoardId(topic.board_id);
+    let ban = ForumRepo::get_topic_reply_ban(&state.pool, tid, sess.user.user_id()).await?;
+    if !eval.can_reply_to_topic(
+        Some(&sess.identity),
+        bid,
+        topic.is_locked,
+        ban.as_ref().map(|b| b.expires_at),
+        Utc::now(),
+    ) {
+        return Err(WebError::Forbidden(
+            "You are not permitted to reply in this topic.".to_string(),
+        ));
+    }
+
+    let body_raw = form.body_raw.trim().to_string();
+    if body_raw.is_empty() {
+        return Err(WebError::BadRequest(
+            "Reply body cannot be empty.".to_string(),
+        ));
+    }
+
+    let format = resolve_chosen_format(
+        ctx.settings.allow_format_choice,
+        form.body_format.as_deref(),
+        ctx.settings.default_post_format,
+    );
+    let subject = form
+        .subject
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map_or_else(|| format!("Re: {}", topic.title), ToOwned::to_owned);
+    let mut is_approved = eval.can_board(Some(&sess.identity), "post.bypass_approval", bid);
+    let guard_input = PostGuardInput {
+        author_id: sess.user.user_id(),
+        board_id: bid,
+        topic_id: Some(tid),
+        subject: subject.clone(),
+        body_raw: body_raw.clone(),
+    };
+    for plugin in state.plugins.plugins() {
+        if state.is_plugin_enabled(plugin.metadata().id).await
+            && let Ok(decision) = plugin.before_post_create(&guard_input).await
+        {
+            match decision {
+                ModerationDecision::Allow => {}
+                ModerationDecision::HoldForApproval { .. } => is_approved = false,
+                ModerationDecision::Reject { user_message } => {
+                    return Err(WebError::Forbidden(user_message));
+                }
+            }
+        }
+    }
+
+    let post = ForumRepo::create_reply(
+        &state.pool,
+        CreateReplyInput {
+            topic_id: tid,
+            author_id: sess.user.user_id(),
+            author_name_snapshot: sess.user.display_name.clone(),
+            subject,
+            body_raw: body_raw.clone(),
+            body_format: format,
+            is_approved,
+            ip_addr: Some(IpNetwork::from(client_ip)),
+            ts_config: ctx.settings.search_ts_config.clone(),
+        },
+    )
+    .await?;
+
+    let attach_ids = parse_id_list(form.attachment_ids.as_deref());
+    MediaRepo::attach_drafts_to_post(
+        &state.pool,
+        PostId(post.id),
+        sess.user.user_id(),
+        &attach_ids,
+    )
+    .await?;
+    MediaRepo::delete_draft(&state.pool, sess.user.user_id(), None, Some(tid)).await?;
+    apply_embeds_plugin_to_post(&state, post.id, &post.body_html_cache).await;
+
+    if is_approved {
+        dispatch_post_notifications(
+            &state,
+            &ctx,
+            sess.user.user_id(),
+            &sess.user.display_name,
+            bid,
+            tid,
+            PostId(post.id),
+            &body_raw,
+            format,
+            false,
+        )
+        .await;
+        enqueue_domain_event(
+            &state,
+            "post.created",
+            serde_json::json!({
+                "post_id": post.id,
+                "topic_id": tid.0,
+                "board_id": bid.0,
+                "author_id": sess.user.id,
+                "author_name": sess.user.display_name,
+                "url": format!("{}/posts/{}", state.urls.public_url, post.id),
+            }),
+        )
+        .await;
+    }
+
+    Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{}", post.id))).into_response())
+}
+
+pub async fn edit_post_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Path(post_id): Path<i64>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok((
+            StatusCode::FOUND,
+            [(header::LOCATION, state.urls.url_for("/login"))],
+        )
+            .into_response());
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let Some(post) = ForumRepo::get_post(&state.pool, PostId(post_id)).await? else {
+        return Err(WebError::NotFound("Post not found".to_string()));
+    };
+    let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(post.topic_id)).await? else {
+        return Err(WebError::NotFound("Topic not found".to_string()));
+    };
+    if !eval.can_edit_post(
+        Some(&sess.identity),
+        BoardId(post.board_id),
+        post.author_id.map(UserId),
+        topic.is_locked,
+        post.created_at,
+        None,
+        Utc::now(),
+    ) {
+        return Err(WebError::Forbidden("Cannot edit this post".to_string()));
+    }
+
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let tid = theme.id.clone();
+
+    let html = state.themes.load().render(
+        &tid,
+        "pages/composer.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Edit Post".to_string() },
+            "theme": theme,
+            "page_title": format!("Edit Post #{}", post.id),
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "back_url": state.urls.url_for(&format!("/posts/{}", post.id)),
+            "back_label": topic.title,
+            "form_action": state.urls.url_for(&format!("/posts/{post_id}/edit")),
+            "show_title": false,
+            "show_subject": true,
+            "is_edit": true,
+            "locked_format": post.body_format,
+            "allow_format_choice": false,
+            "subject_val": post.subject,
+            "body_val": post.body_raw,
+            "submit_label": "Save Changes",
+            "error": serde_json::Value::Null,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn edit_post_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(post_id): Path<i64>,
+    axum::Form(form): axum::Form<EditPostForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let Some(post) = ForumRepo::get_post(&state.pool, PostId(post_id)).await? else {
+        return Err(WebError::NotFound("Post not found".to_string()));
+    };
+    let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(post.topic_id)).await? else {
+        return Err(WebError::NotFound("Topic not found".to_string()));
+    };
+    if !eval.can_edit_post(
+        Some(&sess.identity),
+        BoardId(post.board_id),
+        post.author_id.map(UserId),
+        topic.is_locked,
+        post.created_at,
+        None,
+        Utc::now(),
+    ) {
+        return Err(WebError::Forbidden("Cannot edit this post".to_string()));
+    }
+
+    let body_raw = form.body_raw.trim();
+    if body_raw.is_empty() {
+        return Err(WebError::BadRequest(
+            "Post body cannot be empty.".to_string(),
+        ));
+    }
+
+    let updated = ForumRepo::edit_post(
+        &state.pool,
+        PostId(post_id),
+        sess.user.user_id(),
+        &sess.user.display_name,
+        form.subject.as_deref(),
+        body_raw,
+        form.edit_reason.as_deref().map(str::trim).unwrap_or(""),
+        ctx.settings.edit_grace_seconds,
+        &ctx.settings.search_ts_config,
+    )
+    .await?;
+    apply_embeds_plugin_to_post(&state, updated.id, &updated.body_html_cache).await;
+
+    Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{post_id}"))).into_response())
+}
+
+pub async fn post_revisions_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Path(post_id): Path<i64>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok((
+            StatusCode::FOUND,
+            [(header::LOCATION, state.urls.url_for("/login"))],
+        )
+            .into_response());
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let Some(post) = ForumRepo::get_post(&state.pool, PostId(post_id)).await? else {
+        return Err(WebError::NotFound("Post not found".to_string()));
+    };
+    let bid = BoardId(post.board_id);
+    if !eval.can_board(Some(&sess.identity), "board.view", bid)
+        || !(eval.can_board(Some(&sess.identity), "post.view_revisions", bid)
+            || eval.can_board(Some(&sess.identity), "mod.edit_any", bid))
+    {
+        return Err(WebError::Forbidden(
+            "Revision history access denied.".to_string(),
+        ));
+    }
+
+    let revs = ForumRepo::list_post_revisions(&state.pool, PostId(post_id)).await?;
+    let mut revs_vm: Vec<serde_json::Value> = Vec::with_capacity(revs.len());
+    for (idx, r) in revs.iter().enumerate() {
+        let newer_body = if idx == 0 {
+            post.body_raw.as_str()
+        } else {
+            revs[idx - 1].body_raw.as_str()
+        };
+        let diff_lines: Vec<serde_json::Value> = compute_line_diff(&r.body_raw, newer_body)
+            .into_iter()
+            .map(|dl| match dl {
+                DiffLine::Context(t) => {
+                    serde_json::json!({ "kind": "ctx", "prefix": " ", "text": t })
+                }
+                DiffLine::Removed(t) => {
+                    serde_json::json!({ "kind": "del", "prefix": "-", "text": t })
+                }
+                DiffLine::Added(t) => {
+                    serde_json::json!({ "kind": "add", "prefix": "+", "text": t })
+                }
+            })
+            .collect();
+        revs_vm.push(serde_json::json!({
+            "id": r.id,
+            "editor_name": r.editor_name_snapshot,
+            "body_raw": r.body_raw,
+            "body_format": r.body_format,
+            "edit_reason": r.edit_reason,
+            "created_label": fmt_time(r.created_at).1,
+            "diff_lines": diff_lines,
+        }));
+    }
+
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/post_revisions.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Revision History".to_string() },
+            "theme": theme,
+            "page_title": format!("Revisions — Post #{post_id}"),
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "post_id": post_id,
+            "post_url": state.urls.url_for(&format!("/posts/{post_id}")),
+            "revisions": revs_vm,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn composer_preview_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<PreviewForm>,
+) -> Result<Html<String>, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let rendered_html = {
+        let ctx = RenderContext::default();
+        if form.body_format.as_deref() == Some("smf_bbcode") {
+            render_bbcode(&form.body_raw, &ctx, &[]).html
+        } else {
+            render_markdown(&form.body_raw, &ctx).html
+        }
+    };
+    let final_html = if state.is_plugin_enabled("embeds").await {
+        let fetch_meta =
+            bw_db::settings::SettingsRepo::get_raw(&state.pool, "plugin.embeds.fetch_metadata")
+                .await
+                .ok()
+                .flatten()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        bw_plugins::embeds::transform_rendered_html(&state.pool, &rendered_html, fetch_meta).await
+    } else {
+        rendered_html
+    };
+    Ok(Html(final_html))
+}
+
+async fn apply_embeds_plugin_to_post(state: &AppState, post_id: i64, html_cache: &str) {
+    if !state.is_plugin_enabled("embeds").await {
+        return;
+    }
+    let fetch_meta =
+        bw_db::settings::SettingsRepo::get_raw(&state.pool, "plugin.embeds.fetch_metadata")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+    let enriched =
+        bw_plugins::embeds::transform_rendered_html(&state.pool, html_cache, fetch_meta).await;
+    if enriched != html_cache {
+        let _ = sqlx::query("UPDATE posts SET body_html_cache = $2 WHERE id = $1")
+            .bind(post_id)
+            .bind(enriched)
+            .execute(&state.pool)
+            .await;
+    }
+}
+
+pub async fn draft_save_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<DraftForm>,
+) -> Result<Json<serde_json::Value>, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let fmt = if form.body_format.as_deref() == Some("smf_bbcode") {
+        BodyFormat::SmfBbcode
+    } else {
+        BodyFormat::Markdown
+    };
+    let rec = MediaRepo::upsert_draft(
+        &state.pool,
+        sess.user.user_id(),
+        form.board_id.map(BoardId),
+        form.topic_id.map(TopicId),
+        form.subject.as_deref().unwrap_or(""),
+        form.body_raw.as_deref().unwrap_or(""),
+        fmt,
+    )
+    .await?;
+
+    Ok(Json(serde_json::json!({ "id": rec.id, "saved": true })))
+}
+
+pub async fn draft_delete(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Query(q): Query<DraftQuery>,
+) -> Result<Json<serde_json::Value>, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, None)?;
+    MediaRepo::delete_draft(
+        &state.pool,
+        sess.user.user_id(),
+        q.board_id.map(BoardId),
+        q.topic_id.map(TopicId),
+    )
+    .await?;
+    Ok(Json(serde_json::json!({ "deleted": true })))
+}
+
+pub async fn attachment_upload_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, None)?;
+
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let has_upload_perm = ctx
+        .allowed_boards
+        .iter()
+        .any(|&bid| eval.can_board(Some(&sess.identity), "attachment.upload", bid));
+    if !has_upload_perm {
+        return Err(WebError::Forbidden(
+            "Attachment uploads are not permitted.".to_string(),
+        ));
+    }
+
+    let mut uploaded: Option<(String, bytes::Bytes)> = None;
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| WebError::BadRequest(e.to_string()))?
+    {
+        if field.name() == Some("file") {
+            let filename = field
+                .file_name()
+                .map_or_else(|| "upload.bin".to_string(), sanitize_filename);
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| WebError::BadRequest(e.to_string()))?;
+            if bytes.is_empty() {
+                return Err(WebError::BadRequest("Empty attachment upload".to_string()));
+            }
+            uploaded = Some((filename, bytes));
+            break;
+        }
+    }
+
+    let Some((filename, bytes)) = uploaded else {
+        return Err(WebError::BadRequest(
+            "Missing 'file' multipart field".to_string(),
+        ));
+    };
+
+    let detected_mime = detect_mime_from_magic(&filename, &bytes);
+    let mut sha = Sha256::new();
+    sha.update(&bytes);
+    let digest = sha.finalize().to_vec();
+    let sha_hex = hex::encode(&digest);
+
+    let rec = MediaRepo::create_draft_attachment(
+        &state.pool,
+        NewAttachmentInput {
+            uploader_id: sess.user.user_id(),
+            filename,
+            mime_type: detected_mime,
+            size_bytes: i64::try_from(bytes.len()).unwrap_or(0),
+            sha256: digest,
+            storage_key: attachment_storage_key(AttachmentId(0), &sha_hex),
+            width: None,
+            height: None,
+            is_inline: false,
+            is_avatar: false,
+        },
+    )
+    .await?;
+
+    state
+        .blob_store
+        .put(&rec.storage_key, bytes)
+        .await
+        .map_err(|e| WebError::Internal(e.to_string()))?;
+
+    Ok((
+        StatusCode::CREATED,
+        Json(UploadedAttachmentJson {
+            id: rec.id,
+            filename: rec.filename,
+            mime_type: rec.mime_type,
+            size_bytes: rec.size_bytes,
+        }),
+    )
+        .into_response())
+}
+
+pub async fn attachment_download_by_id_get(
+    state: State<AppState>,
+    auth: Extension<AuthContext>,
+    Path(id): Path<i64>,
+) -> Result<Response, WebError> {
+    serve_attachment(state, auth, id).await
+}
+
+pub async fn attachment_download_with_name_get(
+    state: State<AppState>,
+    auth: Extension<AuthContext>,
+    Path((id, _filename)): Path<(i64, String)>,
+) -> Result<Response, WebError> {
+    serve_attachment(state, auth, id).await
+}
+
+async fn serve_attachment(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    attachment_id: i64,
+) -> Result<Response, WebError> {
+    let Some(att) =
+        MediaRepo::get_attachment_with_board(&state.pool, AttachmentId(attachment_id)).await?
+    else {
+        return Err(WebError::NotFound("Attachment not found".to_string()));
+    };
+
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let viewer = auth.session.as_ref().map(|s| &s.identity);
+
+    if let Some(bid) = att.board_id {
+        if att.post_deleted_at.is_some() || att.post_is_approved != Some(true) {
+            return Err(WebError::NotFound("Attachment not found".to_string()));
+        }
+        let board_id = BoardId(bid);
+        if !eval.can_board(viewer, "board.view", board_id) {
+            return Err(WebError::NotFound("Attachment not found".to_string()));
+        }
+        let can_inline = is_safe_raster_mime(&att.mime_type)
+            && eval.can_board(viewer, "attachment.view_inline", board_id);
+        let can_dl = eval.can_board(viewer, "attachment.download", board_id);
+        if !can_dl && !can_inline {
+            return Err(WebError::Forbidden(
+                "Attachment download denied.".to_string(),
+            ));
+        }
+    } else {
+        // Draft unattached attachment: only visible to uploader
+        let is_owner = viewer.is_some_and(|v| Some(v.id.0) == att.uploader_id);
+        if !is_owner {
+            return Err(WebError::NotFound("Attachment not found".to_string()));
+        }
+    }
+
+    let _ = MediaRepo::increment_download_count(&state.pool, AttachmentId(att.id)).await;
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+
+    let is_safe_raster = is_safe_raster_mime(&att.mime_type);
+    let safe_name = sanitize_filename(&att.filename);
+
+    if is_safe_raster {
+        if let Ok(hv) = HeaderValue::from_str(&att.mime_type) {
+            headers.insert(header::CONTENT_TYPE, hv);
+        }
+        if let Ok(hv) = HeaderValue::from_str(&format!("inline; filename=\"{safe_name}\"")) {
+            headers.insert(header::CONTENT_DISPOSITION, hv);
+        }
+    } else {
+        // Enforce strict attachment download + sandbox CSP for SVG, HTML, XML, archives, PDFs, etc.
+        if let Ok(hv) = HeaderValue::from_str(&att.mime_type) {
+            headers.insert(header::CONTENT_TYPE, hv);
+        }
+        if let Ok(hv) = HeaderValue::from_str(&format!("attachment; filename=\"{safe_name}\"")) {
+            headers.insert(header::CONTENT_DISPOSITION, hv);
+        }
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; sandbox"),
+        );
+    }
+
+    if !state.allow_guest_access.load(Ordering::Relaxed) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+    }
+
+    let x_accel = state.config.storage.x_accel_prefix.trim();
+    if !x_accel.is_empty() {
+        let accel_path = format!("{}/{}", x_accel.trim_end_matches('/'), att.storage_key);
+        if let Ok(hv) = HeaderValue::from_str(&accel_path) {
+            headers.insert("x-accel-redirect", hv);
+            return Ok((StatusCode::OK, headers, axum::body::Body::empty()).into_response());
+        }
+    }
+
+    let disp = if is_safe_raster {
+        format!("inline; filename=\"{safe_name}\"")
+    } else {
+        format!("attachment; filename=\"{safe_name}\"")
+    };
+    if let Ok(Some(presigned)) = state
+        .blob_store
+        .presign_get(
+            &att.storage_key,
+            std::time::Duration::from_secs(300),
+            Some(&disp),
+        )
+        .await
+    {
+        return Ok((
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, presigned),
+                (header::CACHE_CONTROL, "private, no-store".to_string()),
+            ],
+        )
+            .into_response());
+    }
+
+    let Some(bytes) = state
+        .blob_store
+        .get(&att.storage_key)
+        .await
+        .map_err(|e| WebError::Internal(e.to_string()))?
+    else {
+        return Err(WebError::NotFound("Attachment file missing".to_string()));
+    };
+
+    Ok((StatusCode::OK, headers, bytes).into_response())
+}
+
+pub async fn avatar_get(
+    State(state): State<AppState>,
+    Path(user_id): Path<i64>,
+) -> Result<Response, WebError> {
+    let Some(att) = MediaRepo::get_avatar_attachment(&state.pool, UserId(user_id)).await? else {
+        return Err(WebError::NotFound("Avatar not found".to_string()));
+    };
+    if !is_safe_raster_mime(&att.mime_type) {
+        return Err(WebError::Forbidden(
+            "Disallowed avatar MIME type".to_string(),
+        ));
+    }
+    let Some(bytes) = state
+        .blob_store
+        .get(&att.storage_key)
+        .await
+        .map_err(|e| WebError::Internal(e.to_string()))?
+    else {
+        return Err(WebError::NotFound("Avatar blob missing".to_string()));
+    };
+
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    if let Ok(hv) = HeaderValue::from_str(&att.mime_type) {
+        headers.insert(header::CONTENT_TYPE, hv);
+    }
+    Ok((StatusCode::OK, headers, bytes).into_response())
+}
+
+fn resolve_chosen_format(
+    allow_choice: bool,
+    requested: Option<&str>,
+    default_fmt: BodyFormat,
+) -> BodyFormat {
+    if !allow_choice {
+        return default_fmt;
+    }
+    match requested {
+        Some("smf_bbcode") => BodyFormat::SmfBbcode,
+        Some("markdown") => BodyFormat::Markdown,
+        _ => default_fmt,
+    }
+}
+
+fn parse_id_list(raw: Option<&str>) -> Vec<AttachmentId> {
+    let Some(s) = raw else {
+        return Vec::new();
+    };
+    s.split(',')
+        .filter_map(|p| p.trim().parse::<i64>().ok())
+        .map(AttachmentId)
+        .collect()
+}
+
+fn is_safe_raster_mime(mime: &str) -> bool {
+    matches!(
+        mime.trim().to_ascii_lowercase().as_str(),
+        "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+    )
+}
+
+fn detect_mime_from_magic(filename: &str, data: &[u8]) -> String {
+    if let Some(kind) = infer::get(data) {
+        return kind.mime_type().to_string();
+    }
+    let lower = filename.to_ascii_lowercase();
+    if lower.ends_with(".svg") {
+        "image/svg+xml".to_string()
+    } else if lower.ends_with(".html") || lower.ends_with(".htm") {
+        "text/html; charset=utf-8".to_string()
+    } else if lower.ends_with(".txt") || lower.ends_with(".log") {
+        "text/plain; charset=utf-8".to_string()
+    } else {
+        "application/octet-stream".to_string()
+    }
+}
+
+fn sanitize_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| !c.is_control() && c != '"' && c != '\'' && c != '\\' && c != '/' && c != ';')
+        .take(120)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "download.bin".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn dispatch_post_notifications(
+    state: &AppState,
+    ctx: &crate::forum_handlers::ViewerContext,
+    actor_id: UserId,
+    actor_name: &str,
+    board_id: BoardId,
+    topic_id: TopicId,
+    post_id: PostId,
+    body_raw: &str,
+    format: BodyFormat,
+    is_new_topic: bool,
+) {
+    let eval = ctx.evaluator();
+    let mut notified: std::collections::HashSet<UserId> = std::collections::HashSet::new();
+
+    // 1. @mention notifications (strictly verify board.view on recipient so private boards never leak)
+    let mentions = {
+        let rc = RenderContext::default();
+        match format {
+            BodyFormat::Markdown => render_markdown(body_raw, &rc).mentions,
+            BodyFormat::SmfBbcode => render_bbcode(body_raw, &rc, &[]).mentions,
+        }
+    };
+    for username in mentions {
+        let Ok(Some(target)) = UserRepo::find_by_username_ci(&state.pool, &username).await else {
+            continue;
+        };
+        let target_id = target.user_id();
+        if target_id == actor_id || !notified.insert(target_id) {
+            continue;
+        }
+        let Ok(Some(target_identity)) =
+            RbacRepo::load_viewer_identity(&state.pool, target_id).await
+        else {
+            continue;
+        };
+        if !eval.can_board(Some(&target_identity), "board.view", board_id) {
+            continue;
+        }
+        let _ = NotificationRepo::create_notification(
+            &state.pool,
+            target_id,
+            "mention",
+            Some(actor_id),
+            "post",
+            post_id.0,
+            serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
+        )
+        .await;
+    }
+
+    // 2. Watched topic reply / watched board new topic notifications
+    if is_new_topic {
+        if let Ok(subs) =
+            WatchRepo::list_board_subscribers_for_notify(&state.pool, board_id, actor_id).await
+        {
+            for uid in subs {
+                if !notified.insert(uid) {
+                    continue;
+                }
+                let Ok(Some(ident)) = RbacRepo::load_viewer_identity(&state.pool, uid).await else {
+                    continue;
+                };
+                if !eval.can_board(Some(&ident), "board.view", board_id) {
+                    continue;
+                }
+                let _ = NotificationRepo::create_notification(
+                    &state.pool,
+                    uid,
+                    "new_topic_in_watched_board",
+                    Some(actor_id),
+                    "post",
+                    post_id.0,
+                    serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
+                )
+                .await;
+            }
+        }
+    } else if let Ok(subs) =
+        WatchRepo::list_topic_subscribers_for_notify(&state.pool, topic_id, actor_id).await
+    {
+        for uid in subs {
+            if !notified.insert(uid) {
+                continue;
+            }
+            let Ok(Some(ident)) = RbacRepo::load_viewer_identity(&state.pool, uid).await else {
+                continue;
+            };
+            if !eval.can_board(Some(&ident), "board.view", board_id) {
+                continue;
+            }
+            let _ = NotificationRepo::create_notification(
+                &state.pool,
+                uid,
+                "reply_to_watched_topic",
+                Some(actor_id),
+                "post",
+                post_id.0,
+                serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
+            )
+            .await;
+        }
+    }
+}

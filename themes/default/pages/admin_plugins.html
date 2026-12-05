@@ -1,0 +1,96 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Manage Plugins</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+    <a class="bw-btn" href="{{ url_for('/admin/webhooks') }}">Webhooks</a>
+    <a class="bw-btn" href="{{ url_for('/admin/maintenance') }}">Maintenance</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Compiled-In Plugins</h1>
+  <table class="bw-table">
+    <thead><tr><th>Plugin</th><th>Version</th><th>Description</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for p in plugins -%}
+      <tr>
+        <td><strong>{{ p.name }}</strong> (<code>{{ p.id }}</code>)</td>
+        <td>{{ p.version }}</td>
+        <td>{{ p.description }}</td>
+        <td>{% if p.enabled %}Enabled{% else %}Disabled{% endif %}</td>
+        <td>
+          <form method="post" action="{{ url_for('/admin/plugins/' ~ p.id ~ '/toggle') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">{% if p.enabled %}Disable{% else %}Enable{% endif %}</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Embeds Plugin Settings</h2>
+  <form method="post" action="{{ url_for('/admin/plugins/embeds/settings') }}" style="display: flex; gap: 10px; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label><input type="checkbox" name="fetch_metadata" value="1"{% if embeds_fetch_metadata %} checked{% endif %}> Fetch SSRF-checked OpenGraph metadata for generic URLs</label>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Plugin Settings</button>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Sandboxed WASM Plugins (<code>{{ plugins_dir }}</code>)</h2>
+  <p class="bw-text-muted" style="margin-top: 0;">Third-party WASM bundles run in an isolated Extism sandbox with no filesystem or raw SQL access.</p>
+  <table class="bw-table">
+    <thead><tr><th>Plugin</th><th>Trust Tier</th><th>Capabilities</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for w in wasm_plugins -%}
+      <tr>
+        <td><strong>{{ w.name }}</strong> (<code>{{ w.id }}</code> v{{ w.version }})<br><span class="bw-text-muted">{{ w.description }}</span></td>
+        <td><span class="bw-plugin-badge bw-plugin-badge--{{ w.trust_css }}">{{ w.trust_label }}</span></td>
+        <td><code>{{ w.capabilities }}</code>{% if w.http_allowlist %} <br><small>HTTP: {{ w.http_allowlist }}</small>{% endif %}</td>
+        <td>
+          <strong>{{ w.status }}</strong>
+          {% if w.quarantine_reason %}<br><span style="color: var(--bw-danger); font-size: 0.85rem;">{{ w.quarantine_reason }}</span>{% endif %}
+        </td>
+        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+          {% if w.status != "enabled" -%}
+          <form method="post" action="{{ url_for('/admin/plugins/' ~ w.id ~ '/wasm-enable') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">{% if w.status == "pending_reapproval" %}Approve Escalation{% else %}Enable &amp; Pin{% endif %}</button>
+          </form>
+          {% else -%}
+          <form method="post" action="{{ url_for('/admin/plugins/' ~ w.id ~ '/wasm-disable') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Disable</button>
+          </form>
+          {% endif -%}
+          <form method="post" action="{{ url_for('/admin/plugins/' ~ w.id ~ '/wasm-purge') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Uninstall &amp; Purge Data</button>
+          </form>
+        </td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="5" class="bw-text-muted">No third-party WASM bundles found in <code>{{ plugins_dir }}</code>.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

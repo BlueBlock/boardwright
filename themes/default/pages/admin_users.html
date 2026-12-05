@@ -1,0 +1,110 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Users &amp; Invites</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Create User</h1>
+  <form method="post" action="{{ url_for('/admin/users/create') }}" style="display: flex; gap: 6px; flex-wrap: wrap;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="username" placeholder="username" required style="padding: 6px;">
+    <input type="text" name="display_name" placeholder="Display Name" required style="padding: 6px;">
+    <input type="email" name="email" placeholder="email@example.com" required style="padding: 6px;">
+    <input type="password" name="password" placeholder="Password" required style="padding: 6px;">
+    <select name="primary_group_id">{% for g in groups -%}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor -%}</select>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create User</button>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Invite Codes</h2>
+  {% if created_invite_code -%}
+  <p>Created invite code: <code>{{ created_invite_code }}</code> (save it now!)</p>
+  {% endif -%}
+  <form method="post" action="{{ url_for('/admin/invites') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <select name="assign_group_id"><option value="">Default Group</option>{% for g in groups -%}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor -%}</select>
+    <input type="number" name="max_uses" placeholder="Max uses" min="1" style="width: 90px; padding: 6px;">
+    <input type="number" name="expires_days" placeholder="Days" min="1" style="width: 80px; padding: 6px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Generate Invite</button>
+  </form>
+  <table class="bw-table">
+    <thead><tr><th>Hint</th><th>Group</th><th>Uses</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for i in invites -%}
+      <tr>
+        <td><code>{{ i.hint }}...</code></td>
+        <td>{{ i.assign_group | default("Default") }}</td>
+        <td>{{ i.uses_count }} / {{ i.max_uses | default("∞") }}</td>
+        <td>{% if i.revoked %}Revoked{% else %}Active{% endif %}</td>
+        <td>
+          {% if not i.revoked -%}
+          <form method="post" action="{{ url_for('/admin/invites/' ~ i.id ~ '/revoke') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Revoke</button>
+          </form>
+          {% endif -%}
+        </td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Users</h2>
+  <form method="get" action="{{ url_for('/admin/users') }}" style="display: flex; gap: 6px; margin-bottom: 10px;">
+    <input type="text" name="q" value="{{ search_query }}" placeholder="Search username/email..." style="padding: 6px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Search</button>
+  </form>
+  <table class="bw-table">
+    <thead><tr><th>User</th><th>Email</th><th>Status &amp; Group</th><th>2FA</th></tr></thead>
+    <tbody>
+      {% for u in users -%}
+      <tr>
+        <td>{{ u.display_name }} (@{{ u.username }})</td>
+        <td>{{ u.email }}</td>
+        <td>
+          <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/update') }}" style="display: flex; gap: 4px;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <select name="status">
+              <option value="active"{% if u.status == 'active' %} selected{% endif %}>active</option>
+              <option value="pending_approval"{% if u.status == 'pending_approval' %} selected{% endif %}>pending_approval</option>
+              <option value="pending_email"{% if u.status == 'pending_email' %} selected{% endif %}>pending_email</option>
+              <option value="deactivated"{% if u.status == 'deactivated' %} selected{% endif %}>deactivated</option>
+            </select>
+            <select name="primary_group_id">
+              {% for g in groups -%}<option value="{{ g.id }}"{% if g.id == u.primary_group_id %} selected{% endif %}>{{ g.name }}</option>{% endfor -%}
+            </select>
+            <button class="bw-btn bw-btn--sm" type="submit">Save</button>
+          </form>
+        </td>
+        <td>
+          <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/reset-2fa') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Reset 2FA</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

@@ -1,0 +1,94 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/messages') }}">Messages</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ conversation.subject }}</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <div class="bw-toolbar" style="margin-bottom: 8px;">
+    <h1 style="margin: 0;">{{ conversation.subject }}</h1>
+    <div class="bw-toolbar-group">
+      <form method="post" action="{{ url_for('/messages/' ~ conversation.id ~ '/archive') }}" style="display: inline;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="archived" value="{% if conversation.is_archived %}0{% else %}1{% endif %}">
+        <button class="bw-btn bw-btn--sm" type="submit">{% if conversation.is_archived %}Unarchive{% else %}Archive{% endif %}</button>
+      </form>
+      <form method="post" action="{{ url_for('/messages/' ~ conversation.id ~ '/leave') }}" style="display: inline;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Leave Conversation</button>
+      </form>
+    </div>
+  </div>
+
+  <div>
+    Participants:
+    {% for p in participants -%}
+      <a href="{{ p.url }}">{{ p.display_name }}</a>{% if not loop.last %}, {% endif %}
+    {% endfor -%}
+  </div>
+
+  {% if can_add_participant -%}
+  <form method="post" action="{{ url_for('/messages/' ~ conversation.id ~ '/participants') }}" style="margin-top: 8px; display: flex; gap: 8px; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="username" placeholder="Add username..." required style="padding: 4px 8px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Add Participant</button>
+  </form>
+  {% endif -%}
+
+  {% if labels | length > 0 -%}
+  <form method="post" action="{{ url_for('/messages/' ~ conversation.id ~ '/labels') }}" style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <span>Labels:</span>
+    {% for l in labels -%}
+    <label><input type="checkbox" name="label_id" value="{{ l.id }}"{% if l.checked %} checked{% endif %}> {{ l.name }}</label>
+    {% endfor -%}
+    <button class="bw-btn bw-btn--sm" type="submit">Apply</button>
+  </form>
+  {% endif -%}
+</section>
+
+<div class="bw-post-list" style="display: grid; gap: 12px; margin-bottom: 16px;">
+  {% for m in messages -%}
+  <article id="pm-{{ m.id }}" class="bw-panel" style="padding: 16px;">
+    <header style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+      <div>
+        {% if m.sender_url %}<a href="{{ m.sender_url }}"><strong>{{ m.sender_name }}</strong></a>{% else %}<strong>{{ m.sender_name }}</strong>{% endif %}
+        {% if m.sender_group %} &middot; <small>{{ m.sender_group }}</small>{% endif %}
+      </div>
+      <small>{{ m.created_label }}</small>
+    </header>
+    <div class="bw-post-body">{{ m.body_html | safe }}</div>
+    <form method="post" action="{{ url_for('/messages/' ~ conversation.id ~ '/report') }}" style="margin-top: 8px; display: flex; gap: 6px;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="message_id" value="{{ m.id }}">
+      <input type="text" name="reason" placeholder="Report PM reason..." required style="padding: 4px;">
+      <button class="bw-btn bw-btn--sm" type="submit">Report</button>
+    </form>
+  </article>
+  {% endfor -%}
+</div>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1rem;">Reply</h2>
+  <form method="post" action="{{ url_for('/messages/' ~ conversation.id) }}" style="display: grid; gap: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if allow_format_choice -%}
+    <label>
+      Format:
+      <select name="body_format">
+        <option value="markdown"{% if default_post_format == 'markdown' %} selected{% endif %}>Markdown</option>
+        <option value="smf_bbcode"{% if default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
+      </select>
+    </label>
+    {% endif -%}
+    <textarea name="body_raw" rows="6" required style="width: 100%; padding: 8px;" placeholder="Write a reply..."></textarea>
+    <div><button class="bw-btn bw-btn--primary" type="submit">Send Reply</button></div>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,128 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/members') }}">Members</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ profile.display_name }}</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <div class="bw-toolbar" style="margin-bottom: 8px;">
+    <div style="display: flex; gap: 14px; align-items: center;">
+      {% if profile.avatar_url -%}
+      <img class="bw-author-avatar" src="{{ profile.avatar_url }}" alt="{{ profile.display_name }} avatar" style="width: 72px; height: 72px; object-fit: cover;">
+      {% endif -%}
+      <div>
+        <h1 style="margin: 0;">{{ profile.display_name }} <small>@{{ profile.username }}</small></h1>
+        {% if profile.custom_title %}<p style="margin: 4px 0;">{{ profile.custom_title }}</p>{% endif %}
+        <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px;">
+          {% for g in groups -%}{{ ui.badge(g.name, g.variant) }}{% endfor -%}
+        </div>
+      </div>
+    </div>
+    <div class="bw-toolbar-group">
+      {% if is_owner -%}
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/settings/profile') }}">Edit Profile</a>
+      {% else -%}
+        {% if can_pm %}<a class="bw-btn bw-btn--primary bw-btn--sm" href="{{ send_pm_url }}">Send PM</a>{% endif %}
+        {% if viewer_authenticated -%}
+        <form method="post" action="{{ ignore_url }}" style="display: inline;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">{% if is_ignored %}Unignore User{% else %}Ignore User{% endif %}</button>
+        </form>
+        {% endif -%}
+      {% endif -%}
+    </div>
+  </div>
+  <div>Posts: {{ profile.post_count }} &middot; Topics: {{ profile.topic_count }} &middot; Joined: {{ profile.joined_label }}{% if profile.last_active_label %} &middot; Last Active: {{ profile.last_active_label }}{% endif %}</div>
+</section>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn{% if tab == 'overview' %} bw-btn--primary{% endif %}" href="{{ profile_base_url }}">Overview</a>
+    <a class="bw-btn{% if tab == 'posts' %} bw-btn--primary{% endif %}" href="{{ profile_base_url }}?tab=posts">Posts</a>
+    <a class="bw-btn{% if tab == 'topics' %} bw-btn--primary{% endif %}" href="{{ profile_base_url }}?tab=topics">Topics</a>
+    {% if show_bookmarks_tab -%}
+    <a class="bw-btn{% if tab == 'bookmarks' %} bw-btn--primary{% endif %}" href="{{ profile_base_url }}?tab=bookmarks">Bookmarks</a>
+    {% endif -%}
+  </div>
+</div>
+
+{% if tab == 'posts' -%}
+<section class="bw-panel">
+  <div class="bw-panel-header"><h2 class="bw-panel-title">Recent Visible Posts</h2></div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if posts | length == 0 -%}<p>No visible posts.</p>{% else -%}
+      {% for p in posts -%}
+      <div style="margin-bottom: 10px;">
+        <a href="{{ p.post_url }}"><strong>{{ p.topic_title }}</strong></a> in <a href="{{ p.board_url }}">{{ p.board_name }}</a> &middot; {{ p.created_label }}
+      </div>
+      {% endfor -%}
+    {% endif -%}
+  </div>
+</section>
+{% elif tab == 'topics' -%}
+<section class="bw-panel">
+  <div class="bw-panel-header"><h2 class="bw-panel-title">Started Topics</h2></div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if topics | length == 0 -%}<p>No visible topics.</p>{% else -%}
+      {% for t in topics -%}
+      <div style="margin-bottom: 10px;">
+        <a href="{{ t.topic_url }}"><strong>{{ t.title }}</strong></a> &middot; {{ t.reply_count }} replies &middot; {{ t.created_label }}
+      </div>
+      {% endfor -%}
+    {% endif -%}
+  </div>
+</section>
+{% elif tab == 'bookmarks' and is_owner -%}
+<section class="bw-panel">
+  <div class="bw-panel-header"><h2 class="bw-panel-title">My Bookmarks</h2></div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if bookmarks | length == 0 -%}<p>No bookmarks yet.</p>{% else -%}
+      {% for b in bookmarks -%}
+      <div style="margin-bottom: 10px;">
+        <a href="{{ b.post_url }}"><strong>{{ b.topic_title }}</strong></a> in {{ b.board_name }} &middot; {{ b.created_label }}
+      </div>
+      {% endfor -%}
+    {% endif -%}
+  </div>
+</section>
+{% else -%}
+<section class="bw-panel">
+  <div class="bw-panel-header"><h2 class="bw-panel-title">Profile Overview</h2></div>
+  <div class="bw-panel-body" style="padding: 16px; display: grid; gap: 12px;">
+    {% if custom_fields | length > 0 -%}
+      <div>
+        <h3 style="margin-top: 0; font-size: 0.95rem;">Custom Fields</h3>
+        <dl style="display: grid; grid-template-columns: auto 1fr; gap: 6px 14px;">
+          {% for cf in custom_fields -%}
+          <dt><strong>{{ cf.name }}</strong></dt>
+          <dd style="margin: 0;">{{ cf.value }}</dd>
+          {% endfor -%}
+        </dl>
+      </div>
+    {% endif -%}
+    {% if profile.signature_html -%}
+      <div>
+        <h3 style="margin-top: 0; font-size: 0.95rem;">Signature</h3>
+        <div class="bw-signature">{{ profile.signature_html | safe }}</div>
+      </div>
+    {% endif -%}
+    <div>
+      <h3 style="margin-top: 0; font-size: 0.95rem;">Recent Posts</h3>
+      {% if posts | length == 0 -%}<p>No visible posts.</p>{% else -%}
+        {% for p in posts -%}
+        <div style="margin-bottom: 8px;">
+          <a href="{{ p.post_url }}"><strong>{{ p.topic_title }}</strong></a> in <a href="{{ p.board_url }}">{{ p.board_name }}</a> &middot; {{ p.created_label }}
+        </div>
+        {% endfor -%}
+      {% endif -%}
+    </div>
+  </div>
+</section>
+{% endif -%}
+{% endblock %}

@@ -1,0 +1,2119 @@
+//! Admin Panel handlers (`/admin/*`) strictly enforcing `is_admin = true` and `default` theme isolation.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+
+use axum::body::Bytes;
+use axum::extract::{Extension, Path, Query, State};
+use axum::http::HeaderMap;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use bw_core::password::{Argon2Config, hash_password};
+use bw_core::rbac::{PermissionEvaluator, PermissionScope, ViewerIdentity};
+use bw_core::types::{
+    AccountStatus, BoardId, BodyFormat, CategoryId, GroupId, PasswordScheme, UserId,
+};
+use bw_db::admin::AdminRepo;
+use bw_db::forum::ForumRepo;
+use bw_db::jobs::JobsRepo;
+use bw_db::moderation::AuditRepo;
+use bw_db::plugins::{InstalledPluginRepo, PluginKvRepo};
+use bw_db::profile::ProfileRepo;
+use bw_db::settings::SettingsRepo;
+use bw_db::social::PrefixRepo;
+use bw_db::users::{NewUserInput, UserRepo};
+use bw_db::webhooks::WebhookRepo;
+use bw_plugins::activity::ActivityRepo;
+use bw_plugins::wasm::scan_disk_wasm_plugins;
+use serde::Deserialize;
+use sqlx::types::ipnetwork::IpNetwork;
+use zeroize::Zeroizing;
+
+use crate::auth_middleware::{AuthContext, AuthenticatedSession, verify_csrf};
+use crate::client_ip::ResolvedClientIp;
+use crate::error::WebError;
+use crate::forum_handlers::{SiteChrome, fmt_time, load_viewer_context};
+use crate::security_headers::CspNonce;
+use crate::state::AppState;
+use crate::themes::{ThemeResolutionInput, ThemeViewMeta};
+use crate::url::slugify;
+
+const CORE_GLOBAL_PERMS: &[&str] = &[
+    "search.use",
+    "members.view",
+    "profiles.view",
+    "pm.use",
+    "pm.add_participants",
+    "mod.access",
+    "mod.reports",
+    "mod.issue_warnings",
+    "mod.manage_bans",
+    "mod.audit_view",
+];
+
+const CORE_BOARD_PERMS: &[&str] = &[
+    "board.view",
+    "topic.create",
+    "topic.create_poll",
+    "post.reply",
+    "post.edit_own",
+    "post.delete_own",
+    "post.view_revisions",
+    "post.bypass_approval",
+    "topic.lock_own",
+    "attachment.view_inline",
+    "attachment.download",
+    "attachment.upload",
+    "poll.vote",
+    "post.report",
+    "mod.approve_posts",
+    "mod.edit_any",
+    "mod.delete_any",
+    "mod.lock_any",
+    "mod.sticky",
+    "mod.move",
+    "mod.split_merge",
+    "mod.reply_ban",
+    "mod.reply_locked",
+    "mod.view_ips",
+];
+
+#[derive(Debug, Deserialize)]
+pub struct CsrfOnlyForm {
+    pub _csrf: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminSettingsForm {
+    pub _csrf: Option<String>,
+    pub site_name: String,
+    pub allow_guest_access: Option<String>,
+    pub hide_stats_from_guests: Option<String>,
+    pub registration_mode: String,
+    pub default_post_format: String,
+    pub allow_format_choice: Option<String>,
+    pub edit_grace_seconds: i64,
+    pub topics_per_page: i32,
+    pub posts_per_page: i32,
+    pub deletion_mode: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateCategoryForm {
+    pub _csrf: Option<String>,
+    pub name: String,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateBoardForm {
+    pub _csrf: Option<String>,
+    pub category_id: i64,
+    pub parent_board_id: Option<String>,
+    pub permission_profile_id: i64,
+    pub name: String,
+    pub description: Option<String>,
+    pub sort_order: Option<i32>,
+    pub count_posts: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UpdateBoardForm {
+    pub _csrf: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub permission_profile_id: i64,
+    pub sort_order: i32,
+    pub count_posts: Option<String>,
+    pub require_prefix: Option<String>,
+    pub is_recycle_bin: Option<String>,
+    pub redirect_url: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BoardModForm {
+    pub _csrf: Option<String>,
+    pub action: Option<String>,
+    pub username: Option<String>,
+    pub user_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateGroupForm {
+    pub _csrf: Option<String>,
+    pub name: String,
+    pub description: Option<String>,
+    pub badge_color: Option<String>,
+    pub is_staff: Option<String>,
+    pub is_admin: Option<String>,
+    pub require_2fa: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateProfileForm {
+    pub _csrf: Option<String>,
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GlobalPermForm {
+    pub _csrf: Option<String>,
+    pub group_id: i64,
+    pub permission_key: String,
+    pub effect: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BoardPermForm {
+    pub _csrf: Option<String>,
+    pub profile_id: i64,
+    pub group_id: i64,
+    pub permission_key: String,
+    pub effect: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminUserQuery {
+    pub q: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminCreateUserForm {
+    pub _csrf: Option<String>,
+    pub username: String,
+    pub display_name: String,
+    pub email: String,
+    pub password: String,
+    pub primary_group_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminUpdateUserForm {
+    pub _csrf: Option<String>,
+    pub status: String,
+    pub primary_group_id: i64,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminCreateInviteForm {
+    pub _csrf: Option<String>,
+    pub assign_group_id: Option<String>,
+    pub max_uses: Option<i32>,
+    pub expires_days: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateFieldForm {
+    pub _csrf: Option<String>,
+    pub slug: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub field_type: String,
+    pub editable_by: String,
+    pub show_on_profile: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreatePrefixForm {
+    pub _csrf: Option<String>,
+    pub name: String,
+    pub badge_color: Option<String>,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateSmileyForm {
+    pub _csrf: Option<String>,
+    pub code: String,
+    pub filename: String,
+    pub description: Option<String>,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ThemeSettingsForm {
+    pub _csrf: Option<String>,
+    pub theme_default_id: String,
+    pub theme_default_color_scheme: String,
+    pub theme_allow_user_selection: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct BoardThemeOverrideForm {
+    pub _csrf: Option<String>,
+    pub board_id: i64,
+    pub override_theme_id: String,
+    pub lock_override_theme: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PluginSettingsForm {
+    pub _csrf: Option<String>,
+    pub fetch_metadata: Option<String>,
+}
+
+#[allow(clippy::large_enum_variant)]
+enum AdminGate<'a> {
+    Authorized(AuthenticatedSession, ThemeViewMeta, &'a ()),
+    Redirect(Response),
+}
+
+static UNIT: () = ();
+
+fn require_admin(
+    state: &AppState,
+    auth: &AuthContext,
+    params: Option<&HashMap<String, String>>,
+    site_default_scheme: &str,
+) -> Result<AdminGate<'static>, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok(AdminGate::Redirect(
+            Redirect::to(&state.urls.url_for("/login")).into_response(),
+        ));
+    };
+    if !sess.identity.is_admin {
+        return Err(WebError::Forbidden(
+            "Admin permission required.".to_string(),
+        ));
+    }
+    let themes = state.themes.load();
+    // Always enforce `is_admin_route: true` so `/admin/*` isolates to built-in `default` theme.
+    let mut resolved = themes.resolve_theme(&ThemeResolutionInput {
+        is_admin_route: true,
+        viewer_is_admin: true,
+        preview_theme: params.and_then(|p| p.get("preview_theme").map(String::as_str)),
+        preview_scheme: params.and_then(|p| p.get("preview_scheme").map(String::as_str)),
+        board_override_theme: Some("retro-bbs"),
+        board_lock_override: true,
+        user_theme: sess.user.theme_id.as_deref(),
+        user_color_scheme: sess.user.color_scheme.as_deref(),
+        allow_user_selection: true,
+        site_default_theme: "default",
+        site_default_scheme,
+    });
+    state.attach_dev_switcher(&mut resolved, Some(auth));
+    Ok(AdminGate::Authorized(sess.clone(), resolved, &UNIT))
+}
+
+fn require_admin_post(auth: &AuthContext) -> Result<&AuthenticatedSession, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    if !sess.identity.is_admin {
+        return Err(WebError::Forbidden(
+            "Admin permission required.".to_string(),
+        ));
+    }
+    Ok(sess)
+}
+
+pub async fn admin_dashboard_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let (counts, themes_count) = (
+        AdminRepo::dashboard_counts(&state.pool).await?,
+        state.themes.load().list_themes().len(),
+    );
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_dashboard.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Admin Overview".to_string() },
+            "theme": theme,
+            "page_title": "Admin Dashboard",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "counts": {
+                "users": counts.total_users,
+                "topics": counts.total_topics,
+                "posts": counts.total_posts,
+                "boards": counts.total_boards,
+                "categories": counts.total_categories,
+                "open_reports": counts.open_reports,
+                "themes": themes_count,
+                "plugins": state.plugins.plugins().len(),
+            },
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_settings_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_settings.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name.clone(), tagline: "Site Settings".to_string() },
+            "theme": theme,
+            "page_title": "Site Settings",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "settings": ctx.settings,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_settings_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<AdminSettingsForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let uid = Some(sess.user.user_id());
+    let allow_guest = form.allow_guest_access.is_some();
+    SettingsRepo::set_raw(
+        &state.pool,
+        "site.name",
+        serde_json::json!(form.site_name.trim()),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "site.allow_guest_access",
+        serde_json::json!(allow_guest),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "site.hide_stats_from_guests",
+        serde_json::json!(form.hide_stats_from_guests.is_some()),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "registration.mode",
+        serde_json::json!(form.registration_mode),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "content.default_post_format",
+        serde_json::json!(form.default_post_format),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "content.allow_format_choice",
+        serde_json::json!(form.allow_format_choice.is_some()),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "content.edit_grace_seconds",
+        serde_json::json!(form.edit_grace_seconds.max(0)),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "pagination.topics_per_page",
+        serde_json::json!(form.topics_per_page.clamp(5, 100)),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "pagination.posts_per_page",
+        serde_json::json!(form.posts_per_page.clamp(5, 100)),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "mod.deletion_mode",
+        serde_json::json!(form.deletion_mode),
+        uid,
+    )
+    .await?;
+
+    state
+        .allow_guest_access
+        .store(allow_guest, Ordering::Relaxed);
+    state.invalidate_metadata_cache();
+
+    AuditRepo::record(
+        &state.pool,
+        uid,
+        &sess.user.display_name,
+        "admin.settings.update",
+        "settings",
+        None,
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "allow_guest_access": allow_guest }),
+    )
+    .await?;
+
+    Ok(Redirect::to(&state.urls.url_for("/admin/settings")).into_response())
+}
+
+pub async fn admin_boards_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let ((cats, boards), profiles, board_mods, all_prefixes) = tokio::try_join!(
+        ForumRepo::list_categories_and_boards(&state.pool),
+        AdminRepo::list_permission_profiles(&state.pool),
+        AdminRepo::list_board_moderators(&state.pool),
+        PrefixRepo::list_all_prefixes(&state.pool),
+    )?;
+
+    let cats_vm: Vec<serde_json::Value> = cats
+        .into_iter()
+        .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "sort_order": c.sort_order }))
+        .collect();
+    let boards_vm: Vec<serde_json::Value> = boards
+        .into_iter()
+        .map(|b| {
+            serde_json::json!({
+                "id": b.id,
+                "category_id": b.category_id,
+                "parent_board_id": b.parent_board_id,
+                "permission_profile_id": b.permission_profile_id,
+                "name": b.name,
+                "description": b.description,
+                "sort_order": b.sort_order,
+                "count_posts": b.count_posts,
+                "require_prefix": b.require_prefix,
+                "is_recycle_bin": b.is_recycle_bin,
+                "redirect_url": b.redirect_url,
+            })
+        })
+        .collect();
+    let prof_vm: Vec<serde_json::Value> = profiles
+        .into_iter()
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
+        .collect();
+    let mods_vm: Vec<serde_json::Value> = board_mods
+        .into_iter()
+        .map(|m| {
+            serde_json::json!({
+                "board_id": m.board_id,
+                "user_id": m.user_id,
+                "username": m.username,
+                "display_name": m.display_name,
+            })
+        })
+        .collect();
+    let pref_vm: Vec<serde_json::Value> = all_prefixes
+        .into_iter()
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
+        .collect();
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_boards.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Categories & Boards".to_string() },
+            "theme": theme,
+            "page_title": "Categories & Boards",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "categories": cats_vm,
+            "boards": boards_vm,
+            "profiles": prof_vm,
+            "board_mods": mods_vm,
+            "prefixes": pref_vm,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_create_category_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreateCategoryForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Err(WebError::BadRequest("Category name required.".to_string()));
+    }
+    let cat = ForumRepo::create_category(
+        &state.pool,
+        name,
+        &slugify(name),
+        form.sort_order.unwrap_or(0),
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.category.create",
+        "category",
+        Some(cat.id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "name": cat.name }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/boards")).into_response())
+}
+
+pub async fn admin_create_board_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreateBoardForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let name = form.name.trim();
+    if name.is_empty() {
+        return Err(WebError::BadRequest("Board name required.".to_string()));
+    }
+    let parent_bid = form
+        .parent_board_id
+        .as_deref()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .map(BoardId);
+    let board = ForumRepo::create_board(
+        &state.pool,
+        CategoryId(form.category_id),
+        parent_bid,
+        form.permission_profile_id,
+        name,
+        &slugify(name),
+        form.description.as_deref().unwrap_or(""),
+        form.sort_order.unwrap_or(0),
+        form.count_posts.is_some(),
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.board.create",
+        "board",
+        Some(board.id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "name": board.name }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/boards")).into_response())
+}
+
+pub async fn admin_update_board_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Path(board_id): Path<i64>,
+    axum::Form(form): axum::Form<UpdateBoardForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::update_board(
+        &state.pool,
+        BoardId(board_id),
+        &form.name,
+        form.description.as_deref().unwrap_or(""),
+        form.permission_profile_id,
+        form.sort_order,
+        form.count_posts.is_some(),
+        form.require_prefix.is_some(),
+        form.is_recycle_bin.is_some(),
+        form.redirect_url.as_deref(),
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.board.update",
+        "board",
+        Some(board_id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "name": form.name }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/boards")).into_response())
+}
+
+pub async fn admin_board_moderators_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(board_id): Path<i64>,
+    axum::Form(form): axum::Form<BoardModForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    if form.action.as_deref() == Some("remove")
+        && let Some(uid) = form.user_id
+    {
+        AdminRepo::remove_board_moderator(&state.pool, BoardId(board_id), UserId(uid)).await?;
+    } else if let Some(uname) = form
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let Some(u) = UserRepo::find_by_username_ci(&state.pool, uname).await? else {
+            return Err(WebError::NotFound("User not found".to_string()));
+        };
+        AdminRepo::add_board_moderator(&state.pool, BoardId(board_id), u.user_id()).await?;
+    }
+    state.invalidate_metadata_cache();
+    Ok(Redirect::to(&state.urls.url_for("/admin/boards")).into_response())
+}
+
+pub async fn admin_board_prefixes_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(board_id): Path<i64>,
+    body: Bytes,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    let mut csrf: Option<String> = None;
+    let mut prefix_ids = Vec::new();
+    for (k, v) in url::form_urlencoded::parse(&body) {
+        if k == "_csrf" {
+            csrf = Some(v.into_owned());
+        } else if k == "prefix_id"
+            && let Ok(pid) = v.parse::<i64>()
+        {
+            prefix_ids.push(pid);
+        }
+    }
+    verify_csrf(&state, &headers, sess, csrf.as_deref())?;
+    PrefixRepo::set_board_prefixes(&state.pool, BoardId(board_id), &prefix_ids).await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/boards")).into_response())
+}
+
+pub async fn admin_permissions_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let (groups, profiles, (_cats, boards)) = tokio::try_join!(
+        AdminRepo::list_groups(&state.pool),
+        AdminRepo::list_permission_profiles(&state.pool),
+        ForumRepo::list_categories_and_boards(&state.pool),
+    )?;
+
+    let mut global_keys: Vec<String> = CORE_GLOBAL_PERMS.iter().map(|s| (*s).to_string()).collect();
+    let mut board_keys: Vec<String> = CORE_BOARD_PERMS.iter().map(|s| (*s).to_string()).collect();
+    for (_pid, perm) in state.plugins.all_permissions() {
+        match perm.scope {
+            PermissionScope::Global if !global_keys.contains(&perm.key) => {
+                global_keys.push(perm.key)
+            }
+            PermissionScope::Board if !board_keys.contains(&perm.key) => board_keys.push(perm.key),
+            _ => {}
+        }
+    }
+
+    // Optional "Test Effective Permissions" evaluation
+    let test_group_id = params
+        .get("test_group_id")
+        .and_then(|s| s.parse::<i64>().ok());
+    let test_board_id = params
+        .get("test_board_id")
+        .and_then(|s| s.parse::<i64>().ok());
+    let preview_results = if let (Some(gid), Some(bid)) = (test_group_id, test_board_id) {
+        let eval = PermissionEvaluator::new(&ctx.snapshot);
+        let group_meta = groups.iter().find(|g| g.id == gid);
+        let synthetic_viewer = if gid == -1 {
+            None
+        } else {
+            Some(ViewerIdentity {
+                id: UserId(0),
+                status: AccountStatus::Active,
+                is_admin: group_meta.is_some_and(|g| g.is_admin),
+                is_staff: group_meta.is_some_and(|g| g.is_staff),
+                has_full_ban: false,
+                has_post_only_ban: false,
+                primary_group_id: GroupId(gid),
+                effective_group_ids: vec![GroupId(gid)],
+                moderated_boards: HashSet::new(),
+            })
+        };
+        let mut rows = Vec::new();
+        for k in &global_keys {
+            rows.push(serde_json::json!({
+                "key": k,
+                "scope": "global",
+                "allowed": eval.can_global(synthetic_viewer.as_ref(), k),
+            }));
+        }
+        for k in &board_keys {
+            rows.push(serde_json::json!({
+                "key": k,
+                "scope": "board",
+                "allowed": eval.can_board(synthetic_viewer.as_ref(), k, BoardId(bid)),
+            }));
+        }
+        Some(rows)
+    } else {
+        None
+    };
+
+    let groups_vm: Vec<serde_json::Value> = groups
+        .into_iter()
+        .map(|g| {
+            serde_json::json!({
+                "id": g.id,
+                "name": g.name,
+                "is_system": g.is_system,
+                "is_staff": g.is_staff,
+                "is_admin": g.is_admin,
+                "require_2fa": g.require_2fa,
+            })
+        })
+        .collect();
+    let prof_vm: Vec<serde_json::Value> = profiles
+        .into_iter()
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
+        .collect();
+    let boards_vm: Vec<serde_json::Value> = boards
+        .into_iter()
+        .map(|b| serde_json::json!({ "id": b.id, "name": b.name }))
+        .collect();
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_permissions.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Groups & Permissions".to_string() },
+            "theme": theme,
+            "page_title": "Groups & Permissions",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "groups": groups_vm,
+            "profiles": prof_vm,
+            "boards": boards_vm,
+            "global_keys": global_keys,
+            "board_keys": board_keys,
+            "test_group_id": test_group_id,
+            "test_board_id": test_board_id,
+            "preview_results": preview_results,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_create_group_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreateGroupForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::create_group(
+        &state.pool,
+        &form.name,
+        form.description.as_deref().unwrap_or(""),
+        form.badge_color.as_deref(),
+        None,
+        form.is_staff.is_some(),
+        form.is_admin.is_some(),
+        form.require_2fa.is_some(),
+        10,
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    Ok(Redirect::to(&state.urls.url_for("/admin/permissions")).into_response())
+}
+
+pub async fn admin_create_profile_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreateProfileForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::create_permission_profile(&state.pool, &form.name).await?;
+    state.invalidate_metadata_cache();
+    Ok(Redirect::to(&state.urls.url_for("/admin/permissions")).into_response())
+}
+
+pub async fn admin_global_permission_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<GlobalPermForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::set_global_permission(
+        &state.pool,
+        GroupId(form.group_id),
+        &form.permission_key,
+        &form.effect,
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.perm.global",
+        "group",
+        Some(form.group_id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "key": form.permission_key, "effect": form.effect }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/permissions")).into_response())
+}
+
+pub async fn admin_board_permission_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<BoardPermForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::set_board_permission(
+        &state.pool,
+        form.profile_id,
+        GroupId(form.group_id),
+        &form.permission_key,
+        &form.effect,
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.perm.board",
+        "permission_profile",
+        Some(form.profile_id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "group_id": form.group_id, "key": form.permission_key, "effect": form.effect }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/permissions")).into_response())
+}
+
+pub async fn admin_users_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(q): Query<AdminUserQuery>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        None,
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let (users, groups, invites) = tokio::try_join!(
+        AdminRepo::list_users_admin(&state.pool, q.q.as_deref(), 100),
+        AdminRepo::list_groups(&state.pool),
+        AdminRepo::list_invite_codes(&state.pool),
+    )?;
+
+    let users_vm: Vec<serde_json::Value> = users
+        .into_iter()
+        .map(|u| {
+            serde_json::json!({
+                "id": u.id,
+                "username": u.username,
+                "display_name": u.display_name,
+                "email": u.email,
+                "status": u.status,
+                "primary_group_id": u.primary_group_id,
+                "primary_group_name": u.primary_group_name,
+                "post_count": u.post_count,
+                "created_label": fmt_time(u.created_at).1,
+            })
+        })
+        .collect();
+    let groups_vm: Vec<serde_json::Value> = groups
+        .into_iter()
+        .filter(|g| g.id >= 0)
+        .map(|g| serde_json::json!({ "id": g.id, "name": g.name }))
+        .collect();
+    let invites_vm: Vec<serde_json::Value> = invites
+        .into_iter()
+        .map(|i| {
+            serde_json::json!({
+                "id": i.id,
+                "hint": i.code_hint,
+                "creator": i.creator_name,
+                "assign_group": i.assign_group_name,
+                "uses_count": i.uses_count,
+                "max_uses": i.max_uses,
+                "revoked": i.revoked_at.is_some(),
+                "created_label": fmt_time(i.created_at).1,
+            })
+        })
+        .collect();
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_users.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Users & Invites".to_string() },
+            "theme": theme,
+            "page_title": "Users & Invites",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "search_query": q.q.unwrap_or_default(),
+            "users": users_vm,
+            "groups": groups_vm,
+            "invites": invites_vm,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_create_user_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<AdminCreateUserForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let pw_zero = Zeroizing::new(form.password);
+    let pw_hash = hash_password(&pw_zero, Argon2Config::default())
+        .map_err(|e| WebError::BadRequest(e.to_string()))?;
+    let user = UserRepo::create_user(
+        &state.pool,
+        NewUserInput {
+            username: form.username.trim().to_string(),
+            display_name: form.display_name.trim().to_string(),
+            email: form.email.trim().to_string(),
+            password_hash: pw_hash,
+            password_scheme: PasswordScheme::Argon2id,
+            status: AccountStatus::Active,
+            primary_group_id: GroupId(form.primary_group_id),
+            default_post_format: BodyFormat::Markdown,
+            unread_lookback_days: 0,
+        },
+    )
+    .await?;
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.user.create",
+        "user",
+        Some(user.id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "username": user.username }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/users")).into_response())
+}
+
+pub async fn admin_update_user_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Path(user_id): Path<i64>,
+    axum::Form(form): axum::Form<AdminUpdateUserForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::admin_update_user(
+        &state.pool,
+        UserId(user_id),
+        &form.status,
+        GroupId(form.primary_group_id),
+        &[],
+    )
+    .await?;
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.user.update",
+        "user",
+        Some(user_id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "status": form.status, "primary_group_id": form.primary_group_id }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/users")).into_response())
+}
+
+pub async fn admin_reset_user_2fa_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Path(user_id): Path<i64>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::admin_reset_user_2fa(&state.pool, UserId(user_id)).await?;
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.user.reset_2fa",
+        "user",
+        Some(user_id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({}),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/users")).into_response())
+}
+
+pub async fn admin_create_invite_post(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<AdminCreateInviteForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let assign_gid = form
+        .assign_group_id
+        .as_deref()
+        .and_then(|s| s.trim().parse::<i64>().ok())
+        .map(GroupId);
+    let (id, raw_code) = AdminRepo::create_invite_code(
+        &state.pool,
+        sess.user.user_id(),
+        assign_gid,
+        form.max_uses,
+        form.expires_days,
+    )
+    .await?;
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.invite.create",
+        "invite_code",
+        Some(id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({}),
+    )
+    .await?;
+
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (_, theme, _) = match require_admin(
+        &state,
+        &auth,
+        None,
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+    let (users, groups, invites) = tokio::try_join!(
+        AdminRepo::list_users_admin(&state.pool, None, 100),
+        AdminRepo::list_groups(&state.pool),
+        AdminRepo::list_invite_codes(&state.pool),
+    )?;
+    let users_vm: Vec<serde_json::Value> = users
+        .into_iter()
+        .map(|u| {
+            serde_json::json!({
+                "id": u.id, "username": u.username, "display_name": u.display_name,
+                "email": u.email, "status": u.status, "primary_group_id": u.primary_group_id,
+                "primary_group_name": u.primary_group_name, "post_count": u.post_count,
+                "created_label": fmt_time(u.created_at).1,
+            })
+        })
+        .collect();
+    let groups_vm: Vec<serde_json::Value> = groups
+        .into_iter()
+        .filter(|g| g.id >= 0)
+        .map(|g| serde_json::json!({ "id": g.id, "name": g.name }))
+        .collect();
+    let invites_vm: Vec<serde_json::Value> = invites
+        .into_iter()
+        .map(|i| {
+            serde_json::json!({
+                "id": i.id, "hint": i.code_hint, "creator": i.creator_name,
+                "assign_group": i.assign_group_name, "uses_count": i.uses_count,
+                "max_uses": i.max_uses, "revoked": i.revoked_at.is_some(),
+                "created_label": fmt_time(i.created_at).1,
+            })
+        })
+        .collect();
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_users.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Users & Invites".to_string() },
+            "theme": theme,
+            "page_title": "Users & Invites",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "search_query": "",
+            "created_invite_code": raw_code,
+            "users": users_vm,
+            "groups": groups_vm,
+            "invites": invites_vm,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_revoke_invite_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(invite_id): Path<i64>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::revoke_invite_code(&state.pool, invite_id).await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/users")).into_response())
+}
+
+pub async fn admin_fields_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let (fields, prefixes, smileys) = tokio::try_join!(
+        ProfileRepo::list_fields(&state.pool),
+        PrefixRepo::list_all_prefixes(&state.pool),
+        AdminRepo::list_smileys(&state.pool),
+    )?;
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_fields.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Fields, Prefixes & Smileys".to_string() },
+            "theme": theme,
+            "page_title": "Custom Fields, Prefixes & Smileys",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "fields": fields.into_iter().map(|f| serde_json::json!({
+                "id": f.id, "slug": f.slug, "name": f.name, "field_type": f.field_type, "editable_by": f.editable_by
+            })).collect::<Vec<_>>(),
+            "prefixes": prefixes.into_iter().map(|p| serde_json::json!({
+                "id": p.id, "name": p.name, "slug": p.slug, "badge_color": p.badge_color
+            })).collect::<Vec<_>>(),
+            "smileys": smileys.into_iter().map(|s| serde_json::json!({
+                "id": s.id, "code": s.code, "filename": s.filename, "description": s.description
+            })).collect::<Vec<_>>(),
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_create_field_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreateFieldForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    ProfileRepo::create_field(
+        &state.pool,
+        &form.slug,
+        &form.name,
+        form.description.as_deref().unwrap_or(""),
+        &form.field_type,
+        serde_json::json!([]),
+        form.show_on_profile.is_some(),
+        false,
+        &form.editable_by,
+        0,
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/fields")).into_response())
+}
+
+pub async fn admin_delete_field_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    ProfileRepo::delete_field(&state.pool, id).await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/fields")).into_response())
+}
+
+pub async fn admin_create_prefix_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreatePrefixForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    PrefixRepo::create_prefix(
+        &state.pool,
+        &form.name,
+        &slugify(&form.name),
+        "",
+        form.badge_color.as_deref(),
+        form.sort_order.unwrap_or(0),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/fields")).into_response())
+}
+
+pub async fn admin_delete_prefix_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    PrefixRepo::delete_prefix(&state.pool, id).await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/fields")).into_response())
+}
+
+pub async fn admin_create_smiley_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreateSmileyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::create_smiley(
+        &state.pool,
+        &form.code,
+        &form.filename,
+        form.description.as_deref().unwrap_or(""),
+        form.sort_order.unwrap_or(0),
+        true,
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/fields")).into_response())
+}
+
+pub async fn admin_delete_smiley_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::delete_smiley(&state.pool, id).await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/fields")).into_response())
+}
+
+pub async fn admin_themes_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let reg = state.themes.load();
+    let themes_vm: Vec<serde_json::Value> = reg
+        .list_themes()
+        .into_iter()
+        .map(|t| {
+            serde_json::json!({
+                "id": t.manifest.id,
+                "name": t.manifest.name,
+                "version": t.manifest.version,
+                "author": t.manifest.author,
+                "extends": t.manifest.extends,
+                "schemes": t.manifest.color_schemes,
+                "preview_url": state.urls.url_for(&format!("/?preview_theme={}", t.manifest.id)),
+            })
+        })
+        .collect();
+    let (_, boards) = ForumRepo::list_categories_and_boards(&state.pool).await?;
+    let boards_vm: Vec<serde_json::Value> = boards
+        .into_iter()
+        .map(|b| {
+            serde_json::json!({
+                "id": b.id,
+                "name": b.name,
+                "override_theme_id": b.override_theme_id,
+                "lock_override_theme": b.lock_override_theme,
+            })
+        })
+        .collect();
+
+    let tid = theme.id.clone();
+    let html = reg.render(
+        &tid,
+        "pages/admin_themes.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Themes".to_string() },
+            "theme": theme,
+            "page_title": "Manage Themes",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "installed_themes": themes_vm,
+            "boards": boards_vm,
+            "site_default_id": ctx.settings.theme_default_id,
+            "site_default_scheme": ctx.settings.theme_default_color_scheme,
+            "allow_user_selection": ctx.settings.theme_allow_user_selection,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_themes_settings_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<ThemeSettingsForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let uid = Some(sess.user.user_id());
+    if !state.themes.load().has_theme(form.theme_default_id.trim()) {
+        return Err(WebError::BadRequest(
+            "Selected theme is not installed.".to_string(),
+        ));
+    }
+    SettingsRepo::set_raw(
+        &state.pool,
+        "theme.default_id",
+        serde_json::json!(form.theme_default_id.trim()),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "theme.default_color_scheme",
+        serde_json::json!(form.theme_default_color_scheme.trim()),
+        uid,
+    )
+    .await?;
+    SettingsRepo::set_raw(
+        &state.pool,
+        "theme.allow_user_selection",
+        serde_json::json!(form.theme_allow_user_selection.is_some()),
+        uid,
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    Ok(Redirect::to(&state.urls.url_for("/admin/themes")).into_response())
+}
+
+pub async fn admin_themes_reload_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let count = state.reload_themes()?;
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.themes.reload",
+        "theme",
+        None,
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "reloaded_count": count }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/themes")).into_response())
+}
+
+pub async fn admin_themes_board_override_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<BoardThemeOverrideForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    AdminRepo::update_board_theme_override(
+        &state.pool,
+        BoardId(form.board_id),
+        Some(form.override_theme_id.as_str()),
+        form.lock_override_theme.is_some(),
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    Ok(Redirect::to(&state.urls.url_for("/admin/themes")).into_response())
+}
+
+pub async fn admin_plugins_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let mut plugins_vm = Vec::new();
+    for p in state.plugins.plugins() {
+        let m = p.metadata();
+        let enabled = state.is_plugin_enabled(m.id).await;
+        plugins_vm.push(serde_json::json!({
+            "id": m.id,
+            "name": m.name,
+            "version": m.version,
+            "description": m.description,
+            "enabled": enabled,
+        }));
+    }
+    let fetch_meta = SettingsRepo::get_raw(&state.pool, "plugin.embeds.fetch_metadata")
+        .await?
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+
+    let disk_wasm = scan_disk_wasm_plugins(
+        &state.pool,
+        &state.config.plugins.plugins_dir,
+        None,
+        &state.config.plugins.trusted_signing_keys,
+    )
+    .await;
+    let wasm_vm: Vec<serde_json::Value> = disk_wasm
+        .into_iter()
+        .map(|w| {
+            let status = w
+                .db_record
+                .as_ref()
+                .map_or("disabled", |r| r.status.as_str())
+                .to_string();
+            let quarantine_reason = w
+                .db_record
+                .as_ref()
+                .map(|r| r.quarantine_reason.clone())
+                .unwrap_or_default();
+            serde_json::json!({
+                "id": w.manifest.id,
+                "name": w.manifest.name,
+                "version": w.manifest.version,
+                "description": w.manifest.description,
+                "trust_label": w.trust_tier.label(),
+                "trust_css": match w.trust_tier {
+                    bw_plugins::wasm::TrustTier::VerifiedOfficial => "verified",
+                    bw_plugins::wasm::TrustTier::AuthorSigned => "author_signed",
+                    bw_plugins::wasm::TrustTier::UnsignedLocal => "unsigned",
+                },
+                "capabilities": w.manifest.capabilities.join(", "),
+                "http_allowlist": w.manifest.http_allowlist.join(", "),
+                "status": status,
+                "quarantine_reason": quarantine_reason,
+            })
+        })
+        .collect();
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_plugins.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Plugins".to_string() },
+            "theme": theme,
+            "page_title": "Manage Plugins",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "plugins": plugins_vm,
+            "embeds_fetch_metadata": fetch_meta,
+            "plugins_dir": state.config.plugins.plugins_dir.display().to_string(),
+            "wasm_plugins": wasm_vm,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_plugin_toggle_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Path(plugin_id): Path<String>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    if state.plugins.get(&plugin_id).is_none() {
+        return Err(WebError::NotFound("Plugin not found".to_string()));
+    }
+    let currently_enabled = state.is_plugin_enabled(&plugin_id).await;
+    let next_enabled = !currently_enabled;
+    SettingsRepo::set_raw(
+        &state.pool,
+        &format!("plugin.{plugin_id}.enabled"),
+        serde_json::json!(next_enabled),
+        Some(sess.user.user_id()),
+    )
+    .await?;
+    state.invalidate_metadata_cache();
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.plugin.toggle",
+        "plugin",
+        None,
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "plugin_id": plugin_id, "enabled": next_enabled }),
+    )
+    .await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/plugins")).into_response())
+}
+
+pub async fn admin_plugin_settings_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(plugin_id): Path<String>,
+    axum::Form(form): axum::Form<PluginSettingsForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    if plugin_id == "embeds" {
+        SettingsRepo::set_raw(
+            &state.pool,
+            "plugin.embeds.fetch_metadata",
+            serde_json::json!(form.fetch_metadata.is_some()),
+            Some(sess.user.user_id()),
+        )
+        .await?;
+    }
+    Ok(Redirect::to(&state.urls.url_for("/admin/plugins")).into_response())
+}
+
+pub async fn admin_wasm_plugin_action_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Path((plugin_id, action)): Path<(String, String)>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let scanned = scan_disk_wasm_plugins(
+        &state.pool,
+        &state.config.plugins.plugins_dir,
+        None,
+        &state.config.plugins.trusted_signing_keys,
+    )
+    .await;
+    let found = scanned.into_iter().find(|w| w.manifest.id == plugin_id);
+
+    match action.as_str() {
+        "wasm-enable" => {
+            let Some(w) = found else {
+                return Err(WebError::NotFound(
+                    "WASM plugin not found on disk".to_string(),
+                ));
+            };
+            if w.trust_tier == bw_plugins::wasm::TrustTier::UnsignedLocal
+                && !state.config.plugins.allow_unsigned
+            {
+                return Err(WebError::Forbidden(
+                    "Unsigned WASM plugins are disabled by configuration.".to_string(),
+                ));
+            }
+            InstalledPluginRepo::enable_and_pin(
+                &state.pool,
+                &w.manifest.id,
+                &w.manifest.version,
+                w.trust_tier.db_source_kind(),
+                &w.bundle_sha256,
+                &w.manifest.capabilities,
+                &w.manifest.http_allowlist,
+            )
+            .await?;
+        }
+        "wasm-disable" => {
+            InstalledPluginRepo::disable(&state.pool, &plugin_id).await?;
+        }
+        "wasm-purge" => {
+            InstalledPluginRepo::remove(&state.pool, &plugin_id).await?;
+            PluginKvRepo::purge_plugin(&state.pool, &plugin_id).await?;
+            let dir = state.config.plugins.plugins_dir.join(&plugin_id);
+            if dir.is_dir() {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+        _ => return Err(WebError::NotFound("Unknown plugin action".to_string())),
+    }
+
+    AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        &format!("admin.plugin.{action}"),
+        "plugin",
+        None,
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "plugin_id": plugin_id }),
+    )
+    .await?;
+
+    Ok(Redirect::to(&state.urls.url_for("/admin/plugins")).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateWebhookForm {
+    pub _csrf: Option<String>,
+    pub name: String,
+    pub target_url: String,
+    pub events: String,
+}
+
+pub async fn admin_webhooks_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let (hooks, deliveries) = tokio::try_join!(
+        WebhookRepo::list_all(&state.pool),
+        WebhookRepo::list_recent_deliveries(&state.pool, 30),
+    )?;
+    let hooks_vm: Vec<serde_json::Value> = hooks
+        .into_iter()
+        .map(|h| {
+            serde_json::json!({
+                "id": h.id,
+                "name": h.name,
+                "target_url": h.target_url,
+                "events_label": h.events.join(", "),
+                "is_active": h.is_active,
+            })
+        })
+        .collect();
+    let deliv_vm: Vec<serde_json::Value> = deliveries
+        .into_iter()
+        .map(|d| {
+            serde_json::json!({
+                "id": d.id,
+                "webhook_id": d.webhook_id,
+                "event_kind": d.event_kind,
+                "status": d.status,
+                "response_status": d.response_status,
+                "attempts": d.attempts,
+                "created_label": fmt_time(d.created_at).1,
+            })
+        })
+        .collect();
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_webhooks.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Webhooks".to_string() },
+            "theme": theme,
+            "page_title": "Outgoing Webhooks",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "webhooks": hooks_vm,
+            "deliveries": deliv_vm,
+            "revealed_secret": params.get("secret").cloned(),
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_webhook_create_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<CreateWebhookForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let name = form.name.trim();
+    let target_url = form.target_url.trim();
+    let events: Vec<String> = form
+        .events
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if name.is_empty() || target_url.is_empty() || events.is_empty() {
+        return Err(WebError::BadRequest(
+            "Name, target URL, and at least one event are required.".to_string(),
+        ));
+    }
+
+    let key = crate::webhooks::webhook_crypto_key(&state);
+    let (_rec, secret) = WebhookRepo::create(
+        &state.pool,
+        &key,
+        name,
+        target_url,
+        &events,
+        Some(sess.user.user_id()),
+    )
+    .await?;
+
+    Ok(Redirect::to(&format!(
+        "{}?secret={secret}",
+        state.urls.url_for("/admin/webhooks")
+    ))
+    .into_response())
+}
+
+pub async fn admin_webhook_action_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path((webhook_id, action)): Path<(i64, String)>,
+    axum::Form(form): axum::Form<CsrfOnlyForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let Some(hook) = WebhookRepo::get(&state.pool, webhook_id).await? else {
+        return Err(WebError::NotFound("Webhook not found".to_string()));
+    };
+
+    match action.as_str() {
+        "toggle" => {
+            WebhookRepo::set_active(&state.pool, hook.id, !hook.is_active).await?;
+        }
+        "delete" => {
+            WebhookRepo::delete(&state.pool, hook.id).await?;
+        }
+        "rotate" => {
+            let key = crate::webhooks::webhook_crypto_key(&state);
+            let new_sec = WebhookRepo::rotate_secret(&state.pool, &key, hook.id).await?;
+            return Ok(Redirect::to(&format!(
+                "{}?secret={new_sec}",
+                state.urls.url_for("/admin/webhooks")
+            ))
+            .into_response());
+        }
+        "ping" => {
+            let delivery_id = uuid::Uuid::new_v4().to_string();
+            let envelope = serde_json::json!({
+                "id": delivery_id,
+                "event": "webhook.ping",
+                "occurred_at": chrono::Utc::now().to_rfc3339(),
+                "forum": { "url": state.urls.public_url },
+                "data": { "webhook_id": hook.id, "triggered_by": sess.user.username },
+            });
+            let _ = crate::webhooks::dispatch_webhook_delivery(
+                &state,
+                hook.id,
+                &delivery_id,
+                "webhook.ping",
+                &envelope,
+                1,
+            )
+            .await;
+        }
+        _ => return Err(WebError::NotFound("Unknown webhook action".to_string())),
+    }
+
+    Ok(Redirect::to(&state.urls.url_for("/admin/webhooks")).into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MaintenanceRunForm {
+    pub _csrf: Option<String>,
+    pub task: String,
+}
+
+pub async fn admin_maintenance_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    Query(params): Query<HashMap<String, String>>,
+) -> Result<Response, WebError> {
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let (sess, theme, _) = match require_admin(
+        &state,
+        &auth,
+        Some(&params),
+        &ctx.settings.theme_default_color_scheme,
+    )? {
+        AdminGate::Authorized(s, t, u) => (s, t, u),
+        AdminGate::Redirect(r) => return Ok(r),
+    };
+
+    let (counts, recent_jobs) = tokio::try_join!(
+        JobsRepo::queue_counts(&state.pool),
+        JobsRepo::list_recent(&state.pool, 25),
+    )?;
+    let storage_backend = if state
+        .config
+        .storage
+        .s3
+        .as_ref()
+        .is_some_and(|s| !s.bucket.trim().is_empty())
+    {
+        "S3 / R2"
+    } else {
+        "Local Disk"
+    };
+
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/admin_maintenance.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Maintenance".to_string() },
+            "theme": theme,
+            "page_title": "Maintenance & Diagnostics",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": true,
+            "viewer_is_staff": true,
+            "unread_badge": ctx.unread_badge,
+            "jobs": counts,
+            "recent_jobs": recent_jobs,
+            "theme_count": state.themes.load().list_themes().len(),
+            "plugin_count": state.plugins.plugins().len(),
+            "storage_backend": storage_backend,
+            "smtp_enabled": state.config.smtp.enabled,
+            "notice": params.get("notice").cloned(),
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn admin_maintenance_run_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<MaintenanceRunForm>,
+) -> Result<Response, WebError> {
+    let sess = require_admin_post(&auth)?;
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    let notice = match form.task.as_str() {
+        "recalculate_counters" => {
+            let s = ForumRepo::recalculate_all_counters(&state.pool).await?;
+            format!(
+                "Counters recalculated (topics={}, boards={}, users={})",
+                s.topics_updated, s.boards_updated, s.users_updated
+            )
+        }
+        "prune_auth" => {
+            let p = JobsRepo::prune_expired_auth_state(&state.pool).await?;
+            let keys = JobsRepo::prune_abandoned_attachments(&state.pool, 24).await?;
+            for (sk, tk) in &keys {
+                let _ = state.blob_store.delete(sk).await;
+                if let Some(t) = tk {
+                    let _ = state.blob_store.delete(t).await;
+                }
+            }
+            format!(
+                "Pruned sessions={}, tokens={}, drafts={}",
+                p.sessions_deleted,
+                p.auth_tokens_deleted,
+                keys.len()
+            )
+        }
+        "activity_rollup" => {
+            let rows = ActivityRepo::rollup_daily(&state.pool, 30).await?;
+            format!("Rolled up {rows} daily activity rows")
+        }
+        "rebuild_fts" => {
+            let ctx = load_viewer_context(&state, &auth).await?;
+            let res = sqlx::query(
+                "UPDATE posts
+                 SET search_tsv = setweight(to_tsvector($1::regconfig, COALESCE(subject, '')), 'A') ||
+                                  setweight(to_tsvector($1::regconfig, COALESCE(body_raw, '')), 'B')",
+            )
+            .bind(&ctx.settings.search_ts_config)
+            .execute(&state.pool)
+            .await
+            .map_err(|e| WebError::Database(e.into()))?;
+            format!("Rebuilt FTS vectors for {} posts", res.rows_affected())
+        }
+        _ => return Err(WebError::BadRequest("Unknown maintenance task".to_string())),
+    };
+
+    let encoded = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("notice", &notice)
+        .finish();
+    Ok(Redirect::to(&format!(
+        "{}?{encoded}",
+        state.urls.url_for("/admin/maintenance")
+    ))
+    .into_response())
+}

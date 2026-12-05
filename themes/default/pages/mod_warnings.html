@@ -1,0 +1,53 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/mod') }}">Moderation</a>
+  <span aria-hidden="true">›</span>
+  <span>Warnings</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/mod') }}">Dashboard</a>
+    <a class="bw-btn" href="{{ url_for('/mod/approval') }}">Approval Queue</a>
+    <a class="bw-btn" href="{{ url_for('/mod/reports') }}">Reports</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/mod/warnings') }}">Warnings</a>
+    <a class="bw-btn" href="{{ url_for('/mod/bans') }}">Bans</a>
+    <a class="bw-btn" href="{{ url_for('/mod/audit') }}">Audit Log</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Issue Warning</h1>
+  <form method="post" action="{{ url_for('/mod/warnings') }}" style="display: grid; gap: 8px; max-width: 520px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Username <input type="text" name="username" required style="width: 100%; padding: 6px;"></label>
+    <label>Points <input type="number" name="points" value="1" min="0" max="100" required style="padding: 6px;"></label>
+    <label>Reason <input type="text" name="reason" required style="width: 100%; padding: 6px;"></label>
+    <label>Staff Notes <input type="text" name="staff_notes" style="width: 100%; padding: 6px;"></label>
+    <label>Expires in days (optional) <input type="number" name="expires_days" min="1" style="padding: 6px;"></label>
+    <div><button class="bw-btn bw-btn--primary" type="submit">Issue Warning</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Warnings</h2>
+  <table class="bw-table">
+    <thead><tr><th>User</th><th>Points</th><th>Reason</th><th>Issuer</th><th>When</th></tr></thead>
+    <tbody>
+      {% for w in warnings -%}
+      <tr>
+        <td>{{ w.display_name }} (@{{ w.username }})</td>
+        <td>{{ w.points }}</td>
+        <td>{{ w.reason }}</td>
+        <td>{{ w.issuer_name }}</td>
+        <td>{{ w.created_label }}</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

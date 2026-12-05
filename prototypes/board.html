@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en" data-theme-id="default" data-color-scheme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retro Hardware &amp; BBS Corner — Boardwright Community (Prototype)</title>
+  <link rel="stylesheet" href="../themes/default/assets/theme.css">
+  <link rel="stylesheet" href="../themes/retro-bbs/assets/theme.css">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("bw_theme_id") || "default";
+        var s = localStorage.getItem("bw_color_scheme") || (t === "retro-bbs" ? "amber-crt" : "auto");
+        if (t === "default" && s === "auto") {
+          s = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme-id", t);
+        document.documentElement.setAttribute("data-color-scheme", s);
+      } catch (_) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="bw-site-header">
+    <div class="bw-wrap">
+      <div class="bw-header-top">
+        <a class="bw-brand" href="index.html">
+          <span class="bw-brand-mark" aria-hidden="true">BW</span>
+          <span>
+            Boardwright Community
+            <span class="bw-brand-sub">Classic High-Density Bulletin Board Prototype</span>
+          </span>
+        </a>
+        <div class="bw-utility-bar">
+          <div class="bw-theme-picker" data-bw-theme-picker>
+            <label for="bw-theme-sel">Theme</label>
+            <select id="bw-theme-sel" data-bw-theme-select>
+              <option value="default">Boardwright Classic</option>
+              <option value="retro-bbs">Retro BBS</option>
+            </select>
+            <select aria-label="Color Scheme" data-bw-scheme-select>
+              <option value="auto">Auto (System)</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+          <a class="bw-btn bw-btn--sm" href="#messages">PMs <span id="bw-nav-pms" class="bw-nav-badge">1</span></a>
+          <a class="bw-btn bw-btn--sm" href="#notifications">Alerts <span id="bw-nav-notifs" class="bw-nav-badge">2</span></a>
+          <span class="bw-user-pill">ada_l <span class="bw-badge bw-badge--admin">Admin</span></span>
+        </div>
+      </div>
+    </div>
+    <nav class="bw-nav-bar" aria-label="Primary">
+      <div class="bw-wrap bw-nav-inner">
+        <ul class="bw-nav-links">
+          <li><a class="is-active" href="index.html">Boards</a></li>
+          <li><a href="board.html">Unread <span id="bw-nav-unread" class="bw-nav-badge">3</span></a></li>
+          <li><a href="topic.html">Recent</a></li>
+          <li><a href="#search">Search</a></li>
+          <li><a href="#members">Members</a></li>
+          <li><a href="#mod">Mod <span class="bw-nav-badge bw-nav-badge--warn">2</span></a></li>
+          <li><a href="#admin">Admin</a></li>
+        </ul>
+        <form class="bw-quick-search" action="#search" method="get">
+          <input type="search" name="q" placeholder="Search board..." aria-label="Search board">
+          <button class="bw-btn bw-btn--sm" type="submit">Go</button>
+        </form>
+      </div>
+    </nav>
+  </header>
+
+  <main class="bw-main">
+    <div class="bw-wrap">
+      <nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+        <a href="index.html">Boardwright Community</a>
+        <span aria-hidden="true">›</span>
+        <a href="index.html#cat-2">Tech &amp; Retro Corner</a>
+        <span aria-hidden="true">›</span>
+        <span>Retro Hardware &amp; BBS Corner</span>
+      </nav>
+
+      <section class="bw-panel bw-board-header">
+        <div class="bw-toolbar" style="margin-bottom: 0;">
+          <div>
+            <h1>Retro Hardware &amp; BBS Corner</h1>
+            <p class="bw-board-desc">Classic terminals, ANSI art, CRT monitors, and serial modems.</p>
+          </div>
+          <div class="bw-toolbar-group">
+            <button class="bw-btn bw-btn--sm" type="button">Watch Board</button>
+            <button class="bw-btn bw-btn--sm" type="button">Mark Board Read</button>
+            <a class="bw-btn bw-btn--primary" href="topic.html#quick-reply">+ New Topic</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Sub-boards -->
+      <section class="bw-panel" aria-labelledby="subboards-heading">
+        <div class="bw-panel-header">
+          <h2 id="subboards-heading" class="bw-panel-title">Sub-boards</h2>
+        </div>
+        <table class="bw-table">
+          <tbody>
+            <tr class="is-unread">
+              <td class="bw-col-icon">
+                <span class="bw-icon-svg" aria-label="Unread"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="color: var(--bw-accent)"><circle cx="12" cy="12" r="7"/></svg></span>
+                <span class="bw-icon-ascii" aria-label="Unread">[NEW]</span>
+              </td>
+              <td>
+                <a class="bw-board-name" href="board.html">Terminal Emulators &amp; ANSI</a>
+                <p class="bw-board-desc">CP437 glyphs, 16-color palettes, and VT100 control sequences.</p>
+              </td>
+              <td class="bw-col-stats">188 Topics<br>2,410 Posts</td>
+              <td class="bw-col-lastpost">
+                <a class="bw-lastpost-title" href="topic.html">CP437 Box-Drawing Alignment</a>
+                by <a href="#user-sysop">retro_sysop</a> · 45m ago
+              </td>
+            </tr>
+            <tr>
+              <td class="bw-col-icon">
+                <span class="bw-icon-svg" aria-label="Read"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--bw-text-muted)"><circle cx="12" cy="12" r="6"/></svg></span>
+                <span class="bw-icon-ascii" aria-label="Read">[ - ]</span>
+              </td>
+              <td>
+                <a class="bw-board-name" href="board.html">Hardware Restoration</a>
+                <p class="bw-board-desc">Recapping power supplies, mechanical keyboards, and floppy drives.</p>
+              </td>
+              <td class="bw-col-stats">94 Topics<br>1,120 Posts</td>
+              <td class="bw-col-lastpost">
+                <a class="bw-lastpost-title" href="topic.html">Cleaning Vintage Alps Switches</a>
+                by <a href="#user-kt">k_thompson</a> · 1d ago
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- Top Pagination -->
+      <div class="bw-toolbar">
+        <nav class="bw-pagination" aria-label="Pagination">
+          <span class="bw-page-link is-current" aria-current="page">1</span>
+          <a class="bw-page-link" href="#page-2">2</a>
+          <a class="bw-page-link" href="#page-3">3</a>
+          <span>…</span>
+          <a class="bw-page-link" href="#page-35">35</a>
+          <a class="bw-page-link" href="#page-2">Next »</a>
+        </nav>
+        <div class="bw-toolbar-group">
+          <select class="bw-select" aria-label="Quick Moderation">
+            <option value="">Quick Mod (Selected)...</option>
+            <option value="mark_read">Mark Selected Read</option>
+            <option value="lock">Lock / Unlock</option>
+            <option value="sticky">Sticky / Unsticky</option>
+            <option value="move">Move Topics</option>
+          </select>
+          <button class="bw-btn bw-btn--sm" type="button">Apply</button>
+        </div>
+      </div>
+
+      <!-- Topic List -->
+      <section class="bw-panel" aria-label="Topics">
+        <div class="bw-filter-bar">
+          <div class="bw-tabs" role="tablist">
+            <a class="bw-tab is-active" href="board.html">All</a>
+            <a class="bw-tab" href="board.html">Unread</a>
+            <a class="bw-tab" href="board.html">My Topics</a>
+            <a class="bw-tab" href="board.html">Unanswered</a>
+            <a class="bw-tab" href="board.html">Polls</a>
+          </div>
+          <div class="bw-toolbar-group">
+            <select class="bw-select" aria-label="Filter by Prefix">
+              <option value="">All Prefixes</option>
+              <option value="guide">[Guide]</option>
+              <option value="news">[News]</option>
+              <option value="solved">[Solved]</option>
+              <option value="showcase">[Showcase]</option>
+            </select>
+            <select class="bw-select" aria-label="Sort Topics">
+              <option value="last_post">Sort: Last Post</option>
+              <option value="created">Sort: Created</option>
+              <option value="replies">Sort: Most Replies</option>
+              <option value="views">Sort: Most Views</option>
+            </select>
+          </div>
+        </div>
+
+        <table class="bw-table">
+          <thead>
+            <tr>
+              <th class="bw-col-icon"><span class="bw-sr-only">State</span></th>
+              <th>Topic</th>
+              <th class="bw-col-stats">Replies / Views</th>
+              <th class="bw-col-lastpost">Last Post</th>
+              <th class="bw-col-check"><input type="checkbox" aria-label="Select all topics"></th>
+            </tr>
+          </thead>
+          <tbody>
+            <!-- Sticky + Poll + Unread -->
+            <tr class="is-unread">
+              <td class="bw-col-icon">
+                <span class="bw-icon-svg" title="Sticky Topic" aria-label="Sticky">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="color: var(--bw-warning)"><path d="M16 3l5 5-4 4v5l-2 2-4-4-5 5-1-1 5-5-4-4 2-2h5l3-5z"/></svg>
+                </span>
+                <span class="bw-icon-ascii" aria-label="Sticky">[PIN]</span>
+              </td>
+              <td>
+                <a class="bw-badge bw-badge--new" href="topic.html#post-2">New</a>
+                <span class="bw-prefix bw-prefix--guide">[Guide]</span>
+                <a class="bw-topic-title" href="topic.html">Building Crisp Amber CRT &amp; Green Phosphor Palettes</a>
+                <span class="bw-inline-pages">
+                  <a href="topic.html">1</a>
+                  <a href="topic.html">2</a>
+                  <a href="topic.html">3</a>
+                  <span>…</span>
+                  <a href="topic.html">12</a>
+                </span>
+                <p class="bw-topic-meta">Started by <a href="#user-ada">ada_l</a> · Dec 1, 2026 · Poll attached</p>
+              </td>
+              <td class="bw-col-stats">231 Replies<br>4,820 Views</td>
+              <td class="bw-col-lastpost">
+                <a href="topic.html#post-4">Last post</a> by <a href="#user-sysop">retro_sysop</a><br>
+                <time datetime="2026-12-05T13:15:00Z">12m ago</time>
+              </td>
+              <td class="bw-col-check"><input type="checkbox" aria-label="Select topic"></td>
+            </tr>
+
+            <!-- Sticky + Locked -->
+            <tr>
+              <td class="bw-col-icon">
+                <span class="bw-icon-svg" title="Locked Topic" aria-label="Locked">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--bw-text-muted)"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                </span>
+                <span class="bw-icon-ascii" aria-label="Locked">[LOCK]</span>
+              </td>
+              <td>
+                <span class="bw-prefix bw-prefix--news">[News]</span>
+                <a class="bw-topic-title" href="topic.html">Board Rules &amp; Photo Attachment Guidelines</a>
+                <p class="bw-topic-meta">Started by <a href="#user-sysop">retro_sysop</a> · Nov 12, 2026</p>
+              </td>
+              <td class="bw-col-stats">0 Replies<br>1,402 Views</td>
+              <td class="bw-col-lastpost">
+                <a href="topic.html">Last post</a> by <a href="#user-sysop">retro_sysop</a><br>
+                Nov 12, 2026
+              </td>
+              <td class="bw-col-check"><input type="checkbox" aria-label="Select topic"></td>
+            </tr>
+
+            <!-- Unread normal topic -->
+            <tr class="is-unread">
+              <td class="bw-col-icon">
+                <span class="bw-icon-svg" aria-label="Unread">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="color: var(--bw-accent)"><circle cx="12" cy="12" r="7"/></svg>
+                </span>
+                <span class="bw-icon-ascii" aria-label="Unread">[NEW]</span>
+              </td>
+              <td>
+                <a class="bw-badge bw-badge--new" href="topic.html#post-2">New</a>
+                <span class="bw-prefix bw-prefix--showcase">[Showcase]</span>
+                <a class="bw-topic-title" href="topic.html">1987 Amber Monochrome Terminal Restored Over USB-Serial</a>
+                <p class="bw-topic-meta">Started by <a href="#user-kt">k_thompson</a> · Today, 09:42</p>
+              </td>
+              <td class="bw-col-stats">18 Replies<br>314 Views</td>
+              <td class="bw-col-lastpost">
+                <a href="topic.html#post-2">Last post</a> by <a href="#user-kt">k_thompson</a><br>
+                38m ago
+              </td>
+              <td class="bw-col-check"><input type="checkbox" aria-label="Select topic"></td>
+            </tr>
+
+            <!-- Solved topic -->
+            <tr>
+              <td class="bw-col-icon">
+                <span class="bw-icon-svg" aria-label="Read">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--bw-text-muted)"><circle cx="12" cy="12" r="6"/></svg>
+                </span>
+                <span class="bw-icon-ascii" aria-label="Read">[ - ]</span>
+              </td>
+              <td>
+                <span class="bw-prefix bw-prefix--solved">[Solved]</span>
+                <a class="bw-topic-title" href="topic.html">Baud Rate Mismatch on Null-Modem Cable to Linux TTY</a>
+                <p class="bw-topic-meta">Started by <a href="#user-mh">m_hamilton</a> · Dec 3, 2026</p>
+              </td>
+              <td class="bw-col-stats">9 Replies<br>220 Views</td>
+              <td class="bw-col-lastpost">
+                <a href="topic.html">Last post</a> by <a href="#user-ada">ada_l</a><br>
+                Yesterday
+              </td>
+              <td class="bw-col-check"><input type="checkbox" aria-label="Select topic"></td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+
+      <!-- Bottom Pagination -->
+      <div class="bw-toolbar">
+        <nav class="bw-pagination" aria-label="Pagination">
+          <span class="bw-page-link is-current" aria-current="page">1</span>
+          <a class="bw-page-link" href="#page-2">2</a>
+          <a class="bw-page-link" href="#page-3">3</a>
+          <span>…</span>
+          <a class="bw-page-link" href="#page-35">35</a>
+          <a class="bw-page-link" href="#page-2">Next »</a>
+        </nav>
+        <a class="bw-btn bw-btn--primary" href="topic.html#quick-reply">+ New Topic</a>
+      </div>
+    </div>
+  </main>
+
+  <footer class="bw-site-footer">
+    <div class="bw-wrap">
+      Powered by <strong>Boardwright</strong> · Classic High-Density Forum · <a href="index.html">Boards</a> · <a href="board.html">Topic List</a> · <a href="topic.html">Topic View</a>
+    </div>
+  </footer>
+
+  <script src="../themes/default/assets/app.js"></script>
+</body>
+</html>

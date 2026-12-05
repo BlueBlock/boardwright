@@ -1,0 +1,32 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<section class="bw-panel" aria-labelledby="bw-totp-setup-heading">
+  <div class="bw-panel-header">
+    <h1 id="bw-totp-setup-heading" class="bw-panel-title">Two-Factor Authentication Setup</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if error %}
+      {{ ui.flash_alert("danger", error) }}
+    {% endif %}
+    {% if recovery_codes %}
+      {{ ui.flash_alert("success", "Two-factor authentication is now enabled. Save these single-use recovery codes in a safe place:") }}
+      <pre>{% for code in recovery_codes %}{{ code }}
+{% endfor %}</pre>
+      <p><a class="bw-btn bw-btn--primary" href="{{ url_for('/') }}">Continue to Forum</a></p>
+    {% else %}
+      <p>Scan this QR code with your authenticator app or enter secret key <code>{{ secret_b32 }}</code>:</p>
+      <div class="bw-totp-qr">{{ qr_svg | safe }}</div>
+      <form method="post" action="{{ url_for('/settings/account/2fa-setup') }}" style="display: grid; gap: 12px; max-width: 340px; margin-top: 12px;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <label>
+          <span>Confirm 6-digit Code</span><br>
+          <input type="text" name="code" required autocomplete="one-time-code" style="width: 100%; padding: 8px;">
+        </label>
+        <button class="bw-btn bw-btn--primary" type="submit">Enable 2FA</button>
+      </form>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

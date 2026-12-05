@@ -1,0 +1,40 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Notifications</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px;">
+  <div class="bw-toolbar">
+    <h1 style="margin: 0; font-size: 1.1rem;">Notifications</h1>
+    <form method="post" action="{{ url_for('/notifications/read') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Mark All Read</button>
+    </form>
+  </div>
+  {% if notifications | length == 0 -%}
+    <p>No notifications yet.</p>
+  {% else -%}
+    {% for n in notifications -%}
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+      <div>
+        {% if not n.is_read %}{{ ui.badge("Unread", "new") }} {% endif %}
+        <a href="{{ n.url }}"><strong>{{ n.kind }}</strong> from {{ n.actor_name }}</a>
+        <small> &middot; {{ n.created_label }}</small>
+      </div>
+      {% if not n.is_read -%}
+      <form method="post" action="{{ url_for('/notifications/read') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="notification_id" value="{{ n.id }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Mark Read</button>
+      </form>
+      {% endif -%}
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</section>
+{% endblock %}

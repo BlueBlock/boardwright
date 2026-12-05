@@ -1,0 +1,254 @@
+/* ==========================================================================
+   Boardwright Retro BBS Theme (`retro-bbs`, extends `default`)
+   Fixed-width CRT / ANSI / Terminal aesthetics with zero external fonts.
+   ========================================================================== */
+
+html[data-theme-id="retro-bbs"] {
+  --bw-font-sans: "Cascadia Mono", "Consolas", "Fira Code", ui-monospace, "Liberation Mono", Menlo, monospace;
+  --bw-font-mono: "Cascadia Mono", "Consolas", "Fira Code", ui-monospace, "Liberation Mono", Menlo, monospace;
+  --bw-radius-sm: 0px;
+  --bw-radius-md: 0px;
+  --bw-border-style: solid;
+  --bw-shadow-card: none;
+}
+
+/* Color Scheme 1: Amber CRT */
+html[data-theme-id="retro-bbs"][data-color-scheme="amber-crt"],
+html[data-theme-id="retro-bbs"]:not([data-color-scheme]) {
+  color-scheme: dark;
+  --bw-bg-page: #0a0702;
+  --bw-bg-surface: #120d04;
+  --bw-bg-subtle: #1b1407;
+  --bw-bg-elevated: #221909;
+  --bw-bg-header: #1a1205;
+  --bw-bg-header-sub: #120d04;
+  --bw-bg-unread-tint: #241905;
+  --bw-bg-row-hover: #211808;
+
+  --bw-border-subtle: #664400;
+  --bw-border-strong: #ffb000;
+
+  --bw-text-primary: #ffb000;
+  --bw-text-secondary: #e09800;
+  --bw-text-muted: #b87c14;
+  --bw-text-inverse: #0a0702;
+  --bw-text-header: #ffd26a;
+
+  --bw-accent: #ffd26a;
+  --bw-accent-hover: #ffe59e;
+  --bw-accent-soft: #2b1d04;
+  --bw-danger: #ff6b4a;
+  --bw-danger-soft: #2d100a;
+  --bw-warning: #ffcf40;
+  --bw-warning-soft: #2e2204;
+  --bw-success: #9dff6e;
+  --bw-success-soft: #11240a;
+  --bw-info: #ffd26a;
+
+  --bw-quote-bg: #171105;
+  --bw-quote-border: #ffb000;
+  --bw-quote-alt-bg: #120d04;
+  --bw-quote-alt-border: #9c6a00;
+  --bw-code-bg: #080501;
+  --bw-code-border: #805600;
+}
+
+/* Color Scheme 2: Green Phosphor */
+html[data-theme-id="retro-bbs"][data-color-scheme="green-phosphor"] {
+  color-scheme: dark;
+  --bw-bg-page: #030b05;
+  --bw-bg-surface: #07130a;
+  --bw-bg-subtle: #0c1f11;
+  --bw-bg-elevated: #112817;
+  --bw-bg-header: #0a1b0e;
+  --bw-bg-header-sub: #061209;
+  --bw-bg-unread-tint: #0f2916;
+  --bw-bg-row-hover: #0e2414;
+
+  --bw-border-subtle: #1b6630;
+  --bw-border-strong: #33ff66;
+
+  --bw-text-primary: #33ff66;
+  --bw-text-secondary: #2ad454;
+  --bw-text-muted: #1fa340;
+  --bw-text-inverse: #030b05;
+  --bw-text-header: #8dffaa;
+
+  --bw-accent: #8dffaa;
+  --bw-accent-hover: #b8ffc9;
+  --bw-accent-soft: #0c2b14;
+  --bw-danger: #ff7070;
+  --bw-danger-soft: #290c0c;
+  --bw-warning: #d8ff52;
+  --bw-warning-soft: #1f2607;
+  --bw-success: #8dffaa;
+  --bw-success-soft: #0c2b14;
+  --bw-info: #66ffd1;
+
+  --bw-quote-bg: #0a1a0e;
+  --bw-quote-border: #33ff66;
+  --bw-quote-alt-bg: #07120a;
+  --bw-quote-alt-border: #1e7d38;
+  --bw-code-bg: #020804;
+  --bw-code-border: #1e7d38;
+}
+
+/* Color Scheme 3: Classic DOS ANSI-16 */
+html[data-theme-id="retro-bbs"][data-color-scheme="ansi-16"] {
+  color-scheme: dark;
+  --bw-bg-page: #000000;
+  --bw-bg-surface: #0a0a14;
+  --bw-bg-subtle: #111126;
+  --bw-bg-elevated: #000080;
+  --bw-bg-header: #0000aa;
+  --bw-bg-header-sub: #0055aa;
+  --bw-bg-unread-tint: #0a1b2e;
+  --bw-bg-row-hover: #141430;
+
+  --bw-border-subtle: #555555;
+  --bw-border-strong: #55ffff;
+
+  --bw-text-primary: #d8d8d8;
+  --bw-text-secondary: #55ffff;
+  --bw-text-muted: #aaaaaa;
+  --bw-text-inverse: #000000;
+  --bw-text-header: #ffff55;
+
+  --bw-accent: #ffff55;
+  --bw-accent-hover: #ffffff;
+  --bw-accent-soft: #000080;
+  --bw-danger: #ff5555;
+  --bw-danger-soft: #440000;
+  --bw-warning: #ffff55;
+  --bw-warning-soft: #443300;
+  --bw-success: #55ff55;
+  --bw-success-soft: #003300;
+  --bw-info: #55ffff;
+
+  --bw-quote-bg: #0e1424;
+  --bw-quote-border: #55ffff;
+  --bw-quote-alt-bg: #0a0e1a;
+  --bw-quote-alt-border: #ff55ff;
+  --bw-code-bg: #000000;
+  --bw-code-border: #5555ff;
+}
+
+/* Color Scheme 4: Daylight Paper Terminal (Greenbar) */
+html[data-theme-id="retro-bbs"][data-color-scheme="paper-terminal"] {
+  color-scheme: light;
+  --bw-bg-page: #eae7dc;
+  --bw-bg-surface: #f7f5ee;
+  --bw-bg-subtle: #e2ebd9;
+  --bw-bg-elevated: #ffffff;
+  --bw-bg-header: #1f3322;
+  --bw-bg-header-sub: #2e4a32;
+  --bw-bg-unread-tint: #d8ead0;
+  --bw-bg-row-hover: #eef2e6;
+
+  --bw-border-subtle: #8fa389;
+  --bw-border-strong: #2b472f;
+
+  --bw-text-primary: #1a241b;
+  --bw-text-secondary: #2d4230;
+  --bw-text-muted: #4b614e;
+  --bw-text-inverse: #f7f5ee;
+  --bw-text-header: #f0f7ec;
+
+  --bw-accent: #14532d;
+  --bw-accent-hover: #0d3b1f;
+  --bw-accent-soft: #cde2c5;
+  --bw-danger: #991b1b;
+  --bw-danger-soft: #fde2e2;
+  --bw-warning: #92400e;
+  --bw-warning-soft: #fef3c7;
+  --bw-success: #166534;
+  --bw-success-soft: #dcfce7;
+  --bw-info: #155e75;
+
+  --bw-quote-bg: #ecf2e6;
+  --bw-quote-border: #2b472f;
+  --bw-quote-alt-bg: #e3ebdc;
+  --bw-quote-alt-border: #5b755e;
+  --bw-code-bg: #eef0e8;
+  --bw-code-border: #7d9178;
+}
+
+/* Retro BBS Structural Overrides */
+html[data-theme-id="retro-bbs"] .bw-icon-svg {
+  display: none;
+}
+
+html[data-theme-id="retro-bbs"] .bw-icon-ascii {
+  display: inline;
+  color: var(--bw-accent);
+}
+
+html[data-theme-id="retro-bbs"] .bw-panel {
+  border-width: 2px;
+  border-color: var(--bw-border-strong);
+}
+
+html[data-theme-id="retro-bbs"] .bw-panel-header {
+  border-bottom: 1px dashed var(--bw-border-strong);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+html[data-theme-id="retro-bbs"] .bw-btn--primary {
+  background: var(--bw-accent);
+  border-color: var(--bw-accent);
+  color: var(--bw-text-inverse);
+}
+
+html[data-theme-id="retro-bbs"] .bw-btn--primary:hover {
+  background: var(--bw-accent-hover);
+  color: var(--bw-text-inverse);
+}
+
+html[data-theme-id="retro-bbs"] .bw-nav-badge,
+html[data-theme-id="retro-bbs"] .bw-badge--new,
+html[data-theme-id="retro-bbs"] .bw-page-link.is-current {
+  background: var(--bw-accent);
+  border-color: var(--bw-accent);
+  color: var(--bw-text-inverse);
+  border-radius: 0;
+}
+
+html[data-theme-id="retro-bbs"] .bw-dot-unread {
+  border-radius: 0;
+  background: var(--bw-accent);
+}
+
+html[data-theme-id="retro-bbs"] .bw-prefix {
+  background: transparent;
+  color: var(--bw-accent);
+  border-color: var(--bw-border-strong);
+}
+
+html[data-theme-id="retro-bbs"] .bw-table td,
+html[data-theme-id="retro-bbs"] .bw-table th {
+  border-bottom-style: dashed;
+}
+
+html[data-theme-id="retro-bbs"] .bw-brand-mark {
+  border-radius: 0;
+  border-color: var(--bw-accent);
+  color: var(--bw-accent);
+}
+
+html[data-theme-id="retro-bbs"] .bw-activity-panel,
+html[data-theme-id="retro-bbs"] .bw-embed-card,
+html[data-theme-id="retro-bbs"] .bw-poll-card {
+  border-radius: 0;
+  border: 1px dashed var(--bw-border-strong);
+  background: var(--bw-bg-subtle);
+}
+
+html[data-theme-id="retro-bbs"] .bw-sparkline {
+  color: var(--bw-accent);
+}
+
+html[data-theme-id="retro-bbs"] .bw-plugin-badge,
+html[data-theme-id="retro-bbs"] .bw-dev-switcher {
+  border-radius: 0;
+}

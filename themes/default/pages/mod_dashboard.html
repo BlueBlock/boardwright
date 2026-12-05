@@ -1,0 +1,51 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Moderation Center</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/mod') }}">Dashboard</a>
+    <a class="bw-btn" href="{{ url_for('/mod/approval') }}">Approval Queue ({{ counts.unapproved_topics + counts.unapproved_posts + counts.pending_users }})</a>
+    <a class="bw-btn" href="{{ url_for('/mod/reports') }}">Reports ({{ counts.open_reports }})</a>
+    <a class="bw-btn" href="{{ url_for('/mod/warnings') }}">Warnings</a>
+    <a class="bw-btn" href="{{ url_for('/mod/bans') }}">Bans ({{ counts.active_bans }})</a>
+    <a class="bw-btn" href="{{ url_for('/mod/audit') }}">Audit Log</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0;">Moderation Summary</h1>
+  <ul>
+    <li>Unapproved Topics: <strong>{{ counts.unapproved_topics }}</strong></li>
+    <li>Unapproved Posts: <strong>{{ counts.unapproved_posts }}</strong></li>
+    <li>Pending Users: <strong>{{ counts.pending_users }}</strong></li>
+    <li>Open Reports: <strong>{{ counts.open_reports }}</strong></li>
+    <li>Active Bans: <strong>{{ counts.active_bans }}</strong></li>
+  </ul>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Audit Events</h2>
+  <table class="bw-table">
+    <thead>
+      <tr><th>Actor</th><th>Action</th><th>Target</th><th>When</th></tr>
+    </thead>
+    <tbody>
+      {% for e in recent_audit -%}
+      <tr>
+        <td>{{ e.actor }}</td>
+        <td><code>{{ e.action }}</code></td>
+        <td>{{ e.target_type }} {% if e.target_id %}#{{ e.target_id }}{% endif %}</td>
+        <td>{{ e.created_label }}</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

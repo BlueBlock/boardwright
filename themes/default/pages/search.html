@@ -1,0 +1,39 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Search</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <form method="get" action="{{ url_for('/search') }}" style="display: flex; gap: 8px; flex-wrap: wrap;">
+    <input type="search" name="q" value="{{ query }}" placeholder="Search posts and topics..." aria-label="Search query" style="flex: 1; min-width: 240px; padding: 8px;">
+    <button class="bw-btn bw-btn--primary" type="submit">Search</button>
+  </form>
+</section>
+
+{% if query -%}
+<section class="bw-panel">
+  <div class="bw-panel-header">
+    <h1 class="bw-panel-title">Search Results for "{{ query }}"</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if hits | length == 0 -%}
+      <p>No matching posts found in accessible boards.</p>
+    {% else -%}
+      {% for h in hits -%}
+      <article class="bw-panel" style="margin-bottom: 12px; padding: 12px;">
+        <div>
+          <a href="{{ h.post_url }}"><strong>{{ h.topic_title }}</strong></a>
+          &middot; by {{ h.author_name }} &middot; {{ h.created_label }}
+        </div>
+        <div style="margin-top: 6px;">{{ h.snippet_html | safe }}</div>
+      </article>
+      {% endfor -%}
+    {% endif -%}
+  </div>
+</section>
+{% endif -%}
+{% endblock %}

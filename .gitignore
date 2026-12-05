@@ -1,0 +1,25 @@
+# /.local/ is strictly reserved for private operator handoffs, local test-fixture configs,
+# and environment-specific notes. Never commit anything inside /.local/ to the public repo.
+/.local/
+
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Environment and secrets
+.env
+.env.*
+
+# Database dumps, backups, and private test fixtures
+*.sql
+!crates/**/migrations/*.sql
+*.sql.gz
+*.dump
+*.bak
+/fixtures/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

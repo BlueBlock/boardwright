@@ -1,0 +1,88 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/mod') }}">Moderation</a>
+  <span aria-hidden="true">›</span>
+  <span>Approval Queue</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/mod') }}">Dashboard</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/mod/approval') }}">Approval Queue</a>
+    <a class="bw-btn" href="{{ url_for('/mod/reports') }}">Reports</a>
+    <a class="bw-btn" href="{{ url_for('/mod/warnings') }}">Warnings</a>
+    <a class="bw-btn" href="{{ url_for('/mod/bans') }}">Bans</a>
+    <a class="bw-btn" href="{{ url_for('/mod/audit') }}">Audit Log</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Pending Topics</h1>
+  {% if topics | length == 0 -%}<p>No topics awaiting approval.</p>{% else -%}
+    {% for t in topics -%}
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+      <div><strong>{{ t.title }}</strong> in {{ t.board_name }} by {{ t.author_name }} ({{ t.created_label }})</div>
+      <div style="display: flex; gap: 6px;">
+        <form method="post" action="{{ url_for('/mod/topics/' ~ t.id ~ '/approve') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Approve</button>
+        </form>
+        <form method="post" action="{{ url_for('/mod/topics/' ~ t.id ~ '/delete') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+        </form>
+      </div>
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.1rem;">Pending Posts</h2>
+  {% if posts | length == 0 -%}<p>No posts awaiting approval.</p>{% else -%}
+    {% for p in posts -%}
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+      <div>
+        <strong>{{ p.topic_title }}</strong> ({{ p.board_name }}) by {{ p.author_name }}<br>
+        <small>{{ p.excerpt }}</small>
+      </div>
+      <div style="display: flex; gap: 6px;">
+        <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/approve') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Approve</button>
+        </form>
+        <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/delete') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+        </form>
+      </div>
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.1rem;">Pending Registrations</h2>
+  {% if users | length == 0 -%}<p>No users awaiting approval.</p>{% else -%}
+    {% for u in users -%}
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+      <div><strong>{{ u.display_name }}</strong> (@{{ u.username }}) &lt;{{ u.email }}&gt; &middot; {{ u.created_label }}</div>
+      <div style="display: flex; gap: 6px;">
+        <form method="post" action="{{ url_for('/mod/approval/users/' ~ u.id ~ '/approve') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Approve</button>
+        </form>
+        <form method="post" action="{{ url_for('/mod/approval/users/' ~ u.id ~ '/reject') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Reject</button>
+        </form>
+      </div>
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</section>
+{% endblock %}

@@ -1,0 +1,58 @@
+{% extends "layouts/base.html" %}
+{% import "macros/icons.html" as icons %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ page_title }}</span>
+</nav>
+
+<div class="bw-toolbar">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn bw-btn--sm" href="{{ url_for('/unread') }}">All Unread</a>
+    <a class="bw-btn bw-btn--sm" href="{{ url_for('/unread/replies') }}">Unread Replies</a>
+  </div>
+  {% if page_cutoff_post_id > 0 -%}
+  <form method="post" action="{{ url_for('/mark-read') }}" style="display: inline;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="scope" value="all">
+    <input type="hidden" name="cutoff_post_id" value="{{ page_cutoff_post_id }}">
+    <button class="bw-btn bw-btn--sm" type="submit">Mark All Read</button>
+  </form>
+  {% endif -%}
+</div>
+
+<section class="bw-panel">
+  <div class="bw-panel-header">
+    <h1 class="bw-panel-title">{{ page_title }}</h1>
+  </div>
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th class="bw-col-icon"><span class="bw-sr-only">State</span></th>
+        <th>Topic</th>
+        <th class="bw-col-stats">Replies / Views</th>
+        <th class="bw-col-lastpost">Last Post</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if topics | length == 0 -%}
+      <tr><td colspan="4" style="padding: 16px;">You are caught up — no unread topics!</td></tr>
+      {% else -%}
+        {% for t in topics -%}
+        <tr class="is-unread">
+          <td class="bw-col-icon">{{ icons.icon("unread", "Unread") }}</td>
+          <td>
+            <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}">Jump Unread</a>
+            <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
+          </td>
+          <td class="bw-col-stats">{{ t.reply_count }} Replies<br>{{ t.view_count }} Views</td>
+          <td class="bw-col-lastpost">{{ t.last_post_label }}</td>
+        </tr>
+        {% endfor -%}
+      {% endif -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

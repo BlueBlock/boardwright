@@ -1,0 +1,35 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<section class="bw-panel" aria-labelledby="bw-login-heading">
+  <div class="bw-panel-header">
+    <h1 id="bw-login-heading" class="bw-panel-title">Sign In</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if error %}
+      {{ ui.flash_alert("danger", error) }}
+    {% endif %}
+    <form method="post" action="{{ url_for('/login') }}" style="display: grid; gap: 12px; max-width: 380px;">
+      {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
+      <label>
+        <span>Username or Email</span><br>
+        <input type="text" name="identifier" required autocomplete="username" style="width: 100%; padding: 8px;">
+      </label>
+      <label>
+        <span>Password</span><br>
+        <input type="password" name="password" required autocomplete="current-password" style="width: 100%; padding: 8px;">
+      </label>
+      <label style="display: flex; align-items: center; gap: 8px;">
+        <input type="checkbox" name="remember_me" value="1">
+        <span>Keep me signed in (30 days)</span>
+      </label>
+      <div style="display: flex; gap: 8px; align-items: center;">
+        <button class="bw-btn bw-btn--primary" type="submit">Sign In</button>
+        <a href="{{ url_for('/password-reset') }}">Forgot password?</a>
+        {% if registration_open %}<a href="{{ url_for('/register') }}">Register</a>{% endif %}
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

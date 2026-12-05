@@ -1,0 +1,26 @@
+{% extends "layouts/base.html" %}
+{% import "macros/icons.html" as icons %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ page_title }}</span>
+</nav>
+
+<section class="bw-panel" aria-labelledby="bw-home-heading">
+  <div class="bw-panel-header">
+    <h1 id="bw-home-heading" class="bw-panel-title">
+      {{ icons.icon("unread", "Forum Active") }}
+      {{ page_title }}
+    </h1>
+    {{ ui.badge(theme.id, "muted") }}
+  </div>
+  <div class="bw-panel-body">
+    <div class="bw-alert bw-alert--info">
+      {{ message }}
+    </div>
+  </div>
+</section>
+{% endblock %}

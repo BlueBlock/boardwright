@@ -1,0 +1,74 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/bw-bbcode",
+    "crates/bw-core",
+    "crates/bw-db",
+    "crates/bw-plugins",
+    "crates/bw-web",
+    "crates/bw-cli",
+    "crates/bw-import",
+    "crates/bw-import-smf",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+
+[workspace.dependencies]
+aes-gcm = "0.10"
+ammonia = "4"
+anyhow = "1"
+arc-swap = "1"
+argon2 = "0.5"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["macros", "multipart"] }
+base64 = "0.22"
+bcrypt = "0.16"
+bytes = "1"
+chacha20poly1305 = "0.10"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+fips204 = { version = "0.5", default-features = false, features = ["default-rng", "ml-dsa-87"] }
+fips205 = { version = "0.5", default-features = false, features = ["default-rng", "slh-dsa-shake-256f"] }
+extism = "1"
+hex = "0.4"
+hkdf = "0.12"
+hmac = "0.12"
+http = "1"
+include_dir = "0.7"
+infer = "0.16"
+ipnet = "2"
+lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
+minijinja = { version = "2", features = ["builtins", "loader"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+rand = "0.8"
+rayon = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "json", "migrate", "ipnetwork", "macros"] }
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+toml = "0.8"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "limit", "request-id", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+zeroize = { version = "1", features = ["derive"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }

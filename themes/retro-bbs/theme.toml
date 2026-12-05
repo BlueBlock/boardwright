@@ -1,0 +1,13 @@
+id = "retro-bbs"
+name = "Retro BBS"
+version = "1.0.0"
+author = "Boardwright Contributors"
+description = "Fixed-width CRT terminal and classic ANSI bulletin-board theme"
+extends = "default"
+engine_compat = "1"
+
+color_schemes = ["amber-crt", "green-phosphor", "ansi-16", "paper-terminal"]
+default_color_scheme = "amber-crt"
+
+[assets]
+stylesheets = ["assets/theme.css"]

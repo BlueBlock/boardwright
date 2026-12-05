@@ -1,0 +1,31 @@
+[package]
+name = "bw-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Source-agnostic Boardwright forum importer IR, PostgreSQL bulk loader, and parity verifier"
+
+[lints]
+workspace = true
+
+[dependencies]
+bw-bbcode = { path = "../bw-bbcode" }
+bw-core = { path = "../bw-core" }
+bw-db = { path = "../bw-db" }
+bytes.workspace = true
+chrono.workspace = true
+hex.workspace = true
+infer.workspace = true
+ipnet.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio.workspace = true

@@ -1,0 +1,155 @@
+//! Background PostgreSQL `jobs` worker loop (`FOR UPDATE SKIP LOCKED`), stale-lock reaper,
+//! email/webhook execution, and scheduled maintenance rollups.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use bw_db::jobs::{JobRecord, JobsRepo};
+use bw_plugins::activity::ActivityRepo;
+
+use crate::mailer::SmtpMailer;
+use crate::state::AppState;
+use crate::webhooks::{WEBHOOK_RETRY_DELAYS_SECS, dispatch_webhook_delivery};
+
+pub async fn run_job_worker_loop(state: AppState) {
+    let worker_id = format!("bw-worker-{}", std::process::id());
+    let mailer = SmtpMailer::new(state.config.smtp.clone());
+    let mut tick_count: u64 = 0;
+
+    while !state.shutting_down.load(Ordering::Relaxed) {
+        match JobsRepo::claim_next(&state.pool, &worker_id).await {
+            Ok(Some(job)) => {
+                execute_claimed_job(&state, &mailer, job).await;
+                continue;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to poll background jobs queue");
+            }
+        }
+
+        tick_count = tick_count.wrapping_add(1);
+        // Every ~60s reap stale locks; every ~1h refresh activity rollup & prune expired tokens.
+        if tick_count % 30 == 0 {
+            let _ = JobsRepo::reap_stale_locks(&state.pool, 300).await;
+        }
+        if tick_count % 1800 == 0 {
+            let _ = ActivityRepo::rollup_daily(&state.pool, 2).await;
+            let _ = JobsRepo::prune_expired_auth_state(&state.pool).await;
+            if let Ok(keys) = JobsRepo::prune_abandoned_attachments(&state.pool, 24).await {
+                for (sk, tk) in keys {
+                    let _ = state.blob_store.delete(&sk).await;
+                    if let Some(thumb) = tk {
+                        let _ = state.blob_store.delete(&thumb).await;
+                    }
+                }
+            }
+        }
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+pub async fn execute_claimed_job(state: &AppState, mailer: &SmtpMailer, job: JobRecord) {
+    let res: Result<(), String> = match job.kind.as_str() {
+        "webhook.deliver" => {
+            let webhook_id = job
+                .payload
+                .get("webhook_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let delivery_id = job
+                .payload
+                .get("delivery_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("delivery");
+            let event = job
+                .payload
+                .get("event")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown");
+            let envelope = job
+                .payload
+                .get("envelope")
+                .cloned()
+                .unwrap_or_else(|| serde_json::json!({}));
+            dispatch_webhook_delivery(
+                state,
+                webhook_id,
+                delivery_id,
+                event,
+                &envelope,
+                job.attempts,
+            )
+            .await
+        }
+        "mail.send" => {
+            let to = job.payload.get("to").and_then(|v| v.as_str()).unwrap_or("");
+            let subject = job
+                .payload
+                .get("subject")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Boardwright Notification");
+            let body = job
+                .payload
+                .get("body")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            mailer
+                .send_plain_email(to, subject, body)
+                .await
+                .map_err(|e| e.to_string())
+        }
+        "storage.delete_blob" => {
+            if let Some(k) = job.payload.get("storage_key").and_then(|v| v.as_str())
+                && let Err(e) = state.blob_store.delete(k).await
+            {
+                Err(e.to_string())
+            } else {
+                Ok(())
+            }
+        }
+        "activity.rollup" => {
+            let days = job
+                .payload
+                .get("days")
+                .and_then(|v| v.as_i64())
+                .and_then(|d| i32::try_from(d).ok())
+                .unwrap_or(30);
+            ActivityRepo::rollup_daily(&state.pool, days)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+        "maintenance.prune" => match JobsRepo::prune_expired_auth_state(&state.pool).await {
+            Err(e) => Err(e.to_string()),
+            Ok(_) => {
+                if let Ok(keys) = JobsRepo::prune_abandoned_attachments(&state.pool, 24).await {
+                    for (sk, tk) in keys {
+                        let _ = state.blob_store.delete(&sk).await;
+                        if let Some(thumb) = tk {
+                            let _ = state.blob_store.delete(&thumb).await;
+                        }
+                    }
+                }
+                Ok(())
+            }
+        },
+        other => {
+            tracing::warn!(kind = %other, job_id = job.id, "unhandled background job kind");
+            Ok(())
+        }
+    };
+
+    match res {
+        Ok(()) => {
+            let _ = JobsRepo::complete(&state.pool, job.id).await;
+        }
+        Err(err) => {
+            let idx = usize::try_from((job.attempts - 1).max(0)).unwrap_or(0);
+            let delay = *WEBHOOK_RETRY_DELAYS_SECS.get(idx).unwrap_or(&3600);
+            tracing::warn!(job_id = job.id, kind = %job.kind, error = %err, delay_secs = delay, "background job failed");
+            let _ = JobsRepo::fail(&state.pool, job.id, &err, delay).await;
+        }
+    }
+}

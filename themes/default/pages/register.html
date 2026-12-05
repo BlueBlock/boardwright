@@ -1,0 +1,43 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<section class="bw-panel" aria-labelledby="bw-reg-heading">
+  <div class="bw-panel-header">
+    <h1 id="bw-reg-heading" class="bw-panel-title">Create Account</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if error %}{{ ui.flash_alert("danger", error) }}{% endif %}
+    {% if notice %}{{ ui.flash_alert("info", notice) }}{% endif %}
+    <form method="post" action="{{ url_for('/register') }}" style="display: grid; gap: 12px; max-width: 400px;">
+      <input type="hidden" name="issued_at_sig" value="{{ issued_at_sig }}">
+      <div style="position: absolute; left: -9999px;" aria-hidden="true">
+        <label>Website<input type="text" name="website_hp" tabindex="-1" autocomplete="off"></label>
+      </div>
+      <label>
+        <span>Username</span><br>
+        <input type="text" name="username" required autocomplete="username" style="width: 100%; padding: 8px;">
+      </label>
+      <label>
+        <span>Display Name (optional)</span><br>
+        <input type="text" name="display_name" style="width: 100%; padding: 8px;">
+      </label>
+      <label>
+        <span>Email Address</span><br>
+        <input type="email" name="email" required autocomplete="email" style="width: 100%; padding: 8px;">
+      </label>
+      <label>
+        <span>Password (10+ chars)</span><br>
+        <input type="password" name="password" required autocomplete="new-password" style="width: 100%; padding: 8px;">
+      </label>
+      {% if invite_required %}
+      <label>
+        <span>Invite Code</span><br>
+        <input type="text" name="invite_code" required style="width: 100%; padding: 8px;">
+      </label>
+      {% endif %}
+      <button class="bw-btn bw-btn--primary" type="submit">Register</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

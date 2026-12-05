@@ -1,0 +1,148 @@
+{% extends "layouts/base.html" %}
+{% import "macros/icons.html" as icons %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Board Index</span>
+</nav>
+
+<div class="bw-toolbar">
+  <div class="bw-toolbar-group">
+    {% if viewer_authenticated -%}
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/unread') }}">Unread Posts ({{ unread_badge | default("0") }})</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/unread/replies') }}">Unread Replies</a>
+    {% endif -%}
+    <a class="bw-btn bw-btn--sm" href="{{ url_for('/recent') }}">Recent Posts</a>
+  </div>
+  <div class="bw-toolbar-group">
+    {% if viewer_authenticated and max_visible_post_id > 0 -%}
+      <form method="post" action="{{ url_for('/mark-read') }}" style="display: inline;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="scope" value="all">
+        <input type="hidden" name="cutoff_post_id" value="{{ max_visible_post_id }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Mark All Read</button>
+      </form>
+    {% endif -%}
+  </div>
+</div>
+
+{% if categories | length == 0 -%}
+<section class="bw-panel">
+  <div class="bw-panel-header">
+    <h1 class="bw-panel-title">{{ icons.icon("unread", "Forum Ready") }} Board Index</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    <p>No boards are visible or configured yet.</p>
+  </div>
+</section>
+{% else -%}
+  {% for cat in categories -%}
+  <section class="bw-panel" aria-labelledby="cat-{{ cat.id }}">
+    <div class="bw-panel-header">
+      <h2 id="cat-{{ cat.id }}" class="bw-panel-title">{{ cat.name }}</h2>
+    </div>
+    <div class="bw-panel-body">
+      <table class="bw-table">
+        <thead>
+          <tr>
+            <th class="bw-col-icon"><span class="bw-sr-only">Status</span></th>
+            <th>Board</th>
+            <th class="bw-col-stats">Topics / Posts</th>
+            <th class="bw-col-lastpost">Last Post</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for b in cat.boards -%}
+          <tr class="{% if b.has_unread %}is-unread{% endif %}">
+            <td class="bw-col-icon">
+              {% if b.redirect_url -%}
+                {{ icons.icon("external", "Redirect board") }}
+              {% elif b.has_unread -%}
+                {{ icons.icon("unread", "Unread posts") }}
+              {% else -%}
+                {{ icons.icon("read", "No unread posts") }}
+              {% endif -%}
+            </td>
+            <td>
+              <a class="bw-board-name" href="{{ b.url }}">{{ b.name }}</a>
+              {% if b.has_unread %}{{ ui.badge("New", "new") }}{% endif %}
+              {% if b.description %}<p class="bw-board-desc">{{ b.description }}</p>{% endif %}
+              {% if b.subboards | length > 0 -%}
+              <div class="bw-subboards">
+                {% for sub in b.subboards -%}
+                  <a class="bw-subboard-pill" href="{{ sub.url }}">
+                    {% if sub.has_unread %}<span class="bw-dot-unread" aria-hidden="true"></span>{% endif %}
+                    {{ sub.name }}
+                  </a>
+                {% endfor -%}
+              </div>
+              {% endif -%}
+            </td>
+            <td class="bw-col-stats">
+              {% if b.redirect_url -%}
+                Redirect
+              {% else -%}
+                {{ b.topic_count }} Topics<br>{{ b.post_count }} Posts
+              {% endif -%}
+            </td>
+            <td class="bw-col-lastpost">
+              {% if b.last_post -%}
+                <a class="bw-lastpost-title" href="{{ b.last_post.post_url }}">{{ b.last_post.topic_title }}</a>
+                by {% if b.last_post.author_url %}<a href="{{ b.last_post.author_url }}">{{ b.last_post.author_name }}</a>{% else %}{{ b.last_post.author_name }}{% endif %}
+                &middot; <time datetime="{{ b.last_post.created_iso }}">{{ b.last_post.created_label }}</time>
+              {% else -%}
+                <span class="bw-text-muted">No posts yet</span>
+              {% endif -%}
+            </td>
+          </tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endfor -%}
+{% endif -%}
+
+{% if activity_panel -%}
+<section class="bw-panel bw-activity-panel" aria-labelledby="activity-panel-heading">
+  <div class="bw-panel-header">
+    <h2 id="activity-panel-heading" class="bw-panel-title">Recent Community Activity ({{ activity_panel.days }}d)</h2>
+    <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity') }}">Details</a>
+  </div>
+  <div class="bw-activity-row">
+    <div class="bw-activity-stats">
+      <div><strong>{{ activity_panel.total_posts }}</strong> <span>Posts</span></div>
+      <div><strong>{{ activity_panel.total_topics }}</strong> <span>Topics</span></div>
+      <div><strong>{{ activity_panel.avg_active_users }}</strong> <span>Avg Daily Authors</span></div>
+    </div>
+    <div class="bw-sparkline">
+      {{ activity_panel.sparkline_svg | safe }}
+    </div>
+  </div>
+</section>
+{% endif -%}
+
+{% if stats -%}
+<section class="bw-panel" aria-labelledby="info-center-heading">
+  <div class="bw-panel-header">
+    <h2 id="info-center-heading" class="bw-panel-title">Info Center</h2>
+  </div>
+  <div class="bw-info-grid">
+    <div class="bw-info-box">
+      <h3>Forum Statistics</h3>
+      <div>{{ stats.total_posts }} Posts in {{ stats.total_topics }} Topics by {{ stats.total_members }} Members</div>
+      {% if stats.newest_member_name -%}
+      <div>Newest Member: <a href="{{ stats.newest_member_url }}">{{ stats.newest_member_name }}</a></div>
+      {% endif -%}
+    </div>
+    <div class="bw-info-box">
+      <h3>Legend</h3>
+      <div>{{ icons.icon("unread", "Unread posts") }} Unread Posts &nbsp; {{ icons.icon("read", "All read") }} No Unread Posts</div>
+    </div>
+  </div>
+</section>
+{% endif -%}
+{% endblock %}

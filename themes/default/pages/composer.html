@@ -1,0 +1,101 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ back_url }}">{{ back_label }}</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ page_title }}</span>
+</nav>
+
+<section class="bw-panel">
+  <div class="bw-panel-header">
+    <h1 class="bw-panel-title">{{ page_title }}</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if error %}{{ ui.flash_alert("danger", error) }}{% endif %}
+    <form method="post" action="{{ form_action }}" style="display: grid; gap: 12px;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% if show_title -%}
+      {% if prefixes and prefixes | length > 0 -%}
+      <label>
+        <span>Topic Prefix{% if require_prefix %} (required){% endif %}</span><br>
+        <select name="prefix_id"{% if require_prefix %} required{% endif %} style="padding: 6px;">
+          <option value="">None</option>
+          {% for pf in prefixes -%}
+          <option value="{{ pf.id }}">{{ pf.name }}</option>
+          {% endfor -%}
+        </select>
+      </label>
+      {% endif -%}
+      <label>
+        <span>Topic Title</span><br>
+        <input type="text" name="title" required value="{{ title_val }}" style="width: 100%; padding: 8px;">
+      </label>
+      {% elif show_subject -%}
+      <label>
+        <span>Subject (optional)</span><br>
+        <input type="text" name="subject" value="{{ subject_val }}" style="width: 100%; padding: 8px;">
+      </label>
+      {% endif -%}
+
+      {% if is_edit -%}
+      <div>Format locked to preserve original post source: <code>{{ locked_format }}</code></div>
+      {% elif allow_format_choice -%}
+      <label>
+        <span>Format</span>
+        <select name="body_format">
+          <option value="markdown"{% if format_val == "markdown" %} selected{% endif %}>Markdown</option>
+          <option value="smf_bbcode"{% if format_val == "smf_bbcode" %} selected{% endif %}>SMF BBCode</option>
+        </select>
+      </label>
+      {% endif -%}
+
+      <label>
+        <span>Message Body</span><br>
+        <textarea name="body_raw" rows="12" required style="width: 100%; padding: 8px;">{{ body_val }}</textarea>
+      </label>
+
+      {% if is_edit -%}
+      <label>
+        <span>Edit Reason (optional)</span><br>
+        <input type="text" name="edit_reason" value="" style="width: 100%; padding: 8px;">
+      </label>
+      {% endif -%}
+
+      {% if draft_attachment_ids -%}
+      <input type="hidden" name="attachment_ids" value="{{ draft_attachment_ids }}">
+      {% endif -%}
+
+      {% if can_create_poll -%}
+      <details style="border: 1px solid var(--bw-border-subtle); padding: 10px;">
+        <summary style="cursor: pointer; font-weight: 600;">Add Optional Poll</summary>
+        <div style="display: grid; gap: 8px; margin-top: 10px;">
+          <label>Poll Question <input type="text" name="poll_question" style="width: 100%; padding: 6px;"></label>
+          <label>Choices (one per line) <textarea name="poll_choices" rows="4" style="width: 100%; padding: 6px;"></textarea></label>
+          <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+            <label>Max selections <input type="number" name="poll_max_votes" min="1" max="20" value="1" style="width: 70px; padding: 4px;"></label>
+            <label>Expires in days <input type="number" name="poll_expires_days" min="1" max="365" style="width: 80px; padding: 4px;"></label>
+            <label>Results visibility
+              <select name="poll_hide_results_mode">
+                <option value="always_visible">Always visible</option>
+                <option value="after_vote">After voting</option>
+                <option value="after_expiry">After expiry</option>
+              </select>
+            </label>
+            <label><input type="checkbox" name="poll_change_vote" value="1"> Allow vote changes</label>
+          </div>
+        </div>
+      </details>
+      {% endif -%}
+
+      <div style="display: flex; gap: 8px;">
+        <button class="bw-btn bw-btn--primary" type="submit">{{ submit_label }}</button>
+        <a class="bw-btn" href="{{ back_url }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}

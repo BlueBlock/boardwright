@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en" data-theme-id="{{ theme.id }}" data-color-scheme="{{ theme.color_scheme }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  {% if csrf_token %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
+  <title>{% block title %}{{ page_title }} — {{ site.name }}{% endblock %}</title>
+  {% for css_url in theme.stylesheets -%}
+  <link rel="stylesheet" href="{{ css_url }}">
+  {% endfor -%}
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      try {
+        var root = document.documentElement;
+        var themeId = root.getAttribute("data-theme-id") || "default";
+        var scheme = root.getAttribute("data-color-scheme") || "auto";
+        if (themeId === "default" && scheme === "auto") {
+          var isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+          root.setAttribute("data-color-scheme", isDark ? "dark" : "light");
+        }
+      } catch (_) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="bw-site-header">
+    <div class="bw-wrap">
+      <div class="bw-header-top">
+        <a class="bw-brand" href="{{ url_for('/') }}">
+          <span class="bw-brand-mark" aria-hidden="true">BW</span>
+          <span>
+            {{ site.name }}
+            <span class="bw-brand-sub">{{ site.tagline }}</span>
+          </span>
+        </a>
+        <div class="bw-utility-bar">
+          {% if theme.dev_switcher -%}
+          <form class="bw-dev-switcher" method="post" action="{{ url_for('/__dev/switch-user') }}" id="bw-dev-switcher-form">
+            <label for="bw-dev-user-select" class="bw-dev-badge">DEV</label>
+            <input type="hidden" name="return_to" id="bw-dev-return-to" value="">
+            <select id="bw-dev-user-select" name="username" aria-label="Switch dev user">
+              <option value=""{% if not theme.dev_switcher.current_username %} selected{% endif %}>Guest</option>
+              {% for u in theme.dev_switcher.users -%}
+              <option value="{{ u.username }}"{% if theme.dev_switcher.current_username == u.username %} selected{% endif %}>{{ u.label }}</option>
+              {% endfor -%}
+            </select>
+            <noscript><button class="bw-btn bw-btn--sm" type="submit">Go</button></noscript>
+          </form>
+          {% endif -%}
+          <span class="bw-btn bw-btn--sm" title="Active theme">{{ theme.name }} ({{ theme.color_scheme }})</span>
+          {% if viewer_authenticated -%}
+          <a class="bw-btn bw-btn--sm" href="{{ url_for('/messages') }}">PMs <span id="bw-nav-pms" class="bw-nav-badge">{{ unread_pms_badge | default("0") }}</span></a>
+          <a class="bw-btn bw-btn--sm" href="{{ url_for('/notifications') }}">Alerts <span id="bw-nav-notifs" class="bw-nav-badge">{{ unread_notifs_badge | default("0") }}</span></a>
+          <a class="bw-btn bw-btn--sm" href="{{ url_for('/settings/profile') }}">Settings</a>
+          <form method="post" action="{{ url_for('/logout') }}" style="display: inline;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Sign Out</button>
+          </form>
+          {% else -%}
+          <a class="bw-btn bw-btn--sm" href="{{ url_for('/login') }}">Sign In</a>
+          {% endif -%}
+        </div>
+      </div>
+    </div>
+    <nav class="bw-nav-bar" aria-label="Primary">
+      <div class="bw-wrap bw-nav-inner">
+        <ul class="bw-nav-links">
+          <li><a href="{{ url_for('/') }}">Boards</a></li>
+          {% if viewer_authenticated -%}
+          <li><a href="{{ url_for('/unread') }}">Unread <span id="bw-nav-unread" class="bw-nav-badge">{{ unread_badge | default("0") }}</span></a></li>
+          <li><a href="{{ url_for('/unread/replies') }}">Replies</a></li>
+          <li><a href="{{ url_for('/watched') }}">Watched</a></li>
+          {% endif -%}
+          <li><a href="{{ url_for('/recent') }}">Recent</a></li>
+          <li><a href="{{ url_for('/search') }}">Search</a></li>
+          <li><a href="{{ url_for('/members') }}">Members</a></li>
+          {% if viewer_is_staff or viewer_is_admin -%}
+          <li><a href="{{ url_for('/mod') }}">Mod</a></li>
+          {% endif -%}
+          {% if viewer_is_admin -%}
+          <li><a href="{{ url_for('/admin') }}">Admin</a></li>
+          {% endif -%}
+        </ul>
+        <form class="bw-quick-search" action="{{ url_for('/search') }}" method="get">
+          <input type="search" name="q" placeholder="Search forum..." aria-label="Search forum">
+          <button class="bw-btn bw-btn--sm" type="submit">Go</button>
+        </form>
+      </div>
+    </nav>
+  </header>
+
+  <main class="bw-main">
+    <div class="bw-wrap">
+      <div id="bw-flash" class="bw-flash">
+        {% block flash %}{% endblock %}
+      </div>
+      {% block content %}{% endblock %}
+    </div>
+  </main>
+
+  <footer class="bw-site-footer">
+    <div class="bw-wrap">
+      <span>Powered by Boardwright</span>
+    </div>
+  </footer>
+
+  {% for js_url in theme.scripts -%}
+  <script src="{{ js_url }}" defer></script>
+  {% endfor -%}
+  {% if theme.dev_switcher -%}
+  <script nonce="{{ csp_nonce }}">
+    (function () {
+      var form = document.getElementById("bw-dev-switcher-form");
+      var sel = document.getElementById("bw-dev-user-select");
+      var ret = document.getElementById("bw-dev-return-to");
+      if (!form || !sel) return;
+      if (ret) ret.value = window.location.pathname + window.location.search;
+      sel.addEventListener("change", function () {
+        if (ret) ret.value = window.location.pathname + window.location.search;
+        form.submit();
+      });
+    })();
+  </script>
+  {% endif -%}
+</body>
+</html>

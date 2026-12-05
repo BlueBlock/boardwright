@@ -1,0 +1,36 @@
+[package]
+name = "bw-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "First-party Boardwright plugins and plugin runtime adapters"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+bw-bbcode = { path = "../bw-bbcode" }
+bw-core = { path = "../bw-core" }
+bw-db = { path = "../bw-db" }
+chrono.workspace = true
+fips204.workspace = true
+fips205.workspace = true
+extism.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+url.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+wat = "1"

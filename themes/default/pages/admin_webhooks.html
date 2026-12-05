@@ -1,0 +1,113 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Outgoing Webhooks</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/webhooks') }}">Webhooks</a>
+    <a class="bw-btn" href="{{ url_for('/admin/maintenance') }}">Maintenance</a>
+  </div>
+</div>
+
+{% if revealed_secret -%}
+<div class="bw-flash-item bw-flash-item--info" style="margin-bottom: 12px;">
+  <strong>New Webhook Signing Secret (save now — shown once):</strong>
+  <code>{{ revealed_secret }}</code>
+</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Create Signed Outgoing Webhook</h1>
+  <form method="post" action="{{ url_for('/admin/webhooks/create') }}" class="bw-form-grid">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div>
+      <label for="wh-name">Name</label>
+      <input id="wh-name" name="name" type="text" required placeholder="Moderation Bot">
+    </div>
+    <div>
+      <label for="wh-url">Target URL</label>
+      <input id="wh-url" name="target_url" type="url" required placeholder="https://hooks.example.com/boardwright">
+    </div>
+    <div style="grid-column: 1 / -1;">
+      <label for="wh-events">Subscribed Events (comma-separated, e.g. <code>topic.created,post.created,report.created</code> or <code>*</code>)</label>
+      <input id="wh-events" name="events" type="text" required value="topic.created,post.created,report.created">
+    </div>
+    <div>
+      <button class="bw-btn bw-btn--primary" type="submit">Create Webhook</button>
+    </div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Configured Webhooks</h2>
+  <table class="bw-table">
+    <thead><tr><th>Name</th><th>Target URL</th><th>Events</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for w in webhooks -%}
+      <tr>
+        <td><strong>{{ w.name }}</strong></td>
+        <td><code>{{ w.target_url }}</code></td>
+        <td><code>{{ w.events_label }}</code></td>
+        <td>{% if w.is_active %}Active{% else %}Paused{% endif %}</td>
+        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+          <form method="post" action="{{ url_for('/admin/webhooks/' ~ w.id ~ '/ping') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Send Ping</button>
+          </form>
+          <form method="post" action="{{ url_for('/admin/webhooks/' ~ w.id ~ '/toggle') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">{% if w.is_active %}Pause{% else %}Activate{% endif %}</button>
+          </form>
+          <form method="post" action="{{ url_for('/admin/webhooks/' ~ w.id ~ '/rotate') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Rotate Secret</button>
+          </form>
+          <form method="post" action="{{ url_for('/admin/webhooks/' ~ w.id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="5" class="bw-text-muted">No outgoing webhooks configured yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Deliveries</h2>
+  <table class="bw-table">
+    <thead><tr><th>ID</th><th>Webhook</th><th>Event</th><th>Status</th><th>HTTP</th><th>Attempts</th><th>Time</th></tr></thead>
+    <tbody>
+      {% for d in deliveries -%}
+      <tr>
+        <td>#{{ d.id }}</td>
+        <td>#{{ d.webhook_id }}</td>
+        <td><code>{{ d.event_kind }}</code></td>
+        <td>{{ d.status }}</td>
+        <td>{{ d.response_status | default("-") }}</td>
+        <td>{{ d.attempts }}</td>
+        <td>{{ d.created_label }}</td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="7" class="bw-text-muted">No deliveries recorded yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
+

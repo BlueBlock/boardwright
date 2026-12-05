@@ -1,0 +1,67 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/mod') }}">Moderation</a>
+  <span aria-hidden="true">›</span>
+  <span>Bans</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/mod') }}">Dashboard</a>
+    <a class="bw-btn" href="{{ url_for('/mod/approval') }}">Approval Queue</a>
+    <a class="bw-btn" href="{{ url_for('/mod/reports') }}">Reports</a>
+    <a class="bw-btn" href="{{ url_for('/mod/warnings') }}">Warnings</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/mod/bans') }}">Bans</a>
+    <a class="bw-btn" href="{{ url_for('/mod/audit') }}">Audit Log</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Create Ban</h1>
+  <form method="post" action="{{ url_for('/mod/bans') }}" style="display: grid; gap: 8px; max-width: 520px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>
+      Scope
+      <select name="scope" style="padding: 6px;">
+        <option value="full">Full Ban (revokes sessions immediately)</option>
+        <option value="post_only">Read-Only / Post Timeout</option>
+        <option value="register_only">Registration Block</option>
+      </select>
+    </label>
+    <label>Username (optional) <input type="text" name="username" style="width: 100%; padding: 6px;"></label>
+    <label>Email Pattern (optional) <input type="text" name="email_pattern" style="width: 100%; padding: 6px;"></label>
+    <label>IP / CIDR (optional) <input type="text" name="ip_cidr" style="width: 100%; padding: 6px;"></label>
+    <label>Reason <input type="text" name="reason" required style="width: 100%; padding: 6px;"></label>
+    <label>Expires in days (optional) <input type="number" name="expires_days" min="1" style="padding: 6px;"></label>
+    <div><button class="bw-btn bw-btn--primary" type="submit">Apply Ban</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Active &amp; Historical Bans</h2>
+  <table class="bw-table">
+    <thead><tr><th>ID</th><th>Scope</th><th>Rule</th><th>Reason</th><th>Expires</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for b in bans -%}
+      <tr>
+        <td>#{{ b.ban_id }}</td>
+        <td><code>{{ b.scope }}</code></td>
+        <td>{{ b.rule_type }}: {{ b.target_username or b.email_pattern or b.ip_cidr }}</td>
+        <td>{{ b.reason }}</td>
+        <td>{{ b.expires_label | default("Never") }}</td>
+        <td>
+          <form method="post" action="{{ url_for('/mod/bans/' ~ b.ban_id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Remove</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

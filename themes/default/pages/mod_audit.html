@@ -1,0 +1,46 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/mod') }}">Moderation</a>
+  <span aria-hidden="true">›</span>
+  <span>Audit Log</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/mod') }}">Dashboard</a>
+    <a class="bw-btn" href="{{ url_for('/mod/approval') }}">Approval Queue</a>
+    <a class="bw-btn" href="{{ url_for('/mod/reports') }}">Reports</a>
+    <a class="bw-btn" href="{{ url_for('/mod/warnings') }}">Warnings</a>
+    <a class="bw-btn" href="{{ url_for('/mod/bans') }}">Bans</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/mod/audit') }}">Audit Log</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Immutable Audit Log</h1>
+  <form method="get" action="{{ url_for('/mod/audit') }}" style="display: flex; gap: 8px; margin-bottom: 12px;">
+    <input type="text" name="action" value="{{ action_filter }}" placeholder="Action (e.g. topic.lock)" style="padding: 6px;">
+    <input type="text" name="target_type" value="{{ target_type_filter }}" placeholder="Target type (topic/post/user)" style="padding: 6px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Filter</button>
+  </form>
+  <table class="bw-table">
+    <thead><tr><th>ID</th><th>Actor</th><th>Action</th><th>Target</th><th>Metadata</th><th>When</th></tr></thead>
+    <tbody>
+      {% for e in entries -%}
+      <tr>
+        <td>#{{ e.id }}</td>
+        <td>{{ e.actor }}</td>
+        <td><code>{{ e.action }}</code></td>
+        <td>{{ e.target_type }} {% if e.target_id %}#{{ e.target_id }}{% endif %}</td>
+        <td><code>{{ e.metadata }}</code></td>
+        <td>{{ e.created_label }}</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

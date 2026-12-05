@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: boardwright
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_pg_password}
+      POSTGRES_DB: boardwright
+    volumes:
+      - bw_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U boardwright -d boardwright"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  boardwright:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      BW__SERVER__BIND: "0.0.0.0:8080"
+      BW__DATABASE__URL: "postgres://boardwright:${POSTGRES_PASSWORD:-change_me_pg_password}@postgres:5432/boardwright"
+      BW__SITE__PUBLIC_URL: ${BW__SITE__PUBLIC_URL:-http://127.0.0.1:8080}
+      BW__SECURITY__TOTP_ENCRYPTION_KEY: ${BW__SECURITY__TOTP_ENCRYPTION_KEY:?Set 32-byte key}
+      BW__SECURITY__WEBHOOK_ENCRYPTION_KEY: ${BW__SECURITY__WEBHOOK_ENCRYPTION_KEY:?Set 32-byte key}
+    volumes:
+      - ./data:/var/lib/boardwright/data
+      - ./themes:/var/lib/boardwright/themes
+      - ./plugins:/var/lib/boardwright/plugins
+      - ./boardwright.toml:/var/lib/boardwright/boardwright.toml:ro
+
+volumes:
+  bw_pg_data:
+

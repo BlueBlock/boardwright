@@ -1,0 +1,77 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Settings &rsaquo; Account</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/settings/profile') }}">Profile</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/settings/account') }}">Account &amp; Security</a>
+    <a class="bw-btn" href="{{ url_for('/settings/preferences') }}">Preferences</a>
+    <a class="bw-btn" href="{{ url_for('/settings/sessions') }}">Sessions</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; display: grid; gap: 18px;">
+  {% if notice %}{{ ui.flash_alert("success", notice) }}{% endif %}
+  {% if error %}{{ ui.flash_alert("danger", error) }}{% endif %}
+
+  <form method="post" action="{{ url_for('/settings/account') }}" style="display: grid; gap: 8px; max-width: 480px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="email">
+    <h2 style="margin: 0; font-size: 1rem;">Email Address</h2>
+    <input type="email" name="email" required value="{{ email }}" style="padding: 8px;">
+    <div><button class="bw-btn bw-btn--primary" type="submit">Update Email</button></div>
+  </form>
+
+  <form method="post" action="{{ url_for('/settings/account') }}" style="display: grid; gap: 8px; max-width: 480px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="action" value="password">
+    <h2 style="margin: 0; font-size: 1rem;">Change Password</h2>
+    <label>Current Password <input type="password" name="current_password" required style="width: 100%; padding: 8px;"></label>
+    <label>New Password (10+ chars) <input type="password" name="new_password" required style="width: 100%; padding: 8px;"></label>
+    <div><button class="bw-btn bw-btn--primary" type="submit">Update Password</button></div>
+  </form>
+
+  <div>
+    <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Two-Factor Authentication (TOTP)</h2>
+    {% if totp_enabled -%}
+      <p>TOTP 2FA is <strong>enabled</strong>.</p>
+      <form method="post" action="{{ url_for('/settings/account') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="disable_2fa">
+        <button class="bw-btn" type="submit">Disable 2FA</button>
+      </form>
+    {% else -%}
+      <a class="bw-btn bw-btn--primary" href="{{ url_for('/settings/account/2fa-setup') }}">Set up TOTP 2FA</a>
+    {% endif -%}
+  </div>
+
+  <div>
+    <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Private RSS / Atom Feed Token</h2>
+    {% if new_feed_token -%}
+      <p>Your new feed token: <code>{{ new_feed_token }}</code> (use <code>?token={{ new_feed_token }}</code> on <code>/feed</code>)</p>
+    {% endif -%}
+    <p>Status: {% if has_feed_token %}Active{% else %}Not generated{% endif %}</p>
+    <div style="display: flex; gap: 8px;">
+      <form method="post" action="{{ url_for('/settings/account') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="rotate_feed_token">
+        <button class="bw-btn bw-btn--primary" type="submit">{% if has_feed_token %}Rotate Feed Token{% else %}Generate Feed Token{% endif %}</button>
+      </form>
+      {% if has_feed_token -%}
+      <form method="post" action="{{ url_for('/settings/account') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="revoke_feed_token">
+        <button class="bw-btn" type="submit">Revoke Token</button>
+      </form>
+      {% endif -%}
+    </div>
+  </div>
+</section>
+{% endblock %}

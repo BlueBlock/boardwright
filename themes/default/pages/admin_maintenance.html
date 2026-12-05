@@ -1,0 +1,96 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Maintenance &amp; Diagnostics</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+    <a class="bw-btn" href="{{ url_for('/admin/webhooks') }}">Webhooks</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/maintenance') }}">Maintenance</a>
+  </div>
+</div>
+
+{% if notice -%}
+<div class="bw-flash-item bw-flash-item--info" style="margin-bottom: 12px;">{{ notice }}</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">System Diagnostics &amp; Jobs Queue</h1>
+  <div class="bw-info-grid">
+    <div class="bw-info-box">
+      <h3>Queue Status</h3>
+      <div>Pending: <strong>{{ jobs.pending }}</strong></div>
+      <div>Running: <strong>{{ jobs.running }}</strong></div>
+      <div>Completed: <strong>{{ jobs.completed }}</strong></div>
+      <div>Dead / Failed: <strong>{{ jobs.dead }}</strong></div>
+    </div>
+    <div class="bw-info-box">
+      <h3>Runtime Info</h3>
+      <div>Loaded Themes: <strong>{{ theme_count }}</strong></div>
+      <div>Registered Plugins: <strong>{{ plugin_count }}</strong></div>
+      <div>Storage Backend: <strong>{{ storage_backend }}</strong></div>
+      <div>SMTP Mailer: <strong>{% if smtp_enabled %}Enabled{% else %}Disabled{% endif %}</strong></div>
+    </div>
+  </div>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Maintenance Tasks</h2>
+  <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="recalculate_counters">
+      <button class="bw-btn bw-btn--primary" type="submit">Recalculate All Counters</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="prune_auth">
+      <button class="bw-btn" type="submit">Prune Expired Sessions &amp; Drafts</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="activity_rollup">
+      <button class="bw-btn" type="submit">Run 30-Day Activity Rollup</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="rebuild_fts">
+      <button class="bw-btn" type="submit">Rebuild FTS Search Vectors</button>
+    </form>
+  </div>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Background Jobs</h2>
+  <table class="bw-table">
+    <thead><tr><th>ID</th><th>Kind</th><th>Status</th><th>Attempts</th><th>Locked By</th><th>Error</th></tr></thead>
+    <tbody>
+      {% for j in recent_jobs -%}
+      <tr>
+        <td>#{{ j.id }}</td>
+        <td><code>{{ j.kind }}</code></td>
+        <td>{{ j.status }}</td>
+        <td>{{ j.attempts }}/{{ j.max_attempts }}</td>
+        <td>{{ j.locked_by | default("-") }}</td>
+        <td>{{ j.last_error | default("-") }}</td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="6" class="bw-text-muted">No background jobs queued yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}
+

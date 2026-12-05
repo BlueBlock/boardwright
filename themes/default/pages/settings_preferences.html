@@ -1,0 +1,71 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Settings &rsaquo; Preferences</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/settings/profile') }}">Profile</a>
+    <a class="bw-btn" href="{{ url_for('/settings/account') }}">Account &amp; Security</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/settings/preferences') }}">Preferences</a>
+    <a class="bw-btn" href="{{ url_for('/settings/sessions') }}">Sessions</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; display: grid; gap: 18px;">
+  <form method="post" action="{{ url_for('/settings/preferences') }}" style="display: grid; gap: 10px; max-width: 520px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if allow_user_selection -%}
+    <label>
+      Theme
+      <select name="theme_id">
+        <option value="">Site Default</option>
+        {% for t in available_themes -%}
+        <option value="{{ t.id }}"{% if user_theme_id == t.id %} selected{% endif %}>{{ t.name }}</option>
+        {% endfor -%}
+      </select>
+    </label>
+    <label>
+      Color Scheme
+      <input type="text" name="color_scheme" value="{{ user_color_scheme }}" placeholder="auto / light / dark / amber-crt" style="width: 100%; padding: 8px;">
+    </label>
+    {% endif -%}
+    <label>Timezone <input type="text" name="timezone" value="{{ timezone }}" style="width: 100%; padding: 8px;"></label>
+    <label>
+      Default Composer Format
+      <select name="default_post_format">
+        <option value="markdown"{% if default_post_format == 'markdown' %} selected{% endif %}>Markdown</option>
+        <option value="smf_bbcode"{% if default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
+      </select>
+    </label>
+    <label><input type="checkbox" name="hide_signatures" value="1"{% if hide_signatures %} checked{% endif %}> Hide user signatures</label>
+    <label><input type="checkbox" name="hide_avatars" value="1"{% if hide_avatars %} checked{% endif %}> Hide user avatars</label>
+    <label><input type="checkbox" name="hide_online" value="1"{% if hide_online %} checked{% endif %}> Hide online status</label>
+    <div><button class="bw-btn bw-btn--primary" type="submit">Save Preferences</button></div>
+  </form>
+
+  <div>
+    <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Ignored Users</h2>
+    {% if ignored_users | length == 0 -%}
+      <p>You have not ignored any users.</p>
+    {% else -%}
+      {% for iu in ignored_users -%}
+      <div style="display: flex; gap: 8px; align-items: center; margin-bottom: 6px;">
+        <span>{{ iu.display_name }} (@{{ iu.username }})</span>
+        <form method="post" action="{{ url_for('/settings/preferences') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="unignore">
+          <input type="hidden" name="unignore_user_id" value="{{ iu.id }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Unignore</button>
+        </form>
+      </div>
+      {% endfor -%}
+    {% endif -%}
+  </div>
+</section>
+{% endblock %}

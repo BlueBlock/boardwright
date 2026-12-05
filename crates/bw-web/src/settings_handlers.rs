@@ -1,0 +1,680 @@
+//! User settings handlers (`/settings/account`, `/settings/profile`, `/settings/preferences`, `/settings/sessions`).
+
+use axum::body::Bytes;
+use axum::extract::{Extension, State};
+use axum::http::HeaderMap;
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
+use bw_core::password::{hash_password, verify_password};
+use bw_core::types::{BodyFormat, PasswordScheme};
+use bw_db::auth::AuthRepo;
+use bw_db::profile::ProfileRepo;
+use bw_db::users::UserRepo;
+use hmac::{Hmac, Mac};
+use rand::RngCore as _;
+use rand::rngs::OsRng;
+use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
+use zeroize::Zeroizing;
+
+use crate::auth_middleware::{AuthContext, verify_csrf};
+use crate::error::WebError;
+use crate::forum_handlers::{SiteChrome, fmt_time, load_viewer_context, resolve_page_theme};
+use crate::security_headers::CspNonce;
+use crate::state::AppState;
+
+type HmacSha256 = Hmac<Sha256>;
+
+fn session_hmac_id(key: &[u8; 32], session_hash: &[u8]) -> String {
+    let mut mac = <HmacSha256 as Mac>::new_from_slice(key)
+        .unwrap_or_else(|_| unreachable!("HMAC accepts 32-byte key"));
+    mac.update(session_hash);
+    hex::encode(mac.finalize().into_bytes())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AccountSettingsForm {
+    pub _csrf: Option<String>,
+    pub action: String,
+    pub current_password: Option<String>,
+    pub new_password: Option<String>,
+    pub email: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct PreferencesForm {
+    pub _csrf: Option<String>,
+    pub action: Option<String>,
+    pub theme_id: Option<String>,
+    pub color_scheme: Option<String>,
+    pub timezone: Option<String>,
+    pub default_post_format: Option<String>,
+    pub hide_signatures: Option<String>,
+    pub hide_avatars: Option<String>,
+    pub hide_online: Option<String>,
+    pub unignore_user_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SessionsForm {
+    pub _csrf: Option<String>,
+    pub action: String,
+    pub session_tag: Option<String>,
+}
+
+pub async fn settings_root_get(State(state): State<AppState>) -> Redirect {
+    Redirect::to(&state.urls.url_for("/settings/profile"))
+}
+
+pub async fn settings_account_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
+    };
+    render_settings_account(&state, &nonce, sess, None, None, None).await
+}
+
+async fn render_settings_account(
+    state: &AppState,
+    nonce: &CspNonce,
+    sess: &crate::auth_middleware::AuthenticatedSession,
+    notice: Option<String>,
+    error: Option<String>,
+    new_feed_token: Option<String>,
+) -> Result<Response, WebError> {
+    let auth_ctx = AuthContext {
+        session: Some(sess.clone()),
+    };
+    let ctx = load_viewer_context(state, &auth_ctx).await?;
+    let totp = AuthRepo::get_user_totp(&state.pool, sess.user.user_id()).await?;
+    let has_feed_token: Option<i64> =
+        sqlx::query_scalar("SELECT user_id FROM user_feed_tokens WHERE user_id = $1")
+            .bind(sess.user.id)
+            .fetch_optional(&state.pool)
+            .await
+            .map_err(bw_db::error::DbError::from)?;
+
+    let theme = resolve_page_theme(state, &ctx, &auth_ctx, None, None, None);
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/settings_account.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Account Settings".to_string() },
+            "theme": theme,
+            "page_title": "Account Settings",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "email": sess.user.email,
+            "totp_enabled": totp.is_some_and(|t| t.enabled),
+            "has_feed_token": has_feed_token.is_some(),
+            "new_feed_token": new_feed_token,
+            "notice": notice,
+            "error": error,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn settings_account_post(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<AccountSettingsForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    match form.action.as_str() {
+        "email" => {
+            let new_email = form.email.as_deref().map(str::trim).unwrap_or("");
+            if !new_email.contains('@') || new_email.len() < 3 {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    None,
+                    Some("Enter a valid email address.".to_string()),
+                    None,
+                )
+                .await;
+            }
+            UserRepo::update_email(&state.pool, sess.user.user_id(), new_email).await?;
+            let mut updated_sess = sess.clone();
+            updated_sess.user.email = new_email.to_string();
+            render_settings_account(
+                &state,
+                &nonce,
+                &updated_sess,
+                Some("Email updated.".to_string()),
+                None,
+                None,
+            )
+            .await
+        }
+        "password" => {
+            let cur = form.current_password.as_deref().unwrap_or("");
+            let next_pw = form.new_password.as_deref().unwrap_or("");
+            if next_pw.len() < 10 {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    None,
+                    Some("New password must be at least 10 characters.".to_string()),
+                    None,
+                )
+                .await;
+            }
+            let scheme = sess.user.scheme();
+            if scheme == PasswordScheme::Disabled {
+                return Err(WebError::Forbidden(
+                    "Password changes disabled.".to_string(),
+                ));
+            }
+            let cur_zero = Zeroizing::new(cur.to_string());
+            let verified = verify_password(
+                &sess.user.username,
+                &cur_zero,
+                &sess.user.password_hash,
+                scheme,
+                state.argon2_config,
+            );
+            if !verified.valid {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    None,
+                    Some("Current password is incorrect.".to_string()),
+                    None,
+                )
+                .await;
+            }
+            let next_zero = Zeroizing::new(next_pw.to_string());
+            let new_hash = hash_password(&next_zero, state.argon2_config)
+                .map_err(|e| WebError::Internal(e.to_string()))?;
+            UserRepo::upgrade_password_hash(&state.pool, sess.user.user_id(), &new_hash).await?;
+            UserRepo::delete_other_sessions(
+                &state.pool,
+                sess.user.user_id(),
+                &sess.session_id_hash,
+            )
+            .await?;
+            render_settings_account(
+                &state,
+                &nonce,
+                sess,
+                Some("Password updated and all other sessions revoked.".to_string()),
+                None,
+                None,
+            )
+            .await
+        }
+        "rotate_feed_token" => {
+            let mut raw_bytes = [0u8; 32];
+            OsRng.fill_bytes(&mut raw_bytes);
+            let raw_token = hex::encode(raw_bytes);
+            let mut hasher = Sha256::new();
+            hasher.update(raw_token.as_bytes());
+            let token_hash = hasher.finalize().to_vec();
+            sqlx::query(
+                "INSERT INTO user_feed_tokens (user_id, token_hash)
+                 VALUES ($1, $2)
+                 ON CONFLICT (user_id) DO UPDATE
+                 SET token_hash = EXCLUDED.token_hash, created_at = NOW(), last_used_at = NULL",
+            )
+            .bind(sess.user.id)
+            .bind(token_hash)
+            .execute(&state.pool)
+            .await
+            .map_err(bw_db::error::DbError::from)?;
+            render_settings_account(
+                &state,
+                &nonce,
+                sess,
+                Some("Private feed token rotated. Save the token below now.".to_string()),
+                None,
+                Some(raw_token),
+            )
+            .await
+        }
+        "revoke_feed_token" => {
+            sqlx::query("DELETE FROM user_feed_tokens WHERE user_id = $1")
+                .bind(sess.user.id)
+                .execute(&state.pool)
+                .await
+                .map_err(bw_db::error::DbError::from)?;
+            render_settings_account(
+                &state,
+                &nonce,
+                sess,
+                Some("Private feed token revoked.".to_string()),
+                None,
+                None,
+            )
+            .await
+        }
+        "disable_2fa" => {
+            let must_2fa: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM groups WHERE id = ANY($1) AND require_2fa = TRUE)",
+            )
+            .bind(
+                sess.identity
+                    .effective_group_ids
+                    .iter()
+                    .map(|g| g.0)
+                    .collect::<Vec<_>>(),
+            )
+            .fetch_one(&state.pool)
+            .await
+            .map_err(bw_db::error::DbError::from)?;
+            if must_2fa {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    None,
+                    Some("Your group policy requires two-factor authentication.".to_string()),
+                    None,
+                )
+                .await;
+            }
+            sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
+                .bind(sess.user.id)
+                .execute(&state.pool)
+                .await
+                .map_err(bw_db::error::DbError::from)?;
+            sqlx::query("DELETE FROM user_totp_recovery_codes WHERE user_id = $1")
+                .bind(sess.user.id)
+                .execute(&state.pool)
+                .await
+                .map_err(bw_db::error::DbError::from)?;
+            render_settings_account(
+                &state,
+                &nonce,
+                sess,
+                Some("Two-factor authentication disabled.".to_string()),
+                None,
+                None,
+            )
+            .await
+        }
+        _ => Err(WebError::BadRequest("Unknown account action".to_string())),
+    }
+}
+
+pub async fn settings_profile_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let fields = ProfileRepo::get_user_field_values(&state.pool, sess.user.user_id()).await?;
+    let field_vms: Vec<serde_json::Value> = fields
+        .into_iter()
+        .filter(|f| {
+            f.editable_by == "user"
+                || (f.editable_by == "staff" && (sess.identity.is_staff || sess.identity.is_admin))
+                || (f.editable_by == "admin" && sess.identity.is_admin)
+        })
+        .map(|f| {
+            serde_json::json!({
+                "field_id": f.field_id,
+                "name": f.name,
+                "description": f.description,
+                "field_type": f.field_type,
+                "value": f.value,
+            })
+        })
+        .collect();
+
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/settings_profile.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Profile Settings".to_string() },
+            "theme": theme,
+            "page_title": "Profile Settings",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "display_name": sess.user.display_name,
+            "custom_title": sess.user.custom_title,
+            "avatar_url": sess.user.avatar_url,
+            "signature_raw": sess.user.signature_raw,
+            "signature_format": sess.user.signature_format,
+            "custom_fields": field_vms,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn settings_profile_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+
+    let mut csrf: Option<String> = None;
+    let mut display_name = sess.user.display_name.clone();
+    let mut custom_title = sess.user.custom_title.clone();
+    let mut avatar_url = String::new();
+    let mut signature_raw = String::new();
+    let mut signature_format = String::from("markdown");
+    let mut custom_updates: Vec<(i64, String)> = Vec::new();
+
+    for (k, v) in url::form_urlencoded::parse(&body) {
+        match k.as_ref() {
+            "_csrf" => csrf = Some(v.into_owned()),
+            "display_name" => {
+                let s = v.trim();
+                if !s.is_empty() {
+                    display_name = s.chars().take(64).collect();
+                }
+            }
+            "custom_title" => custom_title = v.trim().chars().take(80).collect(),
+            "avatar_url" => avatar_url = v.trim().to_string(),
+            "signature_raw" => signature_raw = v.chars().take(2000).collect(),
+            "signature_format" => signature_format = v.into_owned(),
+            other if other.starts_with("cf_") => {
+                if let Ok(fid) = other.trim_start_matches("cf_").parse::<i64>() {
+                    custom_updates.push((fid, v.into_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    verify_csrf(&state, &headers, sess, csrf.as_deref())?;
+
+    let avatar_clean = if avatar_url.is_empty() {
+        None
+    } else if avatar_url.starts_with("https://") || avatar_url.starts_with("http://") {
+        Some(avatar_url)
+    } else {
+        return Err(WebError::BadRequest(
+            "Avatar URL must begin with https:// or http://".to_string(),
+        ));
+    };
+
+    let sig_fmt = if signature_format == "smf_bbcode" {
+        BodyFormat::SmfBbcode
+    } else {
+        BodyFormat::Markdown
+    };
+    let sig_html = {
+        let render_ctx = RenderContext {
+            base_path: &state.urls.base_path,
+            ..RenderContext::default()
+        };
+        match sig_fmt {
+            BodyFormat::Markdown => render_markdown(&signature_raw, &render_ctx).html,
+            BodyFormat::SmfBbcode => render_bbcode(&signature_raw, &render_ctx, &[]).html,
+        }
+    };
+
+    UserRepo::update_profile(
+        &state.pool,
+        sess.user.user_id(),
+        &display_name,
+        &custom_title,
+        &signature_raw,
+        sig_fmt,
+        &sig_html,
+        sess.user.avatar_attachment_id,
+        avatar_clean.as_deref(),
+    )
+    .await?;
+
+    if !custom_updates.is_empty() {
+        ProfileRepo::set_user_field_values(
+            &state.pool,
+            sess.user.user_id(),
+            &custom_updates,
+            sess.identity.is_staff,
+            sess.identity.is_admin,
+        )
+        .await?;
+    }
+
+    Ok(Redirect::to(&state.urls.url_for("/settings/profile")).into_response())
+}
+
+pub async fn settings_preferences_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let themes_reg = state.themes.load();
+    let themes_list: Vec<serde_json::Value> = themes_reg
+        .list_themes()
+        .into_iter()
+        .map(|t| {
+            serde_json::json!({
+                "id": t.manifest.id,
+                "name": t.manifest.name,
+                "schemes": t.manifest.color_schemes,
+            })
+        })
+        .collect();
+
+    let ignored_rows: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT u.id, u.username, u.display_name
+         FROM user_ignores ui
+         JOIN users u ON u.id = ui.ignored_user_id
+         WHERE ui.user_id = $1
+         ORDER BY u.display_name ASC",
+    )
+    .bind(sess.user.id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+    let ignored_vms: Vec<serde_json::Value> = ignored_rows
+        .into_iter()
+        .map(|(id, username, display_name)| {
+            serde_json::json!({ "id": id, "username": username, "display_name": display_name })
+        })
+        .collect();
+
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let tid = theme.id.clone();
+    let html = themes_reg.render(
+        &tid,
+        "pages/settings_preferences.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Preferences".to_string() },
+            "theme": theme,
+            "page_title": "Preferences",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "available_themes": themes_list,
+            "allow_user_selection": ctx.settings.theme_allow_user_selection,
+            "user_theme_id": sess.user.theme_id.as_deref().unwrap_or(""),
+            "user_color_scheme": sess.user.color_scheme.as_deref().unwrap_or(""),
+            "timezone": sess.user.timezone,
+            "default_post_format": sess.user.default_post_format,
+            "hide_signatures": sess.user.hide_signatures,
+            "hide_avatars": sess.user.hide_avatars,
+            "hide_online": sess.user.hide_online,
+            "ignored_users": ignored_vms,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn settings_preferences_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<PreferencesForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    if form.action.as_deref() == Some("unignore")
+        && let Some(uid) = form.unignore_user_id
+    {
+        sqlx::query("DELETE FROM user_ignores WHERE user_id = $1 AND ignored_user_id = $2")
+            .bind(sess.user.id)
+            .bind(uid)
+            .execute(&state.pool)
+            .await
+            .map_err(bw_db::error::DbError::from)?;
+        return Ok(Redirect::to(&state.urls.url_for("/settings/preferences")).into_response());
+    }
+
+    let reg = state.themes.load();
+    let chosen_theme = form
+        .theme_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && reg.has_theme(t));
+    let chosen_scheme = form
+        .color_scheme
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let timezone = form
+        .timezone
+        .as_deref()
+        .map(str::trim)
+        .filter(|z| !z.is_empty())
+        .unwrap_or("UTC");
+    let fmt = if form.default_post_format.as_deref() == Some("smf_bbcode") {
+        BodyFormat::SmfBbcode
+    } else {
+        BodyFormat::Markdown
+    };
+    let hide_sigs = form.hide_signatures.is_some();
+    let hide_av = form.hide_avatars.is_some();
+    let hide_onl = form.hide_online.is_some();
+
+    UserRepo::update_preferences(
+        &state.pool,
+        sess.user.user_id(),
+        chosen_theme,
+        chosen_scheme,
+        timezone,
+        fmt,
+        hide_sigs,
+        hide_av,
+        hide_onl,
+    )
+    .await?;
+
+    Ok(Redirect::to(&state.urls.url_for("/settings/preferences")).into_response())
+}
+
+pub async fn settings_sessions_get(
+    State(state): State<AppState>,
+    Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let rows = UserRepo::list_user_sessions(&state.pool, sess.user.user_id()).await?;
+
+    let session_vms: Vec<serde_json::Value> = rows
+        .into_iter()
+        .map(|s| {
+            let is_current = s.id == sess.session_id_hash;
+            let tag = session_hmac_id(&state.form_hmac_key, &s.id);
+            serde_json::json!({
+                "tag": tag,
+                "is_current": is_current,
+                "user_agent": if s.user_agent.is_empty() { "Browser Session" } else { s.user_agent.as_str() },
+                "remember_me": s.remember_me,
+                "last_seen_label": fmt_time(s.last_seen_at).1,
+                "expires_label": fmt_time(s.expires_at).1,
+            })
+        })
+        .collect();
+
+    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let tid = theme.id.clone();
+    let html = state.themes.load().render(
+        &tid,
+        "pages/settings_sessions.html",
+        serde_json::json!({
+            "site": SiteChrome { name: ctx.settings.site_name, tagline: "Active Sessions".to_string() },
+            "theme": theme,
+            "page_title": "Active Sessions",
+            "csp_nonce": nonce.0,
+            "csrf_token": sess.csrf_token,
+            "viewer_authenticated": true,
+            "viewer_is_admin": sess.identity.is_admin,
+            "unread_badge": ctx.unread_badge,
+            "sessions": session_vms,
+        }),
+    )?;
+    Ok(Html(html).into_response())
+}
+
+pub async fn settings_sessions_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    axum::Form(form): axum::Form<SessionsForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    if form.action == "revoke_all_other" {
+        UserRepo::delete_other_sessions(&state.pool, sess.user.user_id(), &sess.session_id_hash)
+            .await?;
+    } else if form.action == "revoke_one"
+        && let Some(tag) = form.session_tag.as_deref()
+    {
+        let rows = UserRepo::list_user_sessions(&state.pool, sess.user.user_id()).await?;
+        for s in rows {
+            if session_hmac_id(&state.form_hmac_key, &s.id) == tag && s.id != sess.session_id_hash {
+                UserRepo::delete_user_session_by_hash(&state.pool, sess.user.user_id(), &s.id)
+                    .await?;
+                break;
+            }
+        }
+    }
+
+    Ok(Redirect::to(&state.urls.url_for("/settings/sessions")).into_response())
+}

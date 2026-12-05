@@ -1,0 +1,88 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Groups &amp; Permissions</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Groups &amp; Profiles</h1>
+  <form method="post" action="{{ url_for('/admin/groups') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="name" placeholder="New group name" required style="padding: 6px;">
+    <label><input type="checkbox" name="is_staff" value="1"> Staff</label>
+    <label><input type="checkbox" name="is_admin" value="1"> Admin</label>
+    <label><input type="checkbox" name="require_2fa" value="1"> Require 2FA</label>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Group</button>
+  </form>
+  <form method="post" action="{{ url_for('/admin/profiles') }}" style="display: flex; gap: 6px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="name" placeholder="New permission profile name" required style="padding: 6px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Create Profile</button>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Edit Permissions</h2>
+  <form method="post" action="{{ url_for('/admin/permissions/global') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <span>Global:</span>
+    <select name="group_id">{% for g in groups -%}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor -%}</select>
+    <select name="permission_key">{% for k in global_keys -%}<option value="{{ k }}">{{ k }}</option>{% endfor -%}</select>
+    <select name="effect"><option value="allow">Allow</option><option value="deny">Deny</option><option value="inherit">Inherit</option></select>
+    <button class="bw-btn bw-btn--sm" type="submit">Save Global</button>
+  </form>
+
+  <form method="post" action="{{ url_for('/admin/permissions/board') }}" style="display: flex; gap: 6px; flex-wrap: wrap;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <span>Board:</span>
+    <select name="profile_id">{% for p in profiles -%}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor -%}</select>
+    <select name="group_id">{% for g in groups -%}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor -%}</select>
+    <select name="permission_key">{% for k in board_keys -%}<option value="{{ k }}">{{ k }}</option>{% endfor -%}</select>
+    <select name="effect"><option value="allow">Allow</option><option value="deny">Deny</option><option value="inherit">Inherit</option></select>
+    <button class="bw-btn bw-btn--sm" type="submit">Save Board</button>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Test Effective Permissions</h2>
+  <form method="get" action="{{ url_for('/admin/permissions') }}" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
+    <select name="test_group_id">
+      {% for g in groups -%}<option value="{{ g.id }}"{% if test_group_id == g.id %} selected{% endif %}>{{ g.name }}</option>{% endfor -%}
+    </select>
+    <select name="test_board_id">
+      {% for b in boards -%}<option value="{{ b.id }}"{% if test_board_id == b.id %} selected{% endif %}>{{ b.name }}</option>{% endfor -%}
+    </select>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Preview Permissions</button>
+  </form>
+  {% if preview_results -%}
+  <table class="bw-table">
+    <thead><tr><th>Permission Key</th><th>Scope</th><th>Effective Result</th></tr></thead>
+    <tbody>
+      {% for r in preview_results -%}
+      <tr>
+        <td><code>{{ r.key }}</code></td>
+        <td>{{ r.scope }}</td>
+        <td>{% if r.allowed %}<strong>ALLOW</strong>{% else %}DENY{% endif %}</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+  {% endif -%}
+</section>
+{% endblock %}

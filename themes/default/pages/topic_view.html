@@ -1,0 +1,333 @@
+{% extends "layouts/base.html" %}
+{% import "macros/icons.html" as icons %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ board_url }}">{{ board_name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ topic.title }}</span>
+</nav>
+
+<section class="bw-panel bw-topic-header">
+  <h1>{% if topic.prefix_name %}[{{ topic.prefix_name }}] {% endif %}{{ topic.title }}</h1>
+  <div class="bw-toolbar" style="margin-bottom: 0;">
+    <div class="bw-toolbar-group">
+      {% if topic.is_sticky %}{{ ui.badge("Sticky", "mod") }}{% endif %}
+      {% if topic.is_locked %}{{ ui.badge("Locked", "warn") }}{% endif %}
+      {% if topic.is_deleted %}{{ ui.badge("Soft-Deleted", "warn") }}{% endif %}
+      {% if not topic.is_approved %}{{ ui.badge("Unapproved", "warn") }}{% endif %}
+      <span>Started by {{ topic.author_name }} &middot; {{ topic.view_count }} views</span>
+    </div>
+    <div class="bw-toolbar-group">
+      {% if viewer_authenticated -%}
+      <form method="post" action="{{ watch_url }}" style="display: inline-flex; gap: 4px;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <select name="mode">
+          <option value="normal"{% if watch_mode == 'normal' %} selected{% endif %}>Normal</option>
+          <option value="notify"{% if watch_mode == 'notify' %} selected{% endif %}>Notify</option>
+          <option value="unwatch"{% if watch_mode == 'unwatch' %} selected{% endif %}>Unwatch / Mute</option>
+          <option value="hide"{% if watch_mode == 'hide' %} selected{% endif %}>Hide Topic</option>
+        </select>
+        <button class="bw-btn bw-btn--sm" type="submit">Update</button>
+      </form>
+      {% endif -%}
+      {% if can_reply -%}
+        <a class="bw-btn bw-btn--primary" href="#quick-reply">Reply</a>
+      {% endif -%}
+    </div>
+  </div>
+</section>
+
+{% if mod_tools and mod_tools.show -%}
+<details class="bw-panel" style="padding: 12px 16px; margin-bottom: 12px;">
+  <summary style="cursor: pointer; font-weight: 600;">Moderator Tools</summary>
+  <div style="display: grid; gap: 10px; margin-top: 10px;">
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+      {% if mod_tools.can_lock -%}
+      <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/' ~ ('unlock' if topic.is_locked else 'lock')) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">{% if topic.is_locked %}Unlock{% else %}Lock{% endif %}</button>
+      </form>
+      {% endif -%}
+      {% if mod_tools.can_sticky -%}
+      <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/' ~ ('unsticky' if topic.is_sticky else 'sticky')) }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">{% if topic.is_sticky %}Unsticky{% else %}Sticky{% endif %}</button>
+      </form>
+      {% endif -%}
+      {% if mod_tools.can_delete -%}
+        {% if topic.is_deleted -%}
+        <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/restore') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Restore Topic</button>
+        </form>
+        {% else -%}
+        <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/delete') }}" style="display: inline-flex; gap: 4px;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="text" name="reason" placeholder="Delete reason..." style="padding: 4px;">
+          <button class="bw-btn bw-btn--sm" type="submit">Delete Topic</button>
+        </form>
+        {% endif -%}
+      {% endif -%}
+      {% if viewer_is_admin -%}
+      <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/purge') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Hard Purge Topic</button>
+      </form>
+      {% endif -%}
+    </div>
+
+    {% if mod_tools.can_move -%}
+    <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/move') }}" style="display: flex; gap: 6px; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label>Move to board:
+        <select name="dest_board_id">
+          {% for mb in mod_tools.move_boards -%}
+          <option value="{{ mb.id }}">{{ mb.name }}</option>
+          {% endfor -%}
+        </select>
+      </label>
+      <button class="bw-btn bw-btn--sm" type="submit">Move</button>
+    </form>
+    {% endif -%}
+
+    {% if mod_tools.can_split_merge -%}
+    <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/merge') }}" style="display: flex; gap: 6px; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label>Merge into Topic ID: <input type="number" name="target_topic_id" required style="width: 90px; padding: 4px;"></label>
+      <button class="bw-btn bw-btn--sm" type="submit">Merge</button>
+    </form>
+    <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/split') }}" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label>Split Post IDs (csv): <input type="text" name="post_ids" required placeholder="e.g. 12,13" style="width: 120px; padding: 4px;"></label>
+      <label>New Title: <input type="text" name="new_title" required style="padding: 4px;"></label>
+      <button class="bw-btn bw-btn--sm" type="submit">Split Topic</button>
+    </form>
+    {% endif -%}
+
+    {% if mod_tools.can_reply_ban -%}
+    <div>
+      <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/reply-bans') }}" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <label>Reply-ban user: <input type="text" name="username" required placeholder="username" style="padding: 4px;"></label>
+        <label>Reason: <input type="text" name="reason" placeholder="reason" style="padding: 4px;"></label>
+        <button class="bw-btn bw-btn--sm" type="submit">Ban From Replying</button>
+      </form>
+      {% for rb in mod_tools.reply_bans -%}
+      <div style="margin-top: 4px; display: flex; gap: 8px; align-items: center;">
+        <small>@{{ rb.username }} ({{ rb.reason }})</small>
+        <form method="post" action="{{ url_for('/mod/topics/' ~ topic.id ~ '/reply-bans') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="remove">
+          <input type="hidden" name="user_id" value="{{ rb.user_id }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Remove</button>
+        </form>
+      </div>
+      {% endfor -%}
+    </div>
+    {% endif -%}
+  </div>
+</details>
+{% endif -%}
+
+<div class="bw-toolbar">
+  {% include "partials/pagination.html" %}
+</div>
+
+{% if poll -%}
+<section class="bw-panel bw-poll-card" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin: 0 0 8px 0; font-size: 1.05rem;">Poll: {{ poll.question }}</h2>
+  {% if poll.is_locked %}<p>{{ ui.badge("Poll Locked", "warn") }}</p>{% endif %}
+  {% if poll.can_vote -%}
+  <form method="post" action="{{ poll.vote_url }}" style="display: grid; gap: 8px; margin-bottom: 12px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% for c in poll.choices -%}
+    <label style="display: flex; gap: 8px; align-items: center;">
+      <input type="{% if poll.multiple %}checkbox{% else %}radio{% endif %}" name="choice_id" value="{{ c.id }}"{% if c.voted %} checked{% endif %}>
+      <span>{{ c.label }}</span>
+    </label>
+    {% endfor -%}
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">{% if poll.has_voted %}Change Vote{% else %}Submit Vote{% endif %}</button></div>
+  </form>
+  {% endif -%}
+  {% if poll.show_results -%}
+  <div style="display: grid; gap: 6px;">
+    {% for c in poll.choices -%}
+    <div>
+      <div style="display: flex; justify-content: space-between; font-size: 0.9rem;">
+        <span>{{ c.label }}{% if c.voted %} &check;{% endif %}</span>
+        <span>{{ c.vote_count }} ({{ c.pct }}%)</span>
+      </div>
+      <div style="background: var(--bw-bg-subtle); height: 6px; border-radius: 3px; overflow: hidden;">
+        <div style="background: var(--bw-accent); height: 100%; width: {{ c.pct }}%;"></div>
+      </div>
+    </div>
+    {% endfor -%}
+    <small>Total voters: {{ poll.total_voters }}</small>
+  </div>
+  {% else -%}
+  <p><small>Results will be shown after {% if poll.expired %}expiry{% else %}voting{% endif %}.</small></p>
+  {% endif -%}
+</section>
+{% endif -%}
+
+<div id="bw-post-list" class="bw-post-list">
+  {% for p in posts -%}
+  {% if p.is_ignored_author -%}
+  <details id="post-{{ p.id }}" class="bw-panel bw-ignored-post" style="padding: 10px 14px; margin-bottom: 10px;">
+    <summary style="cursor: pointer;">Post #{{ p.ordinal }} by ignored user ({{ p.author_name }}) — Click to reveal</summary>
+    <div class="bw-post-body" style="margin-top: 8px;">{{ p.body_html | safe }}</div>
+  </details>
+  {% else -%}
+  <article id="post-{{ p.id }}" class="bw-post">
+    <div class="bw-post-mobile-bar">
+      <div class="bw-post-mobile-user">
+        <a class="bw-author-name" href="{{ p.author_url | default('#') }}">{{ p.author_name }}</a>
+        {% if p.author_group %}{{ ui.badge(p.author_group, p.author_badge_variant) }}{% endif %}
+      </div>
+      <a href="{{ p.permalink_url }}">#{{ p.ordinal }} &middot; {{ p.created_label }}</a>
+    </div>
+
+    <div class="bw-post-grid">
+      <aside class="bw-post-author">
+        {% if p.author_url -%}
+          <a class="bw-author-name" href="{{ p.author_url }}">{{ p.author_name }}</a>
+        {% else -%}
+          <span class="bw-author-name">{{ p.author_name }}</span>
+        {% endif -%}
+        {% if p.author_group %}{{ ui.badge(p.author_group, p.author_badge_variant) }}{% endif %}
+        {% if p.author_custom_title %}<span>{{ p.author_custom_title }}</span>{% endif %}
+        {% if p.author_avatar_url -%}
+          <img class="bw-author-avatar" src="{{ p.author_avatar_url }}" alt="{{ p.author_name }} avatar">
+        {% endif -%}
+        <div class="bw-author-meta">
+          <div>Posts: {{ p.author_post_count }}</div>
+          {% if p.author_joined_label %}<div>Joined: {{ p.author_joined_label }}</div>{% endif %}
+        </div>
+      </aside>
+
+      <div class="bw-post-main">
+        <header class="bw-post-header">
+          <div>
+            <a href="{{ p.permalink_url }}"><strong>#{{ p.ordinal }}</strong></a> &middot;
+            <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time>
+            {% if p.is_new %}{{ ui.badge("New", "new") }}{% endif %}
+            {% if p.is_deleted %}{{ ui.badge("Deleted", "warn") }}{% endif %}
+            {% if p.is_unapproved %}{{ ui.badge("Unapproved", "warn") }}{% endif %}
+          </div>
+          <div>{{ p.body_format }}</div>
+        </header>
+
+        <div class="bw-post-body">
+          {{ p.body_html | safe }}
+        </div>
+
+        {% if p.attachments | length > 0 -%}
+        <section class="bw-attachments" aria-label="Attachments">
+          <h3 class="bw-attachments-title">Attachments ({{ p.attachments | length }})</h3>
+          <div class="bw-attach-grid">
+            {% for a in p.attachments -%}
+              <a class="bw-btn bw-btn--sm" href="{{ a.url }}">
+                {{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})
+              </a>
+            {% endfor -%}
+          </div>
+        </section>
+        {% endif -%}
+
+        {% if p.edited_label -%}
+        <div class="bw-post-edited">
+          Last edited {{ p.edited_label }}{% if p.edit_reason %} — {{ p.edit_reason }}{% endif %}
+          {% if p.revisions_url %} &middot; <a href="{{ p.revisions_url }}">History</a>{% endif %}
+        </div>
+        {% elif p.revisions_url -%}
+        <div class="bw-post-edited">
+          <a href="{{ p.revisions_url }}">Revision History</a>
+        </div>
+        {% endif -%}
+
+        {% if p.author_signature_html -%}
+        <div class="bw-signature">{{ p.author_signature_html | safe }}</div>
+        {% endif -%}
+
+        <footer class="bw-post-actions" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+          {% if p.can_edit -%}
+            <a class="bw-btn bw-btn--sm" href="{{ p.edit_url }}">{{ icons.icon("edit", "") }} Edit</a>
+          {% endif -%}
+          {% if p.can_bookmark -%}
+            <form method="post" action="{{ url_for('/plugins/bookmarks/toggle') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="post_id" value="{{ p.id }}">
+              <button class="bw-btn bw-btn--sm" type="submit">{% if p.bookmarked %}Bookmarked{% else %}Bookmark{% endif %}</button>
+            </form>
+          {% endif -%}
+          {% if p.can_approve -%}
+            <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/approve') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Approve</button>
+            </form>
+          {% endif -%}
+          {% if p.can_delete -%}
+            {% if p.is_deleted -%}
+            <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/restore') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Restore</button>
+            </form>
+            {% else -%}
+            <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/delete') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+            </form>
+            {% endif -%}
+          {% endif -%}
+          {% if p.can_report -%}
+            <form method="post" action="{{ url_for('/posts/' ~ p.id ~ '/report') }}" style="display: inline-flex; gap: 4px;">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="text" name="reason" placeholder="Report reason..." required style="padding: 3px 6px; font-size: 0.85rem;">
+              <button class="bw-btn bw-btn--sm" type="submit">Report</button>
+            </form>
+          {% endif -%}
+        </footer>
+      </div>
+    </div>
+  </article>
+  {% endif -%}
+  {% endfor -%}
+</div>
+
+<div class="bw-toolbar">
+  {% include "partials/pagination.html" %}
+</div>
+
+{% if reply_ban -%}
+<section class="bw-panel" style="padding: 16px;">
+  {{ ui.flash_alert("warning", "You are restricted from replying in this topic: " ~ reply_ban.reason) }}
+</section>
+{% elif can_reply -%}
+<section id="quick-reply" class="bw-panel" style="padding: 16px;">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+    <h2 style="margin: 0; font-size: 1rem;">Quick Reply</h2>
+    <a class="bw-btn bw-btn--sm" href="{{ url_for('/topics/' ~ topic.id ~ '/reply') }}">Full Composer</a>
+  </div>
+  <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/reply') }}" style="display: grid; gap: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if allow_format_choice -%}
+    <label>
+      Format:
+      <select name="body_format">
+        <option value="markdown"{% if default_post_format == "markdown" %} selected{% endif %}>Markdown</option>
+        <option value="smf_bbcode"{% if default_post_format == "smf_bbcode" %} selected{% endif %}>BBCode</option>
+      </select>
+    </label>
+    {% endif -%}
+    <textarea name="body_raw" rows="6" required placeholder="Write your reply..."></textarea>
+    <div>
+      <button class="bw-btn bw-btn--primary" type="submit">Post Reply</button>
+    </div>
+  </form>
+</section>
+{% endif -%}
+{% endblock %}

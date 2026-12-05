@@ -1,0 +1,136 @@
+{% extends "layouts/base.html" %}
+{% import "macros/icons.html" as icons %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ board.name }}</span>
+</nav>
+
+<section class="bw-panel bw-board-header">
+  <div class="bw-toolbar" style="margin-bottom: 0;">
+    <div>
+      <h1>{{ board.name }}</h1>
+      {% if board.description %}<p class="bw-board-desc">{{ board.description }}</p>{% endif %}
+    </div>
+    <div class="bw-toolbar-group">
+      {% if viewer_authenticated -%}
+      <form method="post" action="{{ watch_board_url }}" style="display: inline;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">{% if is_board_watched %}Unwatch Board{% else %}Watch Board{% endif %}</button>
+      </form>
+      {% endif -%}
+      {% if viewer_authenticated and board.max_last_post_id > 0 -%}
+      <form method="post" action="{{ url_for('/mark-read') }}" style="display: inline;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="scope" value="board">
+        <input type="hidden" name="board_id" value="{{ board.id }}">
+        <input type="hidden" name="cutoff_post_id" value="{{ board.max_last_post_id }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Mark Board Read</button>
+      </form>
+      {% endif -%}
+      {% if can_create_topic -%}
+      <a class="bw-btn bw-btn--primary" href="{{ url_for('/boards/' ~ board.id ~ '/new-topic') }}">+ New Topic</a>
+      {% endif -%}
+    </div>
+  </div>
+  {% if prefixes | length > 0 or viewer_authenticated -%}
+  <div class="bw-toolbar" style="margin-top: 10px; margin-bottom: 0;">
+    <div class="bw-toolbar-group">
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'all' and not active_prefix %} bw-btn--primary{% endif %}" href="{{ board_base_url }}">All</a>
+      {% if viewer_authenticated -%}
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'unread' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unread">Unread</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'mine' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=mine">My Topics</a>
+      {% endif -%}
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'unanswered' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unanswered">Unanswered</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'polls' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=polls">Polls</a>
+      {% for pf in prefixes -%}
+      <a class="bw-btn bw-btn--sm{% if pf.active %} bw-btn--primary{% endif %}" href="{{ pf.url }}">[{{ pf.name }}]</a>
+      {% endfor -%}
+    </div>
+  </div>
+  {% endif -%}
+</section>
+
+{% if subboards | length > 0 -%}
+<section class="bw-panel" aria-labelledby="subboards-heading">
+  <div class="bw-panel-header">
+    <h2 id="subboards-heading" class="bw-panel-title">Sub-boards</h2>
+  </div>
+  <table class="bw-table">
+    <tbody>
+      {% for sub in subboards -%}
+      <tr class="{% if sub.has_unread %}is-unread{% endif %}">
+        <td class="bw-col-icon">
+          {% if sub.has_unread %}{{ icons.icon("unread", "Unread") }}{% else %}{{ icons.icon("read", "Read") }}{% endif %}
+        </td>
+        <td>
+          <a class="bw-board-name" href="{{ sub.url }}">{{ sub.name }}</a>
+          {% if sub.description %}<p class="bw-board-desc">{{ sub.description }}</p>{% endif %}
+        </td>
+        <td class="bw-col-stats">{{ sub.topic_count }} Topics<br>{{ sub.post_count }} Posts</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endif -%}
+
+<div class="bw-toolbar">
+  {% include "partials/pagination.html" %}
+</div>
+
+<section class="bw-panel" aria-label="Topics">
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th class="bw-col-icon"><span class="bw-sr-only">State</span></th>
+        <th>Topic</th>
+        <th class="bw-col-stats">Replies / Views</th>
+        <th class="bw-col-lastpost">Last Post</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if topics | length == 0 -%}
+      <tr>
+        <td colspan="4" style="padding: 16px;">No topics in this board yet.</td>
+      </tr>
+      {% else -%}
+        {% for t in topics -%}
+        <tr class="{% if t.is_unread %}is-unread{% endif %}">
+          <td class="bw-col-icon">
+            {% if t.is_sticky %}{{ icons.icon("sticky", "Sticky") }}{% endif %}
+            {% if t.is_locked %}{{ icons.icon("locked", "Locked") }}{% endif %}
+            {% if t.is_unread %}{{ icons.icon("unread", "Unread") }}{% elif not t.is_sticky and not t.is_locked %}{{ icons.icon("read", "Read") }}{% endif %}
+          </td>
+          <td>
+            {% if t.is_unread -%}
+              <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}">New</a>
+            {% endif -%}
+            {% if t.prefix_name -%}
+              <a class="bw-badge" href="{{ t.prefix_url }}">[{{ t.prefix_name }}]</a>
+            {% endif -%}
+            <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
+            <p class="bw-board-desc">by {{ t.author_name }} &middot; <time datetime="{{ t.created_iso }}">{{ t.created_label }}</time></p>
+          </td>
+          <td class="bw-col-stats">{{ t.reply_count }} Replies<br>{{ t.view_count }} Views</td>
+          <td class="bw-col-lastpost">
+            {% if t.last_post_url -%}
+              <a href="{{ t.last_post_url }}"><time datetime="{{ t.last_post_iso }}">{{ t.last_post_label }}</time></a>
+            {% else -%}
+              <time datetime="{{ t.last_post_iso }}">{{ t.last_post_label }}</time>
+            {% endif -%}
+          </td>
+        </tr>
+        {% endfor -%}
+      {% endif -%}
+    </tbody>
+  </table>
+</section>
+
+<div class="bw-toolbar">
+  {% include "partials/pagination.html" %}
+</div>
+{% endblock %}

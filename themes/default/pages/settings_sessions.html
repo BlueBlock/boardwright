@@ -1,0 +1,61 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Settings &rsaquo; Sessions</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/settings/profile') }}">Profile</a>
+    <a class="bw-btn" href="{{ url_for('/settings/account') }}">Account &amp; Security</a>
+    <a class="bw-btn" href="{{ url_for('/settings/preferences') }}">Preferences</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/settings/sessions') }}">Sessions</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px;">
+  <div class="bw-toolbar">
+    <h1 style="margin: 0; font-size: 1.1rem;">Active Sessions</h1>
+    <form method="post" action="{{ url_for('/settings/sessions') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="revoke_all_other">
+      <button class="bw-btn bw-btn--sm" type="submit">Log Out All Other Sessions</button>
+    </form>
+  </div>
+  <table class="bw-table" style="margin-top: 12px;">
+    <thead>
+      <tr>
+        <th>Client</th>
+        <th>Last Active</th>
+        <th>Expires</th>
+        <th>Action</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for s in sessions -%}
+      <tr>
+        <td>{{ s.user_agent }}{% if s.is_current %} {{ ui.badge("Current", "new") }}{% endif %}</td>
+        <td>{{ s.last_seen_label }}</td>
+        <td>{{ s.expires_label }}</td>
+        <td>
+          {% if not s.is_current -%}
+          <form method="post" action="{{ url_for('/settings/sessions') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="revoke_one">
+            <input type="hidden" name="session_tag" value="{{ s.tag }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Revoke</button>
+          </form>
+          {% else -%}
+          <span>Current session</span>
+          {% endif -%}
+        </td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

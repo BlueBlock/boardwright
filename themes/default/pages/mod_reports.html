@@ -1,0 +1,52 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/mod') }}">Moderation</a>
+  <span aria-hidden="true">›</span>
+  <span>Reports</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/mod') }}">Dashboard</a>
+    <a class="bw-btn" href="{{ url_for('/mod/approval') }}">Approval Queue</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/mod/reports') }}">Reports</a>
+    <a class="bw-btn" href="{{ url_for('/mod/warnings') }}">Warnings</a>
+    <a class="bw-btn" href="{{ url_for('/mod/bans') }}">Bans</a>
+    <a class="bw-btn" href="{{ url_for('/mod/audit') }}">Audit Log</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px;">
+  <div class="bw-toolbar">
+    <div class="bw-toolbar-group">
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/mod/reports') }}">All</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/mod/reports?status=open') }}">Open</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/mod/reports?status=resolved') }}">Resolved</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/mod/reports?status=dismissed') }}">Dismissed</a>
+    </div>
+  </div>
+
+  <table class="bw-table" style="margin-top: 12px;">
+    <thead>
+      <tr><th>Report</th><th>Target</th><th>Reporter</th><th>Reason</th><th>Status</th><th>When</th></tr>
+    </thead>
+    <tbody>
+      {% for r in reports -%}
+      <tr>
+        <td><a href="{{ r.url }}">#{{ r.id }}</a></td>
+        <td>{{ r.target_type }} #{{ r.target_id }}</td>
+        <td>{{ r.reporter_name }}</td>
+        <td>{{ r.reason }}</td>
+        <td>{{ ui.badge(r.status, "mod") }}</td>
+        <td>{{ r.created_label }}</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

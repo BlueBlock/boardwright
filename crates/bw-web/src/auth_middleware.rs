@@ -1,0 +1,365 @@
+//! Session resolution, 2FA-enrollment gate, Layer-1 `PrivateForumGuard`, and dual CSRF verification.
+
+use std::sync::atomic::Ordering;
+
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Redirect, Response};
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bw_core::rbac::ViewerIdentity;
+use bw_core::types::{AccountStatus, UserId};
+use bw_db::auth::AuthRepo;
+use bw_db::rbac::RbacRepo;
+use bw_db::users::{UserRecord, UserRepo};
+use chrono::{Duration, Utc};
+use sha2::{Digest as _, Sha256};
+use subtle::ConstantTimeEq as _;
+use url::Url;
+
+use crate::client_ip::PeerIp;
+use crate::error::WebError;
+use crate::state::AppState;
+use crate::url::AppUrl;
+
+pub const PENDING_2FA_COOKIE: &str = "bw_2fa_pending";
+
+#[derive(Debug, Clone)]
+pub struct AuthenticatedSession {
+    pub user: UserRecord,
+    pub identity: ViewerIdentity,
+    pub session_id_hash: Vec<u8>,
+    pub csrf_token: String,
+    pub is_2fa_enrollment_only: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct AuthContext {
+    pub session: Option<AuthenticatedSession>,
+}
+
+#[must_use]
+pub fn session_cookie_name(urls: &AppUrl) -> &'static str {
+    if urls.base_path.is_empty() && urls.is_https() {
+        "__Host-bw_session"
+    } else {
+        "bw_session"
+    }
+}
+
+#[must_use]
+pub fn sha256_bytes(raw: &str) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    hasher.update(raw.as_bytes());
+    hasher.finalize().to_vec()
+}
+
+#[must_use]
+pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    for val in headers.get_all(header::COOKIE) {
+        let Ok(raw) = val.to_str() else {
+            continue;
+        };
+        for pair in raw.split(';') {
+            let Some((k, v)) = pair.trim().split_once('=') else {
+                continue;
+            };
+            if k.trim() == name {
+                let cleaned = v.trim();
+                if !cleaned.is_empty() {
+                    return Some(cleaned.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+#[must_use]
+pub fn build_set_cookie(urls: &AppUrl, name: &str, value: &str, max_age_secs: i64) -> String {
+    let secure = if urls.is_https() { "; Secure" } else { "" };
+    format!(
+        "{name}={value}; Path={}; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}",
+        urls.cookie_path()
+    )
+}
+
+#[must_use]
+pub fn build_clear_cookie(urls: &AppUrl, name: &str) -> String {
+    let secure = if urls.is_https() { "; Secure" } else { "" };
+    format!(
+        "{name}=; Path={}; HttpOnly; SameSite=Lax; Max-Age=0{secure}",
+        urls.cookie_path()
+    )
+}
+
+/// Outer session resolver, 2FA-enrollment gate, and Layer 1 `PrivateForumGuard`.
+pub async fn session_and_guard_middleware(
+    State(state): State<AppState>,
+    mut req: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let peer_ip = req
+        .extensions()
+        .get::<PeerIp>()
+        .map(|p| p.0)
+        .or_else(|| {
+            req.extensions()
+                .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+                .map(|ci| ci.0.ip())
+        })
+        .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+    let client_ip = state.ip_resolver.resolve(peer_ip, req.headers());
+
+    let cookie_name = session_cookie_name(&state.urls);
+    let mut cleared_invalid_cookie = false;
+    let mut auth_session: Option<AuthenticatedSession> = None;
+
+    if let Some(raw_token) = extract_cookie(req.headers(), cookie_name) {
+        let token_hash = sha256_bytes(&raw_token);
+        if let Ok(Some(sess_rec)) =
+            UserRepo::get_active_session_by_hash(&state.pool, &token_hash).await
+        {
+            let uid = UserId(sess_rec.user_id);
+            let user_opt = UserRepo::find_by_id(&state.pool, uid).await.ok().flatten();
+            let id_opt = RbacRepo::load_viewer_identity(&state.pool, uid)
+                .await
+                .ok()
+                .flatten();
+            let ip_full_ban =
+                AuthRepo::find_active_ban(&state.pool, Some(uid), None, Some(client_ip), &["full"])
+                    .await
+                    .ok()
+                    .flatten();
+
+            if let (Some(user), Some(identity), None) = (user_opt, id_opt, ip_full_ban)
+                && user.account_status() == AccountStatus::Active
+                && !identity.has_full_ban
+            {
+                // Write-amplification guard: refresh session expires_at at most once per hour.
+                if Utc::now() - sess_rec.last_seen_at > Duration::hours(1) {
+                    let ttl = if sess_rec.remember_me {
+                        Duration::days(30)
+                    } else {
+                        Duration::hours(24)
+                    };
+                    let _ =
+                        UserRepo::touch_session(&state.pool, &token_hash, Utc::now() + ttl).await;
+                }
+
+                let csrf_token = URL_SAFE_NO_PAD.encode(&sess_rec.csrf_secret);
+                auth_session = Some(AuthenticatedSession {
+                    user,
+                    identity,
+                    session_id_hash: token_hash,
+                    csrf_token,
+                    is_2fa_enrollment_only: sess_rec.is_2fa_enrollment_only,
+                });
+            } else {
+                let _ = UserRepo::delete_session(&state.pool, &token_hash).await;
+                cleared_invalid_cookie = true;
+            }
+        } else {
+            cleared_invalid_cookie = true;
+        }
+    }
+
+    let raw_uri_path = req.uri().path().to_string();
+    let rel_path = strip_base_path(&raw_uri_path, &state.urls.base_path);
+    let dev_switch_allowed = state.dev_switcher_enabled && rel_path == "/__dev/switch-user";
+
+    // 1. Restricted 2FA-enrollment-only session gate
+    if let Some(ref sess) = auth_session
+        && sess.is_2fa_enrollment_only
+        && !dev_switch_allowed
+        && !is_2fa_enrollment_allowlisted(rel_path)
+    {
+        return Redirect::to(&state.urls.url_for("/settings/account/2fa-setup")).into_response();
+    }
+
+    // 2. Layer 1 `PrivateForumGuard` when `allow_guest_access = false`
+    let allow_guests = state.allow_guest_access.load(Ordering::Relaxed);
+    if !allow_guests
+        && auth_session.is_none()
+        && !dev_switch_allowed
+        && !is_private_guest_allowlisted(rel_path)
+    {
+        let login_url = state.urls.url_for("/login");
+        let is_htmx = req.headers().contains_key("hx-request");
+        let is_nav = matches!(*req.method(), Method::GET | Method::HEAD);
+
+        let mut res = if is_nav && !is_htmx {
+            let full_rel = match req.uri().query() {
+                Some(q) if !q.is_empty() => format!("{raw_uri_path}?{q}"),
+                _ => raw_uri_path.clone(),
+            };
+            let target = if state.urls.is_safe_next_url(&full_rel) {
+                format!("{login_url}?next={}", pct_encode_query(&full_rel))
+            } else {
+                login_url
+            };
+            (StatusCode::FOUND, [(header::LOCATION, target)]).into_response()
+        } else {
+            let mut r = (StatusCode::UNAUTHORIZED, "Authentication required").into_response();
+            if is_htmx && let Ok(hv) = HeaderValue::from_str(&login_url) {
+                r.headers_mut().insert("hx-redirect", hv);
+            }
+            r
+        };
+
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        res.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Cookie"));
+        if cleared_invalid_cookie
+            && let Ok(hv) = HeaderValue::from_str(&build_clear_cookie(&state.urls, cookie_name))
+        {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+        return res;
+    }
+
+    let is_authenticated = auth_session.is_some();
+    req.extensions_mut().insert(AuthContext {
+        session: auth_session,
+    });
+
+    let mut res = next.run(req).await;
+
+    if is_authenticated && !res.headers().contains_key(header::CACHE_CONTROL) {
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        res.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Cookie"));
+    }
+
+    if cleared_invalid_cookie
+        && let Ok(hv) = HeaderValue::from_str(&build_clear_cookie(&state.urls, cookie_name))
+    {
+        res.headers_mut().append(header::SET_COOKIE, hv);
+    }
+
+    res
+}
+
+/// Dual CSRF verification (Spec #2 Section 4.2):
+/// 1. `Origin` (or `Referer` if `Origin` absent) must match `site.public_url`'s origin.
+/// 2. Submitted `_csrf` form value OR `X-CSRF-Token` header must match session `csrf_secret` in constant time.
+pub fn verify_csrf(
+    state: &AppState,
+    headers: &HeaderMap,
+    session: &AuthenticatedSession,
+    form_csrf: Option<&str>,
+) -> Result<(), WebError> {
+    let expected_origin = Url::parse(&state.urls.public_url)
+        .map_err(|_| WebError::Internal("invalid public_url".to_string()))?
+        .origin()
+        .ascii_serialization();
+
+    let source_header = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| headers.get(header::REFERER).and_then(|v| v.to_str().ok()));
+
+    let Some(raw_src) = source_header else {
+        return Err(WebError::Forbidden(
+            "Session or form token missing origin header; please reload and try again.".to_string(),
+        ));
+    };
+
+    let Ok(parsed_src) = Url::parse(raw_src) else {
+        return Err(WebError::Forbidden(
+            "Invalid request origin; please reload and try again.".to_string(),
+        ));
+    };
+    if parsed_src.origin().ascii_serialization() != expected_origin {
+        return Err(WebError::Forbidden(
+            "Cross-origin request rejected.".to_string(),
+        ));
+    }
+
+    let submitted = form_csrf
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-csrf-token")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+
+    let Some(token) = submitted else {
+        return Err(WebError::Forbidden(
+            "Session or form token missing; please reload and try again.".to_string(),
+        ));
+    };
+
+    if token.len() != session.csrf_token.len()
+        || !bool::from(token.as_bytes().ct_eq(session.csrf_token.as_bytes()))
+    {
+        return Err(WebError::Forbidden(
+            "Session or form token expired; please reload and try again.".to_string(),
+        ));
+    }
+
+    Ok(())
+}
+
+fn strip_base_path<'a>(uri_path: &'a str, base_path: &str) -> &'a str {
+    if base_path.is_empty() {
+        return uri_path;
+    }
+    if let Some(rest) = uri_path.strip_prefix(base_path) {
+        if rest.is_empty() { "/" } else { rest }
+    } else {
+        uri_path
+    }
+}
+
+fn is_2fa_enrollment_allowlisted(rel: &str) -> bool {
+    rel == "/settings/account/2fa-setup"
+        || rel == "/logout"
+        || rel == "/healthz"
+        || rel == "/readyz"
+        || rel.starts_with("/assets/")
+        || (rel.starts_with("/themes/") && rel.contains("/assets/"))
+}
+
+fn is_private_guest_allowlisted(rel: &str) -> bool {
+    rel == "/login"
+        || rel == "/2fa"
+        || rel == "/register"
+        || rel == "/verify-email"
+        || rel == "/password-reset"
+        || rel == "/password-reset/confirm"
+        || rel == "/healthz"
+        || rel == "/readyz"
+        || is_feed_path(rel)
+        || rel.starts_with("/assets/")
+        || (rel.starts_with("/themes/") && rel.contains("/assets/"))
+}
+
+fn is_feed_path(rel: &str) -> bool {
+    rel == "/feed"
+        || (rel.starts_with("/boards/") && rel.ends_with("/feed"))
+        || (rel.starts_with("/topics/") && rel.ends_with("/feed"))
+}
+
+fn pct_encode_query(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(b));
+        } else {
+            out.push('%');
+            out.push_str(&format!("{b:02X}"));
+        }
+    }
+    out
+}

@@ -1,0 +1,36 @@
+[package]
+name = "bw-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Unified Boardwright CLI binary"
+
+[[bin]]
+name = "boardwright"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+bw-bbcode = { path = "../bw-bbcode" }
+bw-core = { path = "../bw-core" }
+bw-db = { path = "../bw-db" }
+bw-import = { path = "../bw-import" }
+bw-import-smf = { path = "../bw-import-smf" }
+bw-plugins = { path = "../bw-plugins" }
+bw-web = { path = "../bw-web" }
+clap.workspace = true
+http.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tower.workspace = true
+tracing-subscriber.workspace = true
+zeroize.workspace = true

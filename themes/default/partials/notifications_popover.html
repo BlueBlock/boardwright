@@ -1,0 +1,16 @@
+<div class="bw-notif-popover" style="padding: 10px;">
+  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+    <strong>Recent Alerts</strong>
+    <a href="{{ url_for('/notifications') }}">View all</a>
+  </div>
+  {% if notifications | length == 0 -%}
+    <p><small>No notifications.</small></p>
+  {% else -%}
+    {% for n in notifications -%}
+    <div style="padding: 4px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+      <a href="{{ n.url }}">{{ n.kind }} — {{ n.actor_name }}</a>
+      <small>({{ n.created_label }})</small>
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</div>

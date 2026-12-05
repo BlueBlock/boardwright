@@ -1,0 +1,16 @@
+[package]
+name = "bw-bbcode"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Clean-room SMF-compatible BBCode parser, Markdown renderer, and ammonia HTML sanitizer for Boardwright"
+
+[lints]
+workspace = true
+
+[dependencies]
+ammonia.workspace = true
+chrono.workspace = true
+pulldown-cmark.workspace = true
+serde.workspace = true

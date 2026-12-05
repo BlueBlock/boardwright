@@ -1,0 +1,75 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Manage Themes</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <div class="bw-toolbar">
+    <h1 style="margin: 0; font-size: 1.1rem;">Installed Themes</h1>
+    <form method="post" action="{{ url_for('/admin/themes/reload') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Reload Disk Themes</button>
+    </form>
+  </div>
+  <table class="bw-table" style="margin-top: 10px;">
+    <thead><tr><th>ID</th><th>Name</th><th>Schemes</th><th>Preview</th></tr></thead>
+    <tbody>
+      {% for t in installed_themes -%}
+      <tr>
+        <td><code>{{ t.id }}</code></td>
+        <td>{{ t.name }} v{{ t.version }}</td>
+        <td>{{ t.schemes | join(", ") }}</td>
+        <td><a class="bw-btn bw-btn--sm" href="{{ t.preview_url }}">Live Preview</a></td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Site Default Theme</h2>
+  <form method="post" action="{{ url_for('/admin/themes/settings') }}" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <select name="theme_default_id">
+      {% for t in installed_themes -%}<option value="{{ t.id }}"{% if t.id == site_default_id %} selected{% endif %}>{{ t.name }}</option>{% endfor -%}
+    </select>
+    <input type="text" name="theme_default_color_scheme" value="{{ site_default_scheme }}" required style="padding: 6px;">
+    <label><input type="checkbox" name="theme_allow_user_selection" value="1"{% if allow_user_selection %} checked{% endif %}> Allow user theme switcher</label>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Theme Defaults</button>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Per-Board Theme Overrides</h2>
+  {% for b in boards -%}
+  <form method="post" action="{{ url_for('/admin/themes/board-override') }}" style="display: flex; gap: 8px; align-items: center; padding: 6px 0;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="board_id" value="{{ b.id }}">
+    <span style="min-width: 180px;">{{ b.name }}</span>
+    <select name="override_theme_id">
+      <option value="">(Inherit Site/User)</option>
+      {% for t in installed_themes -%}<option value="{{ t.id }}"{% if b.override_theme_id == t.id %} selected{% endif %}>{{ t.name }}</option>{% endfor -%}
+    </select>
+    <label><input type="checkbox" name="lock_override_theme" value="1"{% if b.lock_override_theme %} checked{% endif %}> Lock override</label>
+    <button class="bw-btn bw-btn--sm" type="submit">Apply</button>
+  </form>
+  {% endfor -%}
+</section>
+{% endblock %}

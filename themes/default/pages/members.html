@@ -1,0 +1,40 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Members</span>
+</nav>
+
+<div class="bw-toolbar">
+  <form method="get" action="{{ url_for('/members') }}" style="display: flex; gap: 8px;">
+    <input type="search" name="q" value="{{ search_query }}" placeholder="Filter members...">
+    <button class="bw-btn bw-btn--sm" type="submit">Filter</button>
+  </form>
+  {% include "partials/pagination.html" %}
+</div>
+
+<section class="bw-panel">
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th>Member</th>
+        <th>Group</th>
+        <th class="bw-col-stats">Posts</th>
+        <th>Joined</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in members -%}
+      <tr>
+        <td><a class="bw-board-name" href="{{ m.url }}">{{ m.display_name }}</a> <small>@{{ m.username }}</small></td>
+        <td>{{ m.group_name }}</td>
+        <td class="bw-col-stats">{{ m.post_count }}</td>
+        <td>{{ m.joined_label }}</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

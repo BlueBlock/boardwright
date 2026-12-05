@@ -1,0 +1,15 @@
+//! Pure domain models, RBAC evaluator, cutoff-safe read-state engine,
+//! password hashing/upgrade service, SSRF guards, BlobStore traits, and plugin traits.
+
+pub mod blob;
+pub mod crypto;
+pub mod diff;
+pub mod password;
+pub mod plugin;
+pub mod rbac;
+pub mod read_state;
+pub mod ssrf;
+pub mod totp;
+pub mod types;
+
+pub const CRATE_NAME: &str = "bw-core";

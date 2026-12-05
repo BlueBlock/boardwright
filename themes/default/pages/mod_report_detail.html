@@ -1,0 +1,45 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/mod/reports') }}">Reports</a>
+  <span aria-hidden="true">›</span>
+  <span>Report #{{ report.id }}</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0;">Report #{{ report.id }} {{ ui.badge(report.status, "mod") }}</h1>
+  <p><strong>Target:</strong> {{ report.target_type }} #{{ report.target_id }} &middot; <strong>Reporter:</strong> {{ report.reporter_name }} &middot; {{ report.created_label }}</p>
+  <p><strong>Reason:</strong> {{ report.reason }}</p>
+  <div style="padding: 12px; background: var(--bw-bg-subtle); border: 1px solid var(--bw-border-subtle); margin-bottom: 12px;">
+    <pre style="white-space: pre-wrap; margin: 0;">{{ report.target_excerpt }}</pre>
+  </div>
+  <form method="post" action="{{ url_for('/mod/reports/' ~ report.id ~ '/status') }}" style="display: flex; gap: 8px; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <select name="status">
+      <option value="open"{% if report.status == 'open' %} selected{% endif %}>Open</option>
+      <option value="resolved"{% if report.status == 'resolved' %} selected{% endif %}>Resolved</option>
+      <option value="dismissed"{% if report.status == 'dismissed' %} selected{% endif %}>Dismissed</option>
+    </select>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Update Status</button>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Internal Staff Comments</h2>
+  {% for c in comments -%}
+  <div style="padding: 8px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+    <strong>{{ c.author_name }}</strong> <small>({{ c.created_label }})</small>
+    <p style="margin: 4px 0 0 0;">{{ c.body }}</p>
+  </div>
+  {% endfor -%}
+  <form method="post" action="{{ url_for('/mod/reports/' ~ report.id ~ '/comment') }}" style="margin-top: 12px; display: grid; gap: 8px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <textarea name="body" rows="3" required placeholder="Add staff note..." style="padding: 8px;"></textarea>
+    <div><button class="bw-btn bw-btn--sm" type="submit">Post Comment</button></div>
+  </form>
+</section>
+{% endblock %}

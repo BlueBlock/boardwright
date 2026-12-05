@@ -1,0 +1,49 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Watched Topics &amp; Boards</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Subscribed Boards</h1>
+  {% if boards | length == 0 -%}
+    <p>You are not watching any boards.</p>
+  {% else -%}
+    {% for b in boards -%}
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+      <a href="{{ b.url }}"><strong>{{ b.name }}</strong></a>
+      <form method="post" action="{{ b.watch_url }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="next" value="{{ url_for('/watched') }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Unwatch Board</button>
+      </form>
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.1rem;">Watched Topics</h2>
+  {% if topics | length == 0 -%}
+    <p>You are not watching any topics.</p>
+  {% else -%}
+    {% for t in topics -%}
+    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--bw-border-subtle);">
+      <div>
+        <a href="{{ t.url }}"><strong>{{ t.title }}</strong></a>
+        <small> &middot; Last post: {{ t.last_post_label }}</small>
+      </div>
+      <form method="post" action="{{ t.watch_url }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="mode" value="normal">
+        <input type="hidden" name="next" value="{{ url_for('/watched') }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Unwatch</button>
+      </form>
+    </div>
+    {% endfor -%}
+  {% endif -%}
+</section>
+{% endblock %}

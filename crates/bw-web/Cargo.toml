@@ -1,0 +1,53 @@
+[package]
+name = "bw-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Axum HTTP router, MiniJinja multi-theme renderer, and HTMX handlers for Boardwright"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+arc-swap.workspace = true
+axum.workspace = true
+base64.workspace = true
+bw-bbcode = { path = "../bw-bbcode" }
+bw-core = { path = "../bw-core" }
+bw-db = { path = "../bw-db" }
+bw-plugins = { path = "../bw-plugins" }
+bytes.workspace = true
+chrono.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+include_dir.workspace = true
+infer.workspace = true
+ipnet.workspace = true
+lettre.workspace = true
+minijinja.workspace = true
+qrcode.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+bcrypt.workspace = true
+http-body-util = "0.1"
+sha1.workspace = true
+tempfile = "3"

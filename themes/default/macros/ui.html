@@ -1,0 +1,7 @@
+{% macro badge(text, variant="") -%}
+<span class="bw-badge{% if variant %} bw-badge--{{ variant }}{% endif %}">{{ text }}</span>
+{%- endmacro %}
+
+{% macro flash_alert(kind, message) -%}
+<div class="bw-alert bw-alert--{{ kind }}">{{ message }}</div>
+{%- endmacro %}

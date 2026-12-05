@@ -1,0 +1,32 @@
+//! Axum HTTP router, MiniJinja multi-theme renderer, and HTMX handlers for Boardwright.
+
+pub mod admin_handlers;
+pub mod auth_handlers;
+pub mod auth_middleware;
+pub mod client_ip;
+pub mod composer_handlers;
+pub mod config;
+pub mod error;
+pub mod feed_handlers;
+pub mod forum_handlers;
+pub mod legacy_redirect;
+pub mod mailer;
+pub mod metrics;
+pub mod mod_handlers;
+pub mod plugin_handlers;
+pub mod pm_handlers;
+pub mod poll_handlers;
+pub mod rate_limit;
+pub mod router;
+pub mod security_headers;
+pub mod server;
+pub mod settings_handlers;
+pub mod social_handlers;
+pub mod state;
+pub mod themes;
+pub mod unread_handlers;
+pub mod url;
+pub mod webhooks;
+pub mod worker;
+
+pub const CRATE_NAME: &str = "bw-web";

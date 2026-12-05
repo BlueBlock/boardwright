@@ -1,0 +1,45 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/messages') }}">Messages</a>
+  <span aria-hidden="true">›</span>
+  <span>New Conversation</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h1 style="margin-top: 0;">Start Private Conversation</h1>
+  {% if error %}{{ ui.flash_alert("danger", error) }}{% endif %}
+  <form method="post" action="{{ url_for('/messages/new') }}" style="display: grid; gap: 12px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>
+      <span>Recipients (comma-separated usernames)</span><br>
+      <input type="text" name="recipients" required value="{{ to }}" style="width: 100%; padding: 8px;">
+    </label>
+    <label>
+      <span>Subject</span><br>
+      <input type="text" name="subject" required style="width: 100%; padding: 8px;">
+    </label>
+    {% if allow_format_choice -%}
+    <label>
+      <span>Format</span>
+      <select name="body_format">
+        <option value="markdown"{% if default_post_format == 'markdown' %} selected{% endif %}>Markdown</option>
+        <option value="smf_bbcode"{% if default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
+      </select>
+    </label>
+    {% endif -%}
+    <label>
+      <span>Message</span><br>
+      <textarea name="body_raw" rows="8" required style="width: 100%; padding: 8px;"></textarea>
+    </label>
+    <div style="display: flex; gap: 8px;">
+      <button class="bw-btn bw-btn--primary" type="submit">Send Message</button>
+      <a class="bw-btn" href="{{ url_for('/messages') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

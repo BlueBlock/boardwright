@@ -1,0 +1,22 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<section class="bw-panel" aria-labelledby="bw-2fa-heading">
+  <div class="bw-panel-header">
+    <h1 id="bw-2fa-heading" class="bw-panel-title">Two-Factor Verification</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if error %}
+      {{ ui.flash_alert("danger", error) }}
+    {% endif %}
+    <form method="post" action="{{ url_for('/2fa') }}" style="display: grid; gap: 12px; max-width: 340px;">
+      <label>
+        <span>6-digit Authenticator Code or Recovery Code</span><br>
+        <input type="text" name="code" required autofocus autocomplete="one-time-code" style="width: 100%; padding: 8px;">
+      </label>
+      <button class="bw-btn bw-btn--primary" type="submit">Verify</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

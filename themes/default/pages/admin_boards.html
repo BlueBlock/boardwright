@@ -1,0 +1,87 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Boards</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Create Category &amp; Board</h1>
+  <form method="post" action="{{ url_for('/admin/categories') }}" style="display: flex; gap: 8px; margin-bottom: 14px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="name" placeholder="Category name" required style="padding: 6px;">
+    <input type="number" name="sort_order" value="0" style="width: 70px; padding: 6px;">
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Category</button>
+  </form>
+
+  <form method="post" action="{{ url_for('/admin/boards/create') }}" style="display: grid; gap: 8px; max-width: 540px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Category
+      <select name="category_id">
+        {% for c in categories -%}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor -%}
+      </select>
+    </label>
+    <label>Permission Profile
+      <select name="permission_profile_id">
+        {% for p in profiles -%}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor -%}
+      </select>
+    </label>
+    <label>Name <input type="text" name="name" required style="width: 100%; padding: 6px;"></label>
+    <label>Description <input type="text" name="description" style="width: 100%; padding: 6px;"></label>
+    <label><input type="checkbox" name="count_posts" value="1" checked> Count user posts</label>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Board</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Existing Boards</h2>
+  {% for b in boards -%}
+  <div style="border-bottom: 1px solid var(--bw-border-subtle); padding: 10px 0;">
+    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/update') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <strong>#{{ b.id }}</strong>
+      <input type="text" name="name" value="{{ b.name }}" required style="padding: 4px;">
+      <input type="text" name="description" value="{{ b.description }}" style="padding: 4px;">
+      <select name="permission_profile_id">
+        {% for p in profiles -%}<option value="{{ p.id }}"{% if p.id == b.permission_profile_id %} selected{% endif %}>{{ p.name }}</option>{% endfor -%}
+      </select>
+      <input type="number" name="sort_order" value="{{ b.sort_order }}" style="width: 60px; padding: 4px;">
+      <label><input type="checkbox" name="count_posts" value="1"{% if b.count_posts %} checked{% endif %}> Count</label>
+      <label><input type="checkbox" name="require_prefix" value="1"{% if b.require_prefix %} checked{% endif %}> ReqPrefix</label>
+      <label><input type="checkbox" name="is_recycle_bin" value="1"{% if b.is_recycle_bin %} checked{% endif %}> RecycleBin</label>
+      <button class="bw-btn bw-btn--sm" type="submit">Update</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/moderators') }}" style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="text" name="username" placeholder="Assign board mod username" style="padding: 4px;">
+      <button class="bw-btn bw-btn--sm" type="submit">Add Mod</button>
+    </form>
+    {% if prefixes | length > 0 -%}
+    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/prefixes') }}" style="margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <small>Prefixes:</small>
+      {% for pf in prefixes -%}
+      <label><input type="checkbox" name="prefix_id" value="{{ pf.id }}"> {{ pf.name }}</label>
+      {% endfor -%}
+      <button class="bw-btn bw-btn--sm" type="submit">Save Prefixes</button>
+    </form>
+    {% endif -%}
+  </div>
+  {% endfor -%}
+</section>
+{% endblock %}

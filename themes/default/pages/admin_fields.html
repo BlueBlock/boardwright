@@ -1,0 +1,83 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Fields, Prefixes &amp; Smileys</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Custom Profile Fields</h1>
+  <form method="post" action="{{ url_for('/admin/fields/create') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="slug" placeholder="slug (e.g. website)" required style="padding: 6px;">
+    <input type="text" name="name" placeholder="Display label" required style="padding: 6px;">
+    <select name="field_type"><option value="text">text</option><option value="textarea">textarea</option></select>
+    <select name="editable_by"><option value="user">user</option><option value="staff">staff</option><option value="admin">admin</option></select>
+    <label><input type="checkbox" name="show_on_profile" value="1" checked> Show on profile</label>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Field</button>
+  </form>
+  {% for f in fields -%}
+  <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
+    <span><code>{{ f.slug }}</code> — {{ f.name }} ({{ f.field_type }})</span>
+    <form method="post" action="{{ url_for('/admin/fields/' ~ f.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
+  </div>
+  {% endfor -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Topic Prefixes</h2>
+  <form method="post" action="{{ url_for('/admin/prefixes') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="name" placeholder="Prefix name (e.g. Solved)" required style="padding: 6px;">
+    <input type="text" name="badge_color" placeholder="Color (#hex)" style="padding: 6px;">
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Prefix</button>
+  </form>
+  {% for p in prefixes -%}
+  <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
+    <span><strong>[{{ p.name }}]</strong> (slug: <code>{{ p.slug }}</code>)</span>
+    <form method="post" action="{{ url_for('/admin/prefixes/' ~ p.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
+  </div>
+  {% endfor -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Smileys</h2>
+  <form method="post" action="{{ url_for('/admin/smileys') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="code" placeholder="Code e.g. :)" required style="padding: 6px;">
+    <input type="text" name="filename" placeholder="Filename e.g. smile.png" required style="padding: 6px;">
+    <input type="text" name="description" placeholder="Description" style="padding: 6px;">
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Smiley</button>
+  </form>
+  {% for s in smileys -%}
+  <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
+    <span><code>{{ s.code }}</code> &rarr; {{ s.filename }}</span>
+    <form method="post" action="{{ url_for('/admin/smileys/' ~ s.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
+  </div>
+  {% endfor -%}
+</section>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ post_url }}">Post #{{ post_id }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Revision History</span>
+</nav>
+
+<section class="bw-panel">
+  <div class="bw-panel-header">
+    <h1 class="bw-panel-title">Revision History for Post #{{ post_id }}</h1>
+  </div>
+  <div class="bw-panel-body" style="padding: 16px;">
+    {% if revisions | length == 0 -%}
+      <p>No prior edits recorded.</p>
+    {% else -%}
+      {% for rev in revisions -%}
+      <div class="bw-panel" style="margin-bottom: 12px; padding: 12px;">
+        <div><strong>Revision #{{ rev.id }}</strong> by {{ rev.editor_name }} &middot; {{ rev.created_label }}{% if rev.edit_reason %} &middot; Reason: {{ rev.edit_reason }}{% endif %}</div>
+        <div>Format: <code>{{ rev.body_format }}</code></div>
+        <h2 style="font-size: 0.9rem; margin: 8px 0 4px 0;">Diff to Next Version</h2>
+        <pre style="white-space: pre-wrap; background: var(--bw-bg-subtle); padding: 8px;">{% for dl in rev.diff_lines -%}{{ dl.prefix }} {{ dl.text }}
+{% endfor -%}</pre>
+        <details>
+          <summary style="cursor: pointer;">Raw Snapshot</summary>
+          <pre style="white-space: pre-wrap;">{{ rev.body_raw }}</pre>
+        </details>
+      </div>
+      {% endfor -%}
+    {% endif -%}
+  </div>
+</section>
+{% endblock %}

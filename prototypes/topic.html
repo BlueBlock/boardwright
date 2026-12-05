@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en" data-theme-id="default" data-color-scheme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>[Guide] Building Crisp Amber CRT &amp; Green Phosphor Palettes — Boardwright (Prototype)</title>
+  <link rel="stylesheet" href="../themes/default/assets/theme.css">
+  <link rel="stylesheet" href="../themes/retro-bbs/assets/theme.css">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("bw_theme_id") || "default";
+        var s = localStorage.getItem("bw_color_scheme") || (t === "retro-bbs" ? "amber-crt" : "auto");
+        if (t === "default" && s === "auto") {
+          s = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme-id", t);
+        document.documentElement.setAttribute("data-color-scheme", s);
+      } catch (_) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="bw-site-header">
+    <div class="bw-wrap">
+      <div class="bw-header-top">
+        <a class="bw-brand" href="index.html">
+          <span class="bw-brand-mark" aria-hidden="true">BW</span>
+          <span>
+            Boardwright Community
+            <span class="bw-brand-sub">Classic High-Density Bulletin Board Prototype</span>
+          </span>
+        </a>
+        <div class="bw-utility-bar">
+          <div class="bw-theme-picker" data-bw-theme-picker>
+            <label for="bw-theme-sel">Theme</label>
+            <select id="bw-theme-sel" data-bw-theme-select>
+              <option value="default">Boardwright Classic</option>
+              <option value="retro-bbs">Retro BBS</option>
+            </select>
+            <select aria-label="Color Scheme" data-bw-scheme-select>
+              <option value="auto">Auto (System)</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+          <a class="bw-btn bw-btn--sm" href="#messages">PMs <span id="bw-nav-pms" class="bw-nav-badge">1</span></a>
+          <a class="bw-btn bw-btn--sm" href="#notifications">Alerts <span id="bw-nav-notifs" class="bw-nav-badge">2</span></a>
+          <span class="bw-user-pill">ada_l <span class="bw-badge bw-badge--admin">Admin</span></span>
+        </div>
+      </div>
+    </div>
+    <nav class="bw-nav-bar" aria-label="Primary">
+      <div class="bw-wrap bw-nav-inner">
+        <ul class="bw-nav-links">
+          <li><a class="is-active" href="index.html">Boards</a></li>
+          <li><a href="board.html">Unread <span id="bw-nav-unread" class="bw-nav-badge">3</span></a></li>
+          <li><a href="topic.html">Recent</a></li>
+          <li><a href="#search">Search</a></li>
+          <li><a href="#members">Members</a></li>
+          <li><a href="#mod">Mod <span class="bw-nav-badge bw-nav-badge--warn">2</span></a></li>
+          <li><a href="#admin">Admin</a></li>
+        </ul>
+        <form class="bw-quick-search" action="board.html" method="get">
+          <input type="search" name="q" placeholder="Search topic..." aria-label="Search topic">
+          <button class="bw-btn bw-btn--sm" type="submit">Go</button>
+        </form>
+      </div>
+    </nav>
+  </header>
+
+  <main class="bw-main">
+    <div class="bw-wrap">
+      <nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+        <a href="index.html">Boardwright Community</a>
+        <span aria-hidden="true">›</span>
+        <a href="index.html#cat-2">Tech &amp; Retro Corner</a>
+        <span aria-hidden="true">›</span>
+        <a href="board.html">Retro Hardware &amp; BBS Corner</a>
+        <span aria-hidden="true">›</span>
+        <span>Building Crisp Amber CRT &amp; Green Phosphor Palettes</span>
+      </nav>
+
+      <!-- Topic Header -->
+      <section class="bw-panel bw-topic-header">
+        <h1>
+          <span class="bw-prefix bw-prefix--guide">[Guide]</span>
+          Building Crisp Amber CRT &amp; Green Phosphor Palettes
+        </h1>
+        <div class="bw-toolbar" style="margin-bottom: 0;">
+          <div class="bw-toolbar-group">
+            <span class="bw-badge bw-badge--mod">Sticky</span>
+            <span class="bw-badge bw-badge--member">Poll</span>
+            <span style="font-size: 0.84rem; color: var(--bw-text-muted);">Started by <a href="#user-ada">ada_l</a> · Dec 1, 2026 · 4,820 views</span>
+          </div>
+          <div class="bw-toolbar-group">
+            <select class="bw-select" aria-label="Topic Watch Status">
+              <option value="notify">Watch: Notify on Reply</option>
+              <option value="normal">Watch: Normal</option>
+              <option value="ignore">Ignore / Mute Topic</option>
+            </select>
+            <select class="bw-select" aria-label="Mod Tools">
+              <option value="">Mod Tools...</option>
+              <option value="lock">Lock Topic</option>
+              <option value="unsticky">Unsticky</option>
+              <option value="move">Move Topic</option>
+              <option value="merge">Merge Topic</option>
+              <option value="reply_ban">Manage Topic Reply Bans</option>
+            </select>
+            <a class="bw-btn bw-btn--primary" href="#quick-reply">Reply</a>
+          </div>
+        </div>
+      </section>
+
+      <!-- Poll Card -->
+      <section id="bw-poll-42" class="bw-panel bw-poll-card" aria-labelledby="poll-q">
+        <p id="poll-q" class="bw-poll-question">Poll: Which Retro BBS phosphor scheme do you prefer for long reading sessions?</p>
+        <div class="bw-poll-choice">
+          <div class="bw-poll-row">
+            <label><input type="radio" name="poll_vote" value="1" checked> Amber CRT (P3 Phosphor)</label>
+            <span><strong>48 votes (54%)</strong></span>
+          </div>
+          <div class="bw-poll-track"><div class="bw-poll-fill" style="width: 54%;"></div></div>
+        </div>
+        <div class="bw-poll-choice">
+          <div class="bw-poll-row">
+            <label><input type="radio" name="poll_vote" value="2"> Green Phosphor (P1 Terminal)</label>
+            <span><strong>27 votes (30%)</strong></span>
+          </div>
+          <div class="bw-poll-track"><div class="bw-poll-fill" style="width: 30%;"></div></div>
+        </div>
+        <div class="bw-poll-choice">
+          <div class="bw-poll-row">
+            <label><input type="radio" name="poll_vote" value="3"> Classic DOS ANSI-16 / Paper Terminal</label>
+            <span><strong>14 votes (16%)</strong></span>
+          </div>
+          <div class="bw-poll-track"><div class="bw-poll-fill" style="width: 16%;"></div></div>
+        </div>
+        <div class="bw-toolbar" style="margin: 10px 0 0;">
+          <span style="font-size: 0.82rem; color: var(--bw-text-muted);">89 total voters · Vote changes allowed</span>
+          <button class="bw-btn bw-btn--sm" type="button">Change Vote</button>
+        </div>
+      </section>
+
+      <!-- Top Pagination -->
+      <div class="bw-toolbar">
+        <nav class="bw-pagination" aria-label="Pagination">
+          <span class="bw-page-link is-current" aria-current="page">1</span>
+          <a class="bw-page-link" href="#p2">2</a>
+          <a class="bw-page-link" href="#p3">3</a>
+          <span>…</span>
+          <a class="bw-page-link" href="#p12">12</a>
+          <a class="bw-page-link" href="#p2">Next »</a>
+        </nav>
+        <span style="font-size: 0.83rem; color: var(--bw-text-muted);">Posts 1–4 of 232</span>
+      </div>
+
+      <!-- Post Stream -->
+      <div id="bw-post-list" class="bw-post-list">
+
+        <!-- Post 1: Opening Post with Quote, Code, Spoiler, Lightbox Attachments -->
+        <article id="post-1" class="bw-post">
+          <div class="bw-post-mobile-bar">
+            <div class="bw-post-mobile-user">
+              <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%231d5fb8'/%3E%3Ctext x='32' y='40' font-size='26' text-anchor='middle' fill='%23fff' font-family='monospace'%3EAL%3C/text%3E%3C/svg%3E" alt="ada_l avatar">
+              <div>
+                <a class="bw-author-name" href="#user-ada">ada_l</a>
+                <span class="bw-badge bw-badge--admin">Admin</span>
+              </div>
+            </div>
+            <a href="#post-1">#1 · Dec 1, 2026</a>
+          </div>
+
+          <div class="bw-post-grid">
+            <aside class="bw-post-author">
+              <a class="bw-author-name" href="#user-ada">ada_l</a>
+              <span class="bw-badge bw-badge--admin">Administrator</span>
+              <span style="color: var(--bw-text-secondary);">System Architect</span>
+              <img class="bw-author-avatar" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect width='96' height='96' fill='%231d5fb8'/%3E%3Ctext x='48' y='58' font-size='36' text-anchor='middle' fill='%23fff' font-family='monospace'%3EAL%3C/text%3E%3C/svg%3E" alt="ada_l avatar">
+              <div class="bw-author-meta">
+                <div><span class="bw-online-dot" aria-hidden="true"></span>Online</div>
+                <div>Posts: 1,420</div>
+                <div>Joined: Jan 2024</div>
+              </div>
+            </aside>
+
+            <div class="bw-post-main">
+              <header class="bw-post-header">
+                <div>
+                  <a href="#post-1"><strong>#1</strong></a> · <time datetime="2026-12-01T14:00:00Z">Dec 1, 2026 at 14:00 UTC</time>
+                </div>
+                <div>IP: 203.0.113.42 (Staff)</div>
+              </header>
+
+              <div class="bw-post-body">
+                <p>When designing multi-theme support for Boardwright, keeping every color inside semantic <code>--bw-*</code> custom properties lets both classic SMF-style themes and CRT terminal themes share the exact same accessible markup.</p>
+
+                <blockquote class="bw-quote" data-quote-author="retro_sysop" data-quote-post-id="90">
+                  <header class="bw-quote-header">Quote from <a href="#post-4">retro_sysop</a> on Nov 29, 2026:</header>
+                  <div class="bw-quote-body">
+                    <blockquote class="bw-quote" data-quote-author="k_thompson">
+                      <header class="bw-quote-header">Quote from k_thompson:</header>
+                      <div class="bw-quote-body">Pure #000 backgrounds with neon #ffaa00 can cause eye strain unless contrast is balanced.</div>
+                    </blockquote>
+                    Agreed — warming the backdrop slightly to #0a0702 keeps authentic amber CRT feel while preserving WCAG AA contrast.
+                  </div>
+                </blockquote>
+
+                <div class="bw-code-block" data-lang="rust">
+                  <div class="bw-code-header">
+                    <span>rust</span>
+                    <button class="bw-btn bw-btn--sm" type="button" data-bw-copy-code>Copy</button>
+                  </div>
+                  <pre class="bw-code"><code>pub fn resolve_theme_scheme(theme: &amp;ThemeManifest, user_choice: Option&lt;&amp;str&gt;) -&gt; &amp;str {
+    user_choice
+        .filter(|s| theme.color_schemes.iter().any(|c| c == *s))
+        .unwrap_or(&amp;theme.default_color_scheme)
+}</code></pre>
+                </div>
+
+                <details class="bw-spoiler" data-bw-spoiler>
+                  <summary>Spoiler: Theme.toml Palette Reference Values</summary>
+                  <div class="bw-spoiler-body">
+                    Amber CRT uses <code>#ffb000</code> foreground on <code>#120d04</code> surface; Green Phosphor uses <code>#33ff66</code> on <code>#07130a</code>.
+                  </div>
+                </details>
+              </div>
+
+              <!-- Attachments (Lightbox + Archive file) -->
+              <section class="bw-attachments" aria-label="Attachments">
+                <h3 class="bw-attachments-title">Attachments (3)</h3>
+                <div class="bw-attach-grid">
+                  <button
+                    class="bw-attach-thumb"
+                    type="button"
+                    data-bw-lightbox
+                    data-caption="amber-crt-contrast-chart.svg (640x360)"
+                    data-full-src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='360'%3E%3Crect width='640' height='360' fill='%23120d04'/%3E%3Crect x='24' y='24' width='592' height='312' fill='none' stroke='%23ffb000' stroke-width='3'/%3E%3Ctext x='320' y='175' font-size='28' text-anchor='middle' fill='%23ffb000' font-family='monospace'%3EAMBER CRT P3 SPECTRUM%3C/text%3E%3Ctext x='320' y='215' font-size='16' text-anchor='middle' fill='%23ffd26a' font-family='monospace'%3EContrast Ratio: 9.8:1 (WCAG AAA)%3C/text%3E%3C/svg%3E">
+                    <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Crect width='320' height='180' fill='%23120d04'/%3E%3Crect x='12' y='12' width='296' height='156' fill='none' stroke='%23ffb000' stroke-width='2'/%3E%3Ctext x='160' y='96' font-size='15' text-anchor='middle' fill='%23ffb000' font-family='monospace'%3EAMBER CRT P3%3C/text%3E%3C/svg%3E" alt="Amber CRT chart thumbnail">
+                    <span>amber-crt-chart.png (42 KB)</span>
+                  </button>
+
+                  <button
+                    class="bw-attach-thumb"
+                    type="button"
+                    data-bw-lightbox
+                    data-caption="green-phosphor-terminal.svg (640x360)"
+                    data-full-src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='640' height='360'%3E%3Crect width='640' height='360' fill='%2307130a'/%3E%3Crect x='24' y='24' width='592' height='312' fill='none' stroke='%2333ff66' stroke-width='3'/%3E%3Ctext x='320' y='175' font-size='28' text-anchor='middle' fill='%2333ff66' font-family='monospace'%3EGREEN PHOSPHOR P1 TERMINAL%3C/text%3E%3Ctext x='320' y='215' font-size='16' text-anchor='middle' fill='%238dffaa' font-family='monospace'%3ECP437 + ASCII Icon Macros%3C/text%3E%3C/svg%3E">
+                    <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='320' height='180'%3E%3Crect width='320' height='180' fill='%2307130a'/%3E%3Crect x='12' y='12' width='296' height='156' fill='none' stroke='%2333ff66' stroke-width='2'/%3E%3Ctext x='160' y='96' font-size='15' text-anchor='middle' fill='%2333ff66' font-family='monospace'%3EGREEN P1 CRT%3C/text%3E%3C/svg%3E" alt="Green phosphor chart thumbnail">
+                    <span>green-phosphor.png (38 KB)</span>
+                  </button>
+
+                  <a class="bw-attach-file" href="#download-zip">
+                    <span class="bw-icon-svg" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></span>
+                    <span class="bw-icon-ascii">[FILE]</span>
+                    <span>retro-palettes-v1.zip (18 KB · 64 downloads)</span>
+                  </a>
+                </div>
+              </section>
+
+              <div class="bw-signature">
+                Clean-room Rust · Honest pagination · Zero external telemetry
+              </div>
+
+              <footer class="bw-post-actions">
+                <div class="bw-toolbar-group">
+                  <button class="bw-btn bw-btn--sm" type="button" data-bw-quote data-quote-author="ada_l" data-post-id="1">Quote</button>
+                  <button class="bw-btn bw-btn--sm" type="button" data-bw-multiquote data-post-id="1">+ Multi-Quote</button>
+                  <button class="bw-btn bw-btn--sm" type="button">Bookmark</button>
+                </div>
+                <div class="bw-toolbar-group">
+                  <button class="bw-btn bw-btn--sm" type="button">Edit</button>
+                  <button class="bw-btn bw-btn--sm" type="button">Report</button>
+                </div>
+              </footer>
+            </div>
+          </div>
+        </article>
+
+        <!-- Post 2: Unread post + Edit history notice -->
+        <article id="post-2" class="bw-post is-unread">
+          <div class="bw-post-mobile-bar">
+            <div class="bw-post-mobile-user">
+              <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%230e7490'/%3E%3Ctext x='32' y='40' font-size='26' text-anchor='middle' fill='%23fff' font-family='monospace'%3EKT%3C/text%3E%3C/svg%3E" alt="k_thompson avatar">
+              <div>
+                <a class="bw-author-name" href="#user-kt">k_thompson</a>
+                <span class="bw-badge bw-badge--new">New</span>
+              </div>
+            </div>
+            <a href="#post-2">#2 · 38m ago</a>
+          </div>
+
+          <div class="bw-post-grid">
+            <aside class="bw-post-author">
+              <a class="bw-author-name" href="#user-kt">k_thompson</a>
+              <span class="bw-badge bw-badge--member">Veteran Member</span>
+              <img class="bw-author-avatar" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect width='96' height='96' fill='%230e7490'/%3E%3Ctext x='48' y='58' font-size='36' text-anchor='middle' fill='%23fff' font-family='monospace'%3EKT%3C/text%3E%3C/svg%3E" alt="k_thompson avatar">
+              <div class="bw-author-meta">
+                <div>Posts: 618</div>
+                <div>Joined: Mar 2024</div>
+              </div>
+            </aside>
+
+            <div class="bw-post-main">
+              <header class="bw-post-header">
+                <div>
+                  <a href="#post-2"><strong>#2</strong></a> · <time datetime="2026-12-05T12:45:00Z">Today, 38m ago</time>
+                  <span class="bw-badge bw-badge--new">New</span>
+                </div>
+                <div><a href="#revisions">History (2)</a></div>
+              </header>
+
+              <div class="bw-post-body">
+                <p>Tested the <strong>Paper Terminal</strong> color scheme on a sunlit laptop screen — super legible! Swapping SVG icons out for <code>[NEW]</code> and <code>[PIN]</code> via <code>macros/icons.html</code> makes the Retro BBS theme feel completely authentic without breaking HTMX targets.</p>
+              </div>
+
+              <div class="bw-edit-footer">
+                Last edited by k_thompson 12m ago — Typo fix · <a href="#revisions">View Revisions (2)</a>
+              </div>
+
+              <footer class="bw-post-actions">
+                <div class="bw-toolbar-group">
+                  <button class="bw-btn bw-btn--sm" type="button" data-bw-quote data-quote-author="k_thompson" data-post-id="2">Quote</button>
+                  <button class="bw-btn bw-btn--sm" type="button" data-bw-multiquote data-post-id="2">+ Multi-Quote</button>
+                  <button class="bw-btn bw-btn--sm" type="button">Bookmark</button>
+                </div>
+                <div class="bw-toolbar-group">
+                  <button class="bw-btn bw-btn--sm" type="button">Report</button>
+                </div>
+              </footer>
+            </div>
+          </div>
+        </article>
+
+        <!-- Post 3: Ignored User 1-Line Collapsible Stub -->
+        <article id="post-3" class="bw-post is-ignored-collapsed">
+          <div class="bw-ignored-stub">
+            <span>Post #3 by ignored user (<strong>m_hamilton</strong>) — collapsed per your Ignore preferences.</span>
+            <button class="bw-btn bw-btn--sm" type="button" data-bw-ignore-toggle>Reveal Post</button>
+          </div>
+
+          <div class="bw-post-mobile-bar">
+            <div class="bw-post-mobile-user">
+              <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%2364748b'/%3E%3Ctext x='32' y='40' font-size='26' text-anchor='middle' fill='%23fff' font-family='monospace'%3EMH%3C/text%3E%3C/svg%3E" alt="m_hamilton avatar">
+              <div><a class="bw-author-name" href="#user-mh">m_hamilton</a></div>
+            </div>
+            <a href="#post-3">#3 · 25m ago</a>
+          </div>
+
+          <div class="bw-post-grid">
+            <aside class="bw-post-author">
+              <a class="bw-author-name" href="#user-mh">m_hamilton</a>
+              <span class="bw-badge bw-badge--member">Member</span>
+              <img class="bw-author-avatar" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect width='96' height='96' fill='%2364748b'/%3E%3Ctext x='48' y='58' font-size='36' text-anchor='middle' fill='%23fff' font-family='monospace'%3EMH%3C/text%3E%3C/svg%3E" alt="m_hamilton avatar">
+              <div class="bw-author-meta">
+                <div>Posts: 84</div>
+                <div>Joined: Aug 2025</div>
+              </div>
+            </aside>
+            <div class="bw-post-main">
+              <header class="bw-post-header">
+                <div><a href="#post-3"><strong>#3</strong></a> · <time datetime="2026-12-05T13:00:00Z">Today, 25m ago</time></div>
+              </header>
+              <div class="bw-post-body">
+                <p>This post demonstrates how ignored users collapse to a clean 1-line stub that can be revealed on demand.</p>
+              </div>
+              <footer class="bw-post-actions">
+                <div class="bw-toolbar-group">
+                  <button class="bw-btn bw-btn--sm" type="button" data-bw-quote data-quote-author="m_hamilton" data-post-id="3">Quote</button>
+                </div>
+              </footer>
+            </div>
+          </div>
+        </article>
+
+        <!-- Post 4: Moderator Reply -->
+        <article id="post-4" class="bw-post is-unread">
+          <div class="bw-post-mobile-bar">
+            <div class="bw-post-mobile-user">
+              <img src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%23166534'/%3E%3Ctext x='32' y='40' font-size='26' text-anchor='middle' fill='%23fff' font-family='monospace'%3ERS%3C/text%3E%3C/svg%3E" alt="retro_sysop avatar">
+              <div>
+                <a class="bw-author-name" href="#user-sysop">retro_sysop</a>
+                <span class="bw-badge bw-badge--mod">Board Mod</span>
+              </div>
+            </div>
+            <a href="#post-4">#4 · 12m ago</a>
+          </div>
+
+          <div class="bw-post-grid">
+            <aside class="bw-post-author">
+              <a class="bw-author-name" href="#user-sysop">retro_sysop</a>
+              <span class="bw-badge bw-badge--mod">Board Moderator</span>
+              <img class="bw-author-avatar" src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Crect width='96' height='96' fill='%23166534'/%3E%3Ctext x='48' y='58' font-size='36' text-anchor='middle' fill='%23fff' font-family='monospace'%3ERS%3C/text%3E%3C/svg%3E" alt="retro_sysop avatar">
+              <div class="bw-author-meta">
+                <div><span class="bw-online-dot" aria-hidden="true"></span>Online</div>
+                <div>Posts: 912</div>
+                <div>Joined: Feb 2024</div>
+              </div>
+            </aside>
+
+            <div class="bw-post-main">
+              <header class="bw-post-header">
+                <div>
+                  <a href="#post-4"><strong>#4</strong></a> · <time datetime="2026-12-05T13:15:00Z">Today, 12m ago</time>
+                  <span class="bw-badge bw-badge--new">New</span>
+                </div>
+                <div>Permalink: <a href="#post-4">/posts/4</a></div>
+              </header>
+
+              <div class="bw-post-body">
+                <p>Also worth noting: admins can lock an individual sub-board like <em>ANSI Art</em> to <code>retro-bbs</code> while keeping the rest of the forum on <code>default</code>.</p>
+              </div>
+
+              <footer class="bw-post-actions">
+                <div class="bw-toolbar-group">
+                  <button class="bw-btn bw-btn--sm" type="button" data-bw-quote data-quote-author="retro_sysop" data-post-id="4">Quote</button>
+                  <button class="bw-btn bw-btn--sm" type="button" data-bw-multiquote data-post-id="4">+ Multi-Quote</button>
+                  <button class="bw-btn bw-btn--sm" type="button">Bookmark</button>
+                </div>
+                <div class="bw-toolbar-group">
+                  <button class="bw-btn bw-btn--sm" type="button">Split</button>
+                  <button class="bw-btn bw-btn--sm bw-btn--danger" type="button">Delete</button>
+                </div>
+              </footer>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- Bottom Pagination -->
+      <div class="bw-toolbar">
+        <nav class="bw-pagination" aria-label="Pagination">
+          <span class="bw-page-link is-current" aria-current="page">1</span>
+          <a class="bw-page-link" href="#p2">2</a>
+          <a class="bw-page-link" href="#p3">3</a>
+          <span>…</span>
+          <a class="bw-page-link" href="#p12">12</a>
+          <a class="bw-page-link" href="#p2">Next »</a>
+        </nav>
+        <a class="bw-btn bw-btn--sm" href="board.html">« Back to Board</a>
+      </div>
+
+      <!-- Quick Reply Composer -->
+      <section id="quick-reply" class="bw-panel" data-bw-composer aria-labelledby="qr-heading">
+        <div class="bw-panel-header">
+          <h2 id="qr-heading" class="bw-panel-title">Quick Reply</h2>
+          <div class="bw-toolbar-group">
+            <label for="qr-fmt" style="font-size: 0.82rem;">Format:</label>
+            <select id="qr-fmt" class="bw-select" data-bw-format-select>
+              <option value="markdown">Markdown (Default)</option>
+              <option value="smf_bbcode">SMF BBCode</option>
+            </select>
+          </div>
+        </div>
+        <div class="bw-composer-body">
+          <div class="bw-composer-bar">
+            <div class="bw-toolbar-group">
+              <button class="bw-btn bw-btn--sm" type="button"><strong>B</strong></button>
+              <button class="bw-btn bw-btn--sm" type="button"><em>I</em></button>
+              <button class="bw-btn bw-btn--sm" type="button">Code</button>
+              <button class="bw-btn bw-btn--sm" type="button">Quote</button>
+              <button class="bw-btn bw-btn--sm" type="button">Attach</button>
+              <button class="bw-btn bw-btn--sm" type="button" data-bw-insert-quotes>
+                Insert Multi-Quotes <span class="bw-nav-badge" data-bw-multiquote-count hidden>0</span>
+              </button>
+            </div>
+            <span style="font-size: 0.78rem; color: var(--bw-text-muted);">Tip: Paste images directly from clipboard · Draft saved</span>
+          </div>
+          <textarea class="bw-composer-textarea" data-bw-composer-input placeholder="Write your reply here (click Quote or + Multi-Quote on any post above to test)..."></textarea>
+          <div class="bw-composer-foot">
+            <div class="bw-toolbar-group">
+              <button class="bw-btn bw-btn--sm" type="button">Preview</button>
+              <button class="bw-btn bw-btn--sm" type="button">Save Draft</button>
+              <a class="bw-btn bw-btn--sm" href="#full-composer">Full Composer</a>
+            </div>
+            <button class="bw-btn bw-btn--primary" type="button">Post Reply</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Lightbox Modal -->
+  <div id="bw-lightbox" class="bw-lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Image Attachment Lightbox">
+    <div class="bw-lightbox-dialog">
+      <img class="bw-lightbox-img" src="" alt="">
+      <div class="bw-lightbox-bar">
+        <span data-bw-lightbox-caption></span>
+        <div class="bw-toolbar-group">
+          <button class="bw-btn bw-btn--sm" type="button" data-bw-lightbox-prev>« Prev</button>
+          <button class="bw-btn bw-btn--sm" type="button" data-bw-lightbox-next>Next »</button>
+          <button class="bw-btn bw-btn--sm" type="button" data-bw-lightbox-close>Close (Esc)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="bw-site-footer">
+    <div class="bw-wrap">
+      Powered by <strong>Boardwright</strong> · Classic High-Density Forum · <a href="index.html">Boards</a> · <a href="board.html">Topic List</a> · <a href="topic.html">Topic View</a>
+    </div>
+  </footer>
+
+  <script src="../themes/default/assets/app.js"></script>
+</body>
+</html>

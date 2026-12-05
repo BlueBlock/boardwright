@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en" data-theme-id="default" data-color-scheme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Boardwright Community — Board Index (Prototype)</title>
+  <link rel="stylesheet" href="../themes/default/assets/theme.css">
+  <link rel="stylesheet" href="../themes/retro-bbs/assets/theme.css">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("bw_theme_id") || "default";
+        var s = localStorage.getItem("bw_color_scheme") || (t === "retro-bbs" ? "amber-crt" : "auto");
+        if (t === "default" && s === "auto") {
+          s = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        document.documentElement.setAttribute("data-theme-id", t);
+        document.documentElement.setAttribute("data-color-scheme", s);
+      } catch (_) {}
+    })();
+  </script>
+</head>
+<body>
+  <header class="bw-site-header">
+    <div class="bw-wrap">
+      <div class="bw-header-top">
+        <a class="bw-brand" href="index.html">
+          <span class="bw-brand-mark" aria-hidden="true">BW</span>
+          <span>
+            Boardwright Community
+            <span class="bw-brand-sub">Classic High-Density Bulletin Board Prototype</span>
+          </span>
+        </a>
+        <div class="bw-utility-bar">
+          <div class="bw-theme-picker" data-bw-theme-picker>
+            <label for="bw-theme-sel">Theme</label>
+            <select id="bw-theme-sel" data-bw-theme-select>
+              <option value="default">Boardwright Classic</option>
+              <option value="retro-bbs">Retro BBS</option>
+            </select>
+            <select aria-label="Color Scheme" data-bw-scheme-select>
+              <option value="auto">Auto (System)</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+          <a class="bw-btn bw-btn--sm" href="#messages">PMs <span id="bw-nav-pms" class="bw-nav-badge">1</span></a>
+          <a class="bw-btn bw-btn--sm" href="#notifications">Alerts <span id="bw-nav-notifs" class="bw-nav-badge">2</span></a>
+          <span class="bw-user-pill">ada_l <span class="bw-badge bw-badge--admin">Admin</span></span>
+        </div>
+      </div>
+    </div>
+    <nav class="bw-nav-bar" aria-label="Primary">
+      <div class="bw-wrap bw-nav-inner">
+        <ul class="bw-nav-links">
+          <li><a class="is-active" href="index.html">Boards</a></li>
+          <li><a href="board.html">Unread <span id="bw-nav-unread" class="bw-nav-badge">3</span></a></li>
+          <li><a href="topic.html">Recent</a></li>
+          <li><a href="board.html#search">Search</a></li>
+          <li><a href="#members">Members</a></li>
+          <li><a href="#mod">Mod <span class="bw-nav-badge bw-nav-badge--warn">2</span></a></li>
+          <li><a href="#admin">Admin</a></li>
+        </ul>
+        <form class="bw-quick-search" action="board.html" method="get">
+          <input type="search" name="q" placeholder="Search forum..." aria-label="Search forum">
+          <button class="bw-btn bw-btn--sm" type="submit">Go</button>
+        </form>
+      </div>
+    </nav>
+  </header>
+
+  <main class="bw-main">
+    <div class="bw-wrap">
+      <nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+        <a href="index.html">Boardwright Community</a>
+        <span aria-hidden="true">›</span>
+        <span>Board Index</span>
+      </nav>
+
+      <div id="bw-flash" class="bw-flash">
+        <div class="bw-alert bw-alert--info">
+          <strong>Prototype Tip:</strong> Use the <strong>Theme</strong> selector in the top-right to switch live between <em>Boardwright Classic (Light/Dark)</em> and <em>Retro BBS (Amber CRT / Green Phosphor / DOS ANSI-16 / Paper Terminal)</em>.
+        </div>
+      </div>
+
+      <div class="bw-toolbar">
+        <div class="bw-toolbar-group">
+          <a class="bw-btn bw-btn--sm" href="board.html">Unread Posts (3)</a>
+          <a class="bw-btn bw-btn--sm" href="board.html">Unread Replies (1)</a>
+        </div>
+        <div class="bw-toolbar-group">
+          <button class="bw-btn bw-btn--sm" type="button">Mark All Read</button>
+        </div>
+      </div>
+
+      <!-- Category 1 -->
+      <section class="bw-panel" aria-labelledby="cat-1">
+        <div class="bw-panel-header">
+          <h2 id="cat-1" class="bw-panel-title">Community &amp; Core</h2>
+          <button class="bw-collapse-btn" type="button" data-bw-collapse-toggle aria-expanded="true" aria-label="Toggle category">[-]</button>
+        </div>
+        <div class="bw-panel-body">
+          <table class="bw-table">
+            <thead>
+              <tr>
+                <th class="bw-col-icon"><span class="bw-sr-only">Status</span></th>
+                <th>Board</th>
+                <th class="bw-col-stats">Topics / Posts</th>
+                <th class="bw-col-lastpost">Last Post</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="is-unread">
+                <td class="bw-col-icon">
+                  <span class="bw-icon-svg" aria-label="Unread posts">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color: var(--bw-accent)"><circle cx="12" cy="12" r="8"/></svg>
+                  </span>
+                  <span class="bw-icon-ascii" aria-label="Unread posts">[NEW]</span>
+                </td>
+                <td>
+                  <a class="bw-board-name" href="board.html">Announcements &amp; Releases</a>
+                  <span class="bw-badge bw-badge--new">New</span>
+                  <p class="bw-board-desc">Release notes, maintenance windows, and community policy updates.</p>
+                </td>
+                <td class="bw-col-stats">142 Topics<br>1,890 Posts</td>
+                <td class="bw-col-lastpost">
+                  <a class="bw-lastpost-title" href="topic.html">v0.1 Architecture &amp; Multi-Theme Contract</a>
+                  by <a href="#user-ada">ada_l</a> · <time datetime="2026-12-05T13:10:00Z">18m ago</time>
+                </td>
+              </tr>
+              <tr>
+                <td class="bw-col-icon">
+                  <span class="bw-icon-svg" aria-label="No unread posts">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--bw-text-muted)"><circle cx="12" cy="12" r="7"/></svg>
+                  </span>
+                  <span class="bw-icon-ascii" aria-label="No unread posts">[ - ]</span>
+                </td>
+                <td>
+                  <a class="bw-board-name" href="board.html">General Discussion</a>
+                  <p class="bw-board-desc">Everyday community chat, introductions, and off-topic threads.</p>
+                  <div class="bw-subboards">
+                    <a class="bw-subboard-pill" href="board.html"><span class="bw-dot-unread" aria-hidden="true"></span> Introductions</a>
+                    <a class="bw-subboard-pill" href="board.html">Feedback &amp; Ideas</a>
+                  </div>
+                </td>
+                <td class="bw-col-stats">3,410 Topics<br>64,215 Posts</td>
+                <td class="bw-col-lastpost">
+                  <a class="bw-lastpost-title" href="topic.html">Weekend Coffee &amp; Desk Setups</a>
+                  by <a href="#user-kt">k_thompson</a> · <time datetime="2026-12-05T11:40:00Z">2h ago</time>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Category 2 -->
+      <section class="bw-panel" aria-labelledby="cat-2">
+        <div class="bw-panel-header">
+          <h2 id="cat-2" class="bw-panel-title">Tech &amp; Retro Corner</h2>
+          <button class="bw-collapse-btn" type="button" data-bw-collapse-toggle aria-expanded="true" aria-label="Toggle category">[-]</button>
+        </div>
+        <div class="bw-panel-body">
+          <table class="bw-table">
+            <thead>
+              <tr>
+                <th class="bw-col-icon"><span class="bw-sr-only">Status</span></th>
+                <th>Board</th>
+                <th class="bw-col-stats">Topics / Posts</th>
+                <th class="bw-col-lastpost">Last Post</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="is-unread">
+                <td class="bw-col-icon">
+                  <span class="bw-icon-svg" aria-label="Unread posts">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" style="color: var(--bw-accent)"><circle cx="12" cy="12" r="8"/></svg>
+                  </span>
+                  <span class="bw-icon-ascii" aria-label="Unread posts">[NEW]</span>
+                </td>
+                <td>
+                  <a class="bw-board-name" href="board.html">Retro Hardware &amp; BBS Corner</a>
+                  <span class="bw-badge bw-badge--new">New</span>
+                  <p class="bw-board-desc">Classic terminals, ANSI art, CRT monitors, and serial modems. Moderators: <a href="#user-sysop">retro_sysop</a></p>
+                  <div class="bw-subboards">
+                    <a class="bw-subboard-pill" href="board.html"><span class="bw-dot-unread" aria-hidden="true"></span> Terminal Emulators &amp; ANSI</a>
+                    <a class="bw-subboard-pill" href="board.html">Hardware Restoration</a>
+                  </div>
+                </td>
+                <td class="bw-col-stats">874 Topics<br>19,430 Posts</td>
+                <td class="bw-col-lastpost">
+                  <a class="bw-lastpost-title" href="topic.html">[Guide] Building Crisp Amber CRT Palettes</a>
+                  by <a href="#user-sysop">retro_sysop</a> · <time datetime="2026-12-05T13:15:00Z">12m ago</time>
+                </td>
+              </tr>
+              <tr>
+                <td class="bw-col-icon">
+                  <span class="bw-icon-svg" aria-label="No unread posts">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--bw-text-muted)"><circle cx="12" cy="12" r="7"/></svg>
+                  </span>
+                  <span class="bw-icon-ascii" aria-label="No unread posts">[ - ]</span>
+                </td>
+                <td>
+                  <a class="bw-board-name" href="board.html">Self-Hosting &amp; PostgreSQL Ops</a>
+                  <p class="bw-board-desc">Reverse proxies, Cloudflare/WAF hardening, backups, and FTS tuning.</p>
+                </td>
+                <td class="bw-col-stats">512 Topics<br>7,904 Posts</td>
+                <td class="bw-col-lastpost">
+                  <a class="bw-lastpost-title" href="topic.html">Nginx X-Accel-Redirect Benchmarks</a>
+                  by <a href="#user-ada">ada_l</a> · <time datetime="2026-12-04T20:05:00Z">Yesterday</time>
+                </td>
+              </tr>
+              <tr>
+                <td class="bw-col-icon">
+                  <span class="bw-icon-svg" aria-label="Redirect board">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--bw-info)"><path d="M14 3h7v7m0-7L10 14M5 10v9h9"/></svg>
+                  </span>
+                  <span class="bw-icon-ascii" aria-label="Redirect board">[&gt;&gt;]</span>
+                </td>
+                <td>
+                  <a class="bw-board-name" href="board.html">Plugin &amp; Theme Registry Docs</a>
+                  <p class="bw-board-desc">External documentation link for theme authors and sandboxed WASM plugin builders.</p>
+                </td>
+                <td class="bw-col-stats">1,204 Clicks</td>
+                <td class="bw-col-lastpost"><em>Redirect link</em></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Plugin Slot: board_index_panel (bw-activity preview) -->
+      <section class="bw-panel" aria-labelledby="bw-activity-heading">
+        <div class="bw-panel-header">
+          <h2 id="bw-activity-heading" class="bw-panel-title">Community Activity (14 Days)</h2>
+          <a class="bw-btn bw-btn--sm" href="#activity">Full Stats</a>
+        </div>
+        <div class="bw-activity-row">
+          <div>
+            <strong>184 posts</strong> and <strong>21 new topics</strong> in the last 24h · <strong>47 active members</strong> today
+          </div>
+          <svg class="bw-sparkline" viewBox="0 0 220 36" fill="none" aria-label="14-day posting activity sparkline">
+            <polyline stroke="currentColor" stroke-width="2" points="4,28 20,24 36,26 52,18 68,21 84,12 100,15 116,9 132,14 148,11 164,6 180,10 196,8 214,4" />
+          </svg>
+        </div>
+      </section>
+
+      <!-- Info Center -->
+      <section class="bw-panel" aria-labelledby="info-center-heading">
+        <div class="bw-panel-header">
+          <h2 id="info-center-heading" class="bw-panel-title">Info Center</h2>
+        </div>
+        <div class="bw-info-grid">
+          <div class="bw-info-box">
+            <h3>Forum Statistics</h3>
+            <div>93,439 Posts in 4,938 Topics by 984 Members</div>
+            <div>Newest Member: <a href="#user-guest">linus_d</a></div>
+          </div>
+          <div class="bw-info-box">
+            <h3>Users Online (Last 15m)</h3>
+            <div>12 Members, 0 Guests (Private-safe stats)</div>
+            <div>
+              <a href="#user-ada">ada_l</a>,
+              <a href="#user-sysop">retro_sysop</a>,
+              <a href="#user-kt">k_thompson</a>,
+              <a href="#user-mh">m_hamilton</a>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="bw-site-footer">
+    <div class="bw-wrap">
+      Powered by <strong>Boardwright</strong> · Classic High-Density Forum · <a href="index.html">Boards</a> · <a href="board.html">Topic List</a> · <a href="topic.html">Topic View</a>
+    </div>
+  </footer>
+
+  <script src="../themes/default/assets/app.js"></script>
+</body>
+</html>

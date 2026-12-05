@@ -1,0 +1,49 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Settings &rsaquo; Profile</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/settings/profile') }}">Profile</a>
+    <a class="bw-btn" href="{{ url_for('/settings/account') }}">Account &amp; Security</a>
+    <a class="bw-btn" href="{{ url_for('/settings/preferences') }}">Preferences</a>
+    <a class="bw-btn" href="{{ url_for('/settings/sessions') }}">Sessions</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px;">
+  <form method="post" action="{{ url_for('/settings/profile') }}" style="display: grid; gap: 12px; max-width: 640px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Display Name <input type="text" name="display_name" required value="{{ display_name }}" style="width: 100%; padding: 8px;"></label>
+    <label>Custom Title <input type="text" name="custom_title" value="{{ custom_title }}" style="width: 100%; padding: 8px;"></label>
+    <label>Avatar URL <input type="url" name="avatar_url" value="{{ avatar_url | default('') }}" style="width: 100%; padding: 8px;"></label>
+    <label>
+      Signature Format
+      <select name="signature_format">
+        <option value="markdown"{% if signature_format == 'markdown' %} selected{% endif %}>Markdown</option>
+        <option value="smf_bbcode"{% if signature_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
+      </select>
+    </label>
+    <label>Signature <textarea name="signature_raw" rows="4" style="width: 100%; padding: 8px;">{{ signature_raw }}</textarea></label>
+
+    {% for cf in custom_fields -%}
+    <label>
+      {{ cf.name }}{% if cf.description %} <small>({{ cf.description }})</small>{% endif %}
+      {% if cf.field_type == 'textarea' -%}
+        <textarea name="cf_{{ cf.field_id }}" rows="3" style="width: 100%; padding: 8px;">{{ cf.value }}</textarea>
+      {% else -%}
+        <input type="text" name="cf_{{ cf.field_id }}" value="{{ cf.value }}" style="width: 100%; padding: 8px;">
+      {% endif -%}
+    </label>
+    {% endfor -%}
+
+    <div><button class="bw-btn bw-btn--primary" type="submit">Save Profile</button></div>
+  </form>
+</section>
+{% endblock %}

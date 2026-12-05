@@ -1,0 +1,59 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Private Messages</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px;">
+  <div class="bw-toolbar">
+    <div class="bw-toolbar-group">
+      <a class="bw-btn{% if folder == 'inbox' %} bw-btn--primary{% endif %}" href="{{ url_for('/messages') }}">Inbox</a>
+      <a class="bw-btn{% if folder == 'sent' %} bw-btn--primary{% endif %}" href="{{ url_for('/messages?folder=sent') }}">Sent</a>
+      <a class="bw-btn{% if folder == 'archived' %} bw-btn--primary{% endif %}" href="{{ url_for('/messages?folder=archived') }}">Archived</a>
+      {% for l in labels -%}
+      <a class="bw-btn{% if active_label_id == l.id %} bw-btn--primary{% endif %}" href="{{ l.url }}">{{ l.name }}</a>
+      {% endfor -%}
+    </div>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/messages/new') }}">+ New Message</a>
+  </div>
+
+  <table class="bw-table" style="margin-top: 12px;">
+    <thead>
+      <tr>
+        <th>Subject</th>
+        <th>Participants</th>
+        <th>Messages</th>
+        <th>Last Activity</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% if conversations | length == 0 -%}
+      <tr><td colspan="4" style="padding: 16px;">No conversations in this folder.</td></tr>
+      {% else -%}
+        {% for c in conversations -%}
+        <tr class="{% if c.unread %}is-unread{% endif %}">
+          <td>
+            {% if c.unread %}{{ ui.badge("New", "new") }} {% endif %}
+            <a class="bw-board-name" href="{{ c.url }}">{{ c.subject }}</a>
+            {% if c.last_snippet %}<p class="bw-board-desc">{{ c.last_sender_name }}: {{ c.last_snippet }}</p>{% endif %}
+          </td>
+          <td>{{ c.participants }}</td>
+          <td>{{ c.message_count }}</td>
+          <td>{{ c.last_message_label }}</td>
+        </tr>
+        {% endfor -%}
+      {% endif -%}
+    </tbody>
+  </table>
+
+  <form method="post" action="{{ url_for('/messages/labels') }}" style="margin-top: 16px; display: flex; gap: 8px; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="name" placeholder="New label name..." required style="padding: 6px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Create Label</button>
+  </form>
+</section>
+{% endblock %}
