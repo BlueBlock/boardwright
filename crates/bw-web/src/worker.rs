@@ -4,12 +4,14 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use bw_core::types::UserId;
+use bw_core::types::{PostId, UserId};
 use bw_db::jobs::{JobRecord, JobsRepo};
+use bw_db::v14::AutoLockRepo;
 use bw_plugins::activity::ActivityRepo;
 
 use crate::ecosystem_handlers::deliver_ap_activity;
 use crate::mailer::SmtpMailer;
+use crate::search_backend::sync_post_to_meilisearch;
 use crate::state::AppState;
 use crate::wave2_handlers::build_user_data_export_zip;
 use crate::webhooks::{WEBHOOK_RETRY_DELAYS_SECS, dispatch_webhook_delivery};
@@ -32,9 +34,10 @@ pub async fn run_job_worker_loop(state: AppState) {
         }
 
         tick_count = tick_count.wrapping_add(1);
-        // Every ~60s reap stale locks; every ~1h refresh activity rollup & prune expired tokens.
+        // Every ~60s reap stale locks & enforce scheduled topic auto-locks; every ~1h refresh rollups.
         if tick_count % 30 == 0 {
             let _ = JobsRepo::reap_stale_locks(&state.pool, 300).await;
+            let _ = AutoLockRepo::lock_due_topics(&state.pool).await;
         }
         if tick_count % 1800 == 0 {
             let _ = ActivityRepo::rollup_daily(&state.pool, 2).await;
@@ -175,6 +178,18 @@ pub async fn execute_claimed_job(state: &AppState, mailer: &SmtpMailer, job: Job
                 Err("invalid ap.deliver payload".to_string())
             } else {
                 deliver_ap_activity(state, actor_key, inbox_url, &activity).await
+            }
+        }
+        "search.upsert_post" => {
+            let post_id = job
+                .payload
+                .get("post_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            if post_id <= 0 {
+                Err("invalid search.upsert_post payload".to_string())
+            } else {
+                sync_post_to_meilisearch(&state.pool, &state.config.search, PostId(post_id)).await
             }
         }
         other => {

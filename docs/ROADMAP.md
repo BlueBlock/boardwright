@@ -109,6 +109,7 @@ Detailed specification in [docs/specs/V1_2_ECOSYSTEM.md](specs/V1_2_ECOSYSTEM.md
 - **Clean-Room `bw-import-mybb` Adapter:** Read-only MyBB 1.8 MySQL auditor (`boardwright audit mybb`), MyCode quote normalizer, and `bw-import` IR migration loader (`boardwright import mybb`).
 - **Optional Topic Tags & `@mention` Autocomplete:** Up to 5 optional tags per topic (`topic_tags`, `topic_tag_links`, RBAC-filtered `GET /tags/{slug}`), plus authenticated `GET /api/users/suggest` progressive-enhancement `@mention` dropdown in composers.
 
-### Future Ecosystem (`v1.4+`)
-- Additional community importer adapters (e.g., `bw-import-discourse`, `bw-import-xenforo`).
-- Optional search engine adapter (`Tantivy` / `Meilisearch`) for multi-million-post deployments.
+### Phase 8 (`v1.4` — Power-User Search, External Search Engine, Discourse/XenForo Importers & Ops Tools) — Complete
+- **Structured Power-User Search & Optional Meilisearch Backend:** `bw-core::search` operator parser (`author:`, `board:`, `tag:`, `is:solved`, `has:attachment`, `in:title`, `after:`, `before:`), RBAC-preserving PostgreSQL FTS + opt-in `Meilisearch` HTTP adapter (`search_backend.rs` with `board_id IN [...]` filter & transparent PG fallback, async `"search.upsert_post"` worker sync, and `boardwright maintain reindex-search`).
+- **Complete 5-Platform Clean-Room Importer Suite:** Added `bw-import-discourse` (PostgreSQL, preserving Markdown verbatim) and `bw-import-xenforo` (MySQL, `$2y$` bcrypt extraction & `[QUOTE]`/`[USER]` normalization) alongside `bw-import-smf`, `bw-import-phpbb`, and `bw-import-mybb` (`boardwright audit/import {smf,phpbb,mybb,discourse,xenforo}`).
+- **Community & Moderation Ops Polish:** User Saved Searches (`saved_searches`), Global & Per-Board Scheduled Announcements (`/admin/announcements`), Per-Board Starter Topic Templates (`boards.topic_template`), and Scheduled Topic Auto-Lock (`topics.auto_lock_at` enforced by background worker).

@@ -1,0 +1,69 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Announcements</span>
+</nav>
+
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/announcements') }}">Announcements</a>
+    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  </div>
+</div>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Create Global or Per-Board Announcement</h1>
+  <form method="post" action="{{ url_for('/admin/announcements/create') }}" style="display: grid; gap: 8px; max-width: 600px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Title <input type="text" name="title" required style="width: 100%; padding: 6px;"></label>
+    <label>Scope
+      <select name="board_id" style="padding: 6px;">
+        <option value="0">Global (All Boards)</option>
+        {% for b in boards -%}
+        <option value="{{ b.id }}">{{ b.name }}</option>
+        {% endfor -%}
+      </select>
+    </label>
+    <label>Style
+      <select name="variant" style="padding: 6px;">
+        <option value="info">Info</option>
+        <option value="warning">Warning / Maintenance</option>
+        <option value="success">Success / Milestone</option>
+      </select>
+    </label>
+    <label>Auto-Expire After Hours (0 = permanent) <input type="number" name="duration_hours" value="0" min="0" style="width: 90px; padding: 6px;"></label>
+    <label>Message (Markdown) <textarea name="body_md" rows="3" required style="width: 100%; padding: 6px;"></textarea></label>
+    <div><button class="bw-btn bw-btn--primary" type="submit">Publish Announcement</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Existing Announcements</h2>
+  {% for a in announcements -%}
+  <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid var(--bw-border-subtle); flex-wrap: wrap;">
+    <div>
+      <strong>{{ a.title }}</strong> <span class="bw-badge">{{ a.variant }}</span> <small>({{ a.scope }}{% if not a.is_active %} &middot; Inactive{% endif %}{% if a.ends_label %} &middot; Ends {{ a.ends_label }}{% endif %})</small>
+      <div style="font-size: 0.88rem;">{{ a.body_html | safe }}</div>
+    </div>
+    <div style="display: flex; gap: 6px;">
+      <form method="post" action="{{ url_for('/admin/announcements/' ~ a.id ~ '/toggle') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">{% if a.is_active %}Pause{% else %}Activate{% endif %}</button>
+      </form>
+      <form method="post" action="{{ url_for('/admin/announcements/' ~ a.id ~ '/delete') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+      </form>
+    </div>
+  </div>
+  {% else -%}
+  <p style="margin: 0; opacity: 0.75;">No announcements configured.</p>
+  {% endfor -%}
+</section>
+{% endblock %}

@@ -9,9 +9,34 @@
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
   <form method="get" action="{{ url_for('/search') }}" style="display: flex; gap: 8px; flex-wrap: wrap;">
-    <input type="search" name="q" value="{{ query }}" placeholder="Search posts and topics..." aria-label="Search query" style="flex: 1; min-width: 240px; padding: 8px;">
+    <input type="search" name="q" value="{{ query }}" placeholder="Search posts... e.g. author:alice board:general tag:rust is:solved has:attachment" aria-label="Search query" style="flex: 1; min-width: 240px; padding: 8px;">
     <button class="bw-btn bw-btn--primary" type="submit">Search</button>
   </form>
+  <p style="margin: 8px 0 0 0; font-size: 0.8rem; opacity: 0.78;">
+    Operators: <code>author:name</code> <code>board:slug</code> <code>tag:slug</code> <code>is:solved</code> <code>has:attachment</code> <code>in:title</code> <code>after:YYYY-MM-DD</code> <code>before:YYYY-MM-DD</code>
+  </p>
+  {% if viewer_authenticated and query -%}
+  <form method="post" action="{{ url_for('/search/save') }}" style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="query_text" value="{{ query }}">
+    <input type="text" name="label" required placeholder="Save this search as..." style="padding: 4px 8px; font-size: 0.85rem;">
+    <button class="bw-btn bw-btn--sm" type="submit">Save Search</button>
+  </form>
+  {% endif -%}
+  {% if saved_searches and saved_searches | length > 0 -%}
+  <div style="margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+    <strong style="font-size: 0.82rem;">Saved:</strong>
+    {% for ss in saved_searches -%}
+    <span style="display: inline-flex; gap: 4px; align-items: center;">
+      <a class="bw-btn bw-btn--sm" href="{{ ss.url }}">{{ ss.label }}</a>
+      <form method="post" action="{{ url_for('/search/saved/' ~ ss.id ~ '/delete') }}" style="display: inline;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit" title="Remove saved search">&times;</button>
+      </form>
+    </span>
+    {% endfor -%}
+  </div>
+  {% endif -%}
 </section>
 
 {% if query -%}

@@ -10,6 +10,7 @@ use bw_core::rbac::{PermissionEvaluator, PermissionSnapshot};
 use bw_core::read_state::{
     effective_read_post_id, is_topic_unread, rollup_board_unread, should_advance_topic_read,
 };
+use bw_core::search::parse_search_query;
 use bw_core::types::{BoardId, PostId, TopicId, UserId};
 use bw_db::beyond::{BacklinkRepo, SlowModeRepo, SolutionRepo, ThreadmarkRepo};
 use bw_db::forum::{BoardRecord, ForumRepo};
@@ -23,6 +24,7 @@ use bw_db::settings::SiteSettings;
 use bw_db::social::{IgnoreRepo, NotificationRepo, PrefixRepo, TopicWatchMode, WatchRepo};
 use bw_db::tags::TagRepo;
 use bw_db::users::UserRepo;
+use bw_db::v14::{AnnouncementRepo, SavedSearchRepo};
 use bw_db::wave2::StaffNoteRepo;
 use bw_plugins::reactions::ReactionsRepo;
 use chrono::{DateTime, Utc};
@@ -30,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth_middleware::AuthContext;
 use crate::error::WebError;
+use crate::search_backend::execute_structured_search;
 use crate::security_headers::CspNonce;
 use crate::state::AppState;
 use crate::themes::{ThemeResolutionInput, ThemeViewMeta};
@@ -443,6 +446,7 @@ pub async fn board_index_get(
         newest_member_name: s.newest_member_name,
     });
 
+    let announcements = AnnouncementRepo::list_active_for_scope(&state.pool, None).await?;
     let theme = resolve_page_theme(
         &state,
         &ctx,
@@ -462,6 +466,7 @@ pub async fn board_index_get(
             },
             "theme": theme,
             "page_title": "Board Index",
+            "announcements": announcements,
             "csp_nonce": nonce.0,
             "csrf_token": auth.session.as_ref().map_or("", |s| s.csrf_token.as_str()),
             "viewer_authenticated": auth.session.is_some(),
@@ -715,6 +720,8 @@ pub async fn board_view_get(
         });
     }
 
+    let announcements =
+        AnnouncementRepo::list_active_for_scope(&state.pool, Some(board_id)).await?;
     let can_create_topic = eval.can_board(viewer, "topic.create", board_id);
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
@@ -729,6 +736,7 @@ pub async fn board_view_get(
             },
             "theme": theme,
             "page_title": board.name,
+            "announcements": announcements,
             "csp_nonce": nonce.0,
             "csrf_token": auth.session.as_ref().map_or("", |s| s.csrf_token.as_str()),
             "viewer_authenticated": auth.session.is_some(),
@@ -1648,23 +1656,44 @@ pub async fn search_get(
     }
 
     let raw_query = q.q.as_deref().map(str::trim).unwrap_or("");
+    let parsed_query = parse_search_query(raw_query);
     let page = parse_page_num(q.page.as_deref());
     let limit = 25i64;
     let offset = (page - 1) * limit;
 
-    let hits = if raw_query.is_empty() {
+    let hits = if !parsed_query.has_any_criteria() {
         Vec::new()
     } else {
-        ForumRepo::search_posts(
+        execute_structured_search(
             &state.pool,
+            &state.config.search,
             &ctx.allowed_boards,
-            raw_query,
+            &parsed_query,
             &ctx.settings.search_ts_config,
             limit,
             offset,
         )
         .await?
     };
+
+    let saved_searches = if let Some(ref sess) = auth.session {
+        SavedSearchRepo::list_for_user(&state.pool, sess.user.user_id()).await?
+    } else {
+        Vec::new()
+    };
+    let saved_vm: Vec<serde_json::Value> = saved_searches
+        .into_iter()
+        .map(|s| {
+            let encoded: String =
+                url::form_urlencoded::byte_serialize(s.query_text.as_bytes()).collect();
+            serde_json::json!({
+                "id": s.id,
+                "label": s.label,
+                "query_text": s.query_text,
+                "url": state.urls.url_for(&format!("/search?q={encoded}")),
+            })
+        })
+        .collect();
 
     let hits_vm: Vec<serde_json::Value> = hits
         .into_iter()
@@ -1699,6 +1728,7 @@ pub async fn search_get(
             "unread_badge": ctx.unread_badge,
             "query": raw_query,
             "hits": hits_vm,
+            "saved_searches": saved_vm,
         }),
     )?;
     Ok(Html(html).into_response())

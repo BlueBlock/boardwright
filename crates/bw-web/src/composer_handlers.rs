@@ -15,12 +15,14 @@ use bw_core::plugin::{ModerationDecision, PostGuardInput};
 use bw_core::types::{AttachmentId, BoardId, BodyFormat, PostId, TopicId, UserId};
 use bw_db::beyond::{BacklinkRepo, SlowModeRepo};
 use bw_db::forum::{CreateReplyInput, CreateTopicInput, ForumRepo};
+use bw_db::jobs::JobsRepo;
 use bw_db::media::{MediaRepo, NewAttachmentInput};
 use bw_db::polls::{NewPollInput, PollRepo};
 use bw_db::rbac::RbacRepo;
 use bw_db::social::{NotificationRepo, PrefixRepo, WatchRepo};
 use bw_db::tags::TagRepo;
 use bw_db::users::UserRepo;
+use bw_db::v14::BoardTemplateRepo;
 use bw_db::wave2::ProbationPolicy;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -127,6 +129,14 @@ pub async fn new_topic_get(
         return Err(WebError::NotFound("Board not found".to_string()));
     };
     let draft = MediaRepo::get_draft(&state.pool, sess.user.user_id(), Some(bid), None).await?;
+    let board_template = if draft.is_none() {
+        BoardTemplateRepo::get_template(&state.pool, bid).await?
+    } else {
+        String::new()
+    };
+    let initial_body = draft
+        .as_ref()
+        .map_or(board_template.as_str(), |d| d.body_raw.as_str());
     let prefixes = PrefixRepo::list_board_prefixes(&state.pool, bid).await?;
     let prefixes_vm: Vec<serde_json::Value> = prefixes
         .into_iter()
@@ -160,7 +170,7 @@ pub async fn new_topic_get(
             "allow_format_choice": ctx.settings.allow_format_choice,
             "format_val": draft.as_ref().map_or("markdown", |d| d.body_format.as_str()),
             "title_val": draft.as_ref().map_or("", |d| d.subject.as_str()),
-            "body_val": draft.as_ref().map_or("", |d| d.body_raw.as_str()),
+            "body_val": initial_body,
             "submit_label": "Publish Topic",
             "error": serde_json::Value::Null,
         }),
@@ -366,6 +376,22 @@ pub async fn new_topic_post(
         )
         .await;
         maybe_enqueue_ap_post_fanout(&state, bid, PostId(first_post.id)).await;
+        if state
+            .config
+            .search
+            .backend
+            .eq_ignore_ascii_case("meilisearch")
+        {
+            let _ = JobsRepo::enqueue(
+                &state.pool,
+                "search.upsert_post",
+                serde_json::json!({ "post_id": first_post.id }),
+                3,
+                None,
+                3,
+            )
+            .await;
+        }
     }
 
     Ok(Redirect::to(
@@ -600,6 +626,22 @@ pub async fn reply_post(
         )
         .await;
         maybe_enqueue_ap_post_fanout(&state, bid, PostId(post.id)).await;
+        if state
+            .config
+            .search
+            .backend
+            .eq_ignore_ascii_case("meilisearch")
+        {
+            let _ = JobsRepo::enqueue(
+                &state.pool,
+                "search.upsert_post",
+                serde_json::json!({ "post_id": post.id }),
+                3,
+                None,
+                3,
+            )
+            .await;
+        }
     }
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{}", post.id))).into_response())

@@ -23,6 +23,7 @@ pub mod settings;
 pub mod social;
 pub mod tags;
 pub mod users;
+pub mod v14;
 pub mod wave2;
 pub mod webhooks;
 

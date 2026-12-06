@@ -88,6 +88,11 @@ use crate::state::AppState;
 use crate::unread_handlers::{
     mark_read_post, topic_unread_jump_get, unread_get, unread_replies_get,
 };
+use crate::v14_handlers::{
+    admin_announcement_create_post, admin_announcement_delete_post, admin_announcement_toggle_post,
+    admin_announcements_get, admin_board_template_post, search_save_post, search_saved_delete_post,
+    topic_auto_lock_post,
+};
 use crate::wave2_handlers::{
     account_export_download_get, account_export_request_post, admin_reaction_upsert_post,
     admin_smiley_pack_upload_post, command_palette_api_get, mod_staff_note_create_post,
@@ -115,6 +120,7 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/topics/{topic_id}/solution", post(topic_solution_post))
         .route("/topics/{topic_id}/slow-mode", post(topic_slow_mode_post))
+        .route("/topics/{topic_id}/auto-lock", post(topic_auto_lock_post))
         .route("/topics/{topic_id}/tags", post(topic_tags_update_post))
         .route("/tags/{slug}", get(tag_topics_get))
         .route("/posts/{post_id}", get(post_permalink_get))
@@ -140,6 +146,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/mark-read", post(mark_read_post))
         .route("/recent", get(recent_get))
         .route("/search", get(search_get))
+        .route("/search/save", post(search_save_post))
+        .route("/search/saved/{id}/delete", post(search_saved_delete_post))
         .route("/members", get(members_get))
         .route("/users/{id_and_slug}", get(profile_get))
         .route("/login", get(login_get).post(login_post))
@@ -162,6 +170,23 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/boards/{board_id}/solutions",
             post(admin_board_solutions_post),
+        )
+        .route(
+            "/admin/boards/{board_id}/template",
+            post(admin_board_template_post),
+        )
+        .route("/admin/announcements", get(admin_announcements_get))
+        .route(
+            "/admin/announcements/create",
+            post(admin_announcement_create_post),
+        )
+        .route(
+            "/admin/announcements/{id}/toggle",
+            post(admin_announcement_toggle_post),
+        )
+        .route(
+            "/admin/announcements/{id}/delete",
+            post(admin_announcement_delete_post),
         )
         .route(
             "/settings/account/2fa-setup",

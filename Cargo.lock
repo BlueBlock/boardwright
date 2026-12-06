@@ -410,9 +410,11 @@ dependencies = [
  "bw-core",
  "bw-db",
  "bw-import",
+ "bw-import-discourse",
  "bw-import-mybb",
  "bw-import-phpbb",
  "bw-import-smf",
+ "bw-import-xenforo",
  "bw-plugins",
  "bw-web",
  "clap",
@@ -505,6 +507,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "bw-import-discourse"
+version = "0.1.0"
+dependencies = [
+ "bw-bbcode",
+ "bw-core",
+ "bw-db",
+ "bw-import",
+ "chrono",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "bw-import-mybb"
 version = "0.1.0"
 dependencies = [
@@ -563,6 +583,24 @@ dependencies = [
  "tracing",
  "url",
  "zeroize",
+]
+
+[[package]]
+name = "bw-import-xenforo"
+version = "0.1.0"
+dependencies = [
+ "bw-bbcode",
+ "bw-core",
+ "bw-db",
+ "bw-import",
+ "chrono",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

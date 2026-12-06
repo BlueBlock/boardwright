@@ -21,9 +21,11 @@ bw-bbcode = { path = "../bw-bbcode" }
 bw-core = { path = "../bw-core" }
 bw-db = { path = "../bw-db" }
 bw-import = { path = "../bw-import" }
+bw-import-discourse = { path = "../bw-import-discourse" }
 bw-import-mybb = { path = "../bw-import-mybb" }
 bw-import-phpbb = { path = "../bw-import-phpbb" }
 bw-import-smf = { path = "../bw-import-smf" }
+bw-import-xenforo = { path = "../bw-import-xenforo" }
 bw-plugins = { path = "../bw-plugins" }
 bw-web = { path = "../bw-web" }
 clap.workspace = true

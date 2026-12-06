@@ -9,6 +9,7 @@ pub mod password;
 pub mod plugin;
 pub mod rbac;
 pub mod read_state;
+pub mod search;
 pub mod ssrf;
 pub mod totp;
 pub mod types;

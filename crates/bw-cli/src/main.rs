@@ -16,12 +16,16 @@ use bw_db::seed::{SeedConfig, seed_synthetic_forum};
 use bw_db::settings::SettingsRepo;
 use bw_db::users::{NewUserInput, UserRepo};
 use bw_import::verify::verify_import;
+use bw_import_discourse::{
+    AuditDiscourseConfig, ImportDiscourseConfig, audit_discourse, import_discourse,
+};
 use bw_import_mybb::{AuditMybbConfig, ImportMybbConfig, audit_mybb, import_mybb};
 use bw_import_phpbb::{AuditPhpbbConfig, ImportPhpbbConfig, audit_phpbb, import_phpbb};
 use bw_import_smf::SmfError;
 use bw_import_smf::audit::{AuditSmfConfig, audit_smf};
 use bw_import_smf::reader::{ImportSmfConfig, import_smf};
 use bw_import_smf::util::{mask_dsn_password, parse_attachment_dir_arg, validate_prefix};
+use bw_import_xenforo::{AuditXenforoConfig, ImportXenforoConfig, audit_xenforo, import_xenforo};
 use bw_plugins::wasm::scan_disk_wasm_plugins;
 use bw_web::config::{AppConfig, validate_32byte_key};
 use bw_web::forum_handlers::resource_path;
@@ -190,6 +194,26 @@ enum AuditCommand {
         #[arg(long)]
         output_json: Option<PathBuf>,
     },
+    /// Inspect a Discourse PostgreSQL database strictly read-only
+    Discourse {
+        #[arg(long, env = "BW_DISCOURSE_PG_URL")]
+        source_pg_url: String,
+        #[arg(long)]
+        output_md: Option<PathBuf>,
+        #[arg(long)]
+        output_json: Option<PathBuf>,
+    },
+    /// Inspect a XenForo 2.x MySQL/MariaDB database strictly read-only
+    Xenforo {
+        #[arg(long, env = "BW_XENFORO_MYSQL_URL")]
+        mysql_url: String,
+        #[arg(long, default_value = "xf_")]
+        prefix: String,
+        #[arg(long)]
+        output_md: Option<PathBuf>,
+        #[arg(long)]
+        output_json: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -275,6 +299,30 @@ enum ImportCommand {
         #[arg(long, default_value_t = false)]
         dry_run: bool,
     },
+    /// Migrate a Discourse PostgreSQL database into Boardwright PostgreSQL
+    Discourse {
+        #[arg(long, env = "BW_DISCOURSE_PG_URL")]
+        source_pg_url: String,
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long, default_value = "./data")]
+        data_dir: PathBuf,
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
+    /// Migrate a XenForo 2.x MySQL/MariaDB database into Boardwright PostgreSQL
+    Xenforo {
+        #[arg(long, env = "BW_XENFORO_MYSQL_URL")]
+        mysql_url: String,
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long, default_value = "xf_")]
+        prefix: String,
+        #[arg(long, default_value = "./data")]
+        data_dir: PathBuf,
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -297,6 +345,11 @@ enum MaintainCommand {
     /// Online re-encryption of TOTP and webhook secrets to the active key and Dual-AEAD cipher suite
     RotateSecrets {
         /// Path to boardwright.toml (or configure via BW__* env vars)
+        #[arg(short, long, default_value = "boardwright.toml")]
+        config: PathBuf,
+    },
+    /// Stream all approved posts to the configured external Meilisearch index in 500-post batches
+    ReindexSearch {
         #[arg(short, long, default_value = "boardwright.toml")]
         config: PathBuf,
     },
@@ -602,6 +655,20 @@ async fn run() -> Result<(), RunError> {
                 summary.webhooks_checked
             );
         }
+        Some(Command::Maintain {
+            action: MaintainCommand::ReindexSearch { config },
+        }) => {
+            let cfg =
+                AppConfig::load(Some(&config)).map_err(|e| RunError::Config(e.to_string()))?;
+            let pool = connect_pool(&cfg.database.url, 4).await?;
+            let count = bw_web::search_backend::reindex_all_to_meilisearch(&pool, &cfg.search)
+                .await
+                .map_err(|e| RunError::Runtime(anyhow::anyhow!(e)))?;
+            println!(
+                "Reindexed {count} posts to Meilisearch index '{}'.",
+                cfg.search.meilisearch_index
+            );
+        }
         Some(Command::Plugin { action }) => {
             run_plugin_cli(action).await?;
         }
@@ -823,6 +890,133 @@ async fn run() -> Result<(), RunError> {
                     mysql_url,
                     prefix,
                     uploads_dir,
+                    dry_run,
+                },
+                &pg_pool,
+                &blob_store,
+            )
+            .await
+            .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summary).map_err(anyhow::Error::from)?
+            );
+        }
+        Some(Command::Audit {
+            source:
+                AuditCommand::Discourse {
+                    source_pg_url,
+                    output_md,
+                    output_json,
+                },
+        }) => {
+            let report = audit_discourse(&AuditDiscourseConfig { source_pg_url })
+                .await
+                .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+            let md = report.to_markdown();
+            if let Some(ref p) = output_md {
+                if p.as_os_str() == "-" {
+                    println!("{md}");
+                } else {
+                    std::fs::write(p, &md).map_err(anyhow::Error::from)?;
+                }
+            } else if output_json.is_none() {
+                println!("{md}");
+            }
+            if let Some(ref p) = output_json {
+                let s = serde_json::to_string_pretty(&report).map_err(anyhow::Error::from)?;
+                if p.as_os_str() == "-" {
+                    println!("{s}");
+                } else {
+                    std::fs::write(p, s).map_err(anyhow::Error::from)?;
+                }
+            }
+        }
+        Some(Command::Import {
+            target:
+                ImportCommand::Discourse {
+                    source_pg_url,
+                    database_url,
+                    data_dir,
+                    dry_run,
+                },
+        }) => {
+            let pg_pool = connect_pool(&database_url, 12).await?;
+            if !dry_run {
+                run_migrations(&pg_pool).await?;
+                let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
+                run_plugin_migrations(&pg_pool, &plugin_reg).await?;
+                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
+            }
+            let blob_store = LocalBlobStore::new(data_dir);
+            let summary = import_discourse(
+                &ImportDiscourseConfig {
+                    source_pg_url,
+                    dry_run,
+                },
+                &pg_pool,
+                &blob_store,
+            )
+            .await
+            .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&summary).map_err(anyhow::Error::from)?
+            );
+        }
+        Some(Command::Audit {
+            source:
+                AuditCommand::Xenforo {
+                    mysql_url,
+                    prefix,
+                    output_md,
+                    output_json,
+                },
+        }) => {
+            let report = audit_xenforo(&AuditXenforoConfig { mysql_url, prefix })
+                .await
+                .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
+            let md = report.to_markdown();
+            if let Some(ref p) = output_md {
+                if p.as_os_str() == "-" {
+                    println!("{md}");
+                } else {
+                    std::fs::write(p, &md).map_err(anyhow::Error::from)?;
+                }
+            } else if output_json.is_none() {
+                println!("{md}");
+            }
+            if let Some(ref p) = output_json {
+                let s = serde_json::to_string_pretty(&report).map_err(anyhow::Error::from)?;
+                if p.as_os_str() == "-" {
+                    println!("{s}");
+                } else {
+                    std::fs::write(p, s).map_err(anyhow::Error::from)?;
+                }
+            }
+        }
+        Some(Command::Import {
+            target:
+                ImportCommand::Xenforo {
+                    mysql_url,
+                    database_url,
+                    prefix,
+                    data_dir,
+                    dry_run,
+                },
+        }) => {
+            let pg_pool = connect_pool(&database_url, 12).await?;
+            if !dry_run {
+                run_migrations(&pg_pool).await?;
+                let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
+                run_plugin_migrations(&pg_pool, &plugin_reg).await?;
+                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
+            }
+            let blob_store = LocalBlobStore::new(data_dir);
+            let summary = import_xenforo(
+                &ImportXenforoConfig {
+                    mysql_url,
+                    prefix,
                     dry_run,
                 },
                 &pg_pool,

@@ -27,6 +27,28 @@ pub struct AppConfig {
     pub smtp: SmtpConfig,
     pub metrics: MetricsConfig,
     pub logging: LoggingConfig,
+    pub search: SearchConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SearchConfig {
+    /// `"postgres"` (default, zero external daemons) or `"meilisearch"` (opt-in external scale engine).
+    pub backend: String,
+    pub meilisearch_url: String,
+    pub meilisearch_api_key: String,
+    pub meilisearch_index: String,
+}
+
+impl Default for SearchConfig {
+    fn default() -> Self {
+        Self {
+            backend: "postgres".to_string(),
+            meilisearch_url: String::new(),
+            meilisearch_api_key: String::new(),
+            meilisearch_index: "boardwright_posts".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

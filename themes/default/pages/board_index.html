@@ -9,6 +9,15 @@
   <span>Board Index</span>
 </nav>
 
+{% if announcements and announcements | length > 0 -%}
+  {% for ann in announcements -%}
+  <section class="bw-alert {% if ann.variant == 'warning' %}bw-alert--warn{% else %}bw-alert--info{% endif %}" style="margin-bottom: 10px;">
+    <strong>{{ ann.title }}</strong>
+    <div>{{ ann.body_html | safe }}</div>
+  </section>
+  {% endfor -%}
+{% endif -%}
+
 <div class="bw-toolbar">
   <div class="bw-toolbar-group">
     {% if viewer_authenticated -%}

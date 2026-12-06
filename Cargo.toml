@@ -11,6 +11,8 @@ members = [
     "crates/bw-import-smf",
     "crates/bw-import-phpbb",
     "crates/bw-import-mybb",
+    "crates/bw-import-discourse",
+    "crates/bw-import-xenforo",
 ]
 
 [workspace.package]

@@ -172,6 +172,11 @@
       </label>
       <button class="bw-btn bw-btn--sm" type="submit">Set Slow Mode</button>
     </form>
+    <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/auto-lock') }}" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label>Auto-Lock in (hours, 0=off): <input type="number" name="auto_lock_hours" value="0" min="0" max="8760" style="width: 80px; padding: 4px;"></label>
+      <button class="bw-btn bw-btn--sm" type="submit">Schedule Auto-Lock</button>
+    </form>
     {% endif -%}
 
     {% if mod_tools.can_move -%}
