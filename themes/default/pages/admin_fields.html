@@ -7,18 +7,8 @@
   <span>Fields, Prefixes &amp; Smileys</span>
 </nav>
 
-<div class="bw-toolbar" style="margin-bottom: 12px;">
-  <div class="bw-toolbar-group">
-    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
-    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
-    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
-    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
-    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
-    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
-    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
-    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
-  </div>
-</div>
+{% set admin_tab = "fields" %}
+{% include "partials/admin_nav.html" %}
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
   <h1 style="margin-top: 0; font-size: 1.1rem;">Custom Profile Fields</h1>

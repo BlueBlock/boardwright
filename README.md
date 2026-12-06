@@ -1,69 +1,101 @@
 # Boardwright
 
-**A fast, classic-density community forum written in Rust, with first-class SMF migration.**
+**A fast, classic-density, post-quantum-hardened community forum written in Rust — with clean-room migration adapters for SMF, phpBB, MyBB, Discourse, and XenForo.**
 
-Boardwright is a clean-room Rust reimplementation of classic bulletin-board forum software. It is built for communities that value traditional threaded structure, high information density, sub-20ms server-rendered pages, straightforward self-hosting, and a reliable migration path away from aging PHP forum stacks.
+Boardwright is a clean-room Rust forum engineered for communities that value honest chronological threads, high information density, sub-20ms server-rendered pages, zero SPA bloat, straightforward single-binary + PostgreSQL self-hosting, and effortless long-term durability.
 
-> **Status:** Specification and implementation planning complete; ready to begin Phase 1 (Core Forum). See [docs/ROADMAP.md](docs/ROADMAP.md) and [docs/specs/README.md](docs/specs/README.md).
+> **Status:** **v1.5 Complete** — All 12 workspace crates compile cleanly with `unsafe_code = "forbid"`, zero Clippy warnings, and end-to-end PostgreSQL integration test coverage. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## Why Boardwright?
+---
 
-- **Classic high-density UX:** Categories, sub-boards, numbered pagination, compact scannable topic lists, jump-to-first-unread, and keyboard/mobile-friendly ergonomics — without endless scroll or heavy client-side SPA overhead.
-- **First-class SMF 2.0 & 2.1 migration:** Built around a dedicated audit and import pipeline (`boardwright audit smf` / `boardwright import smf`) that preserves IDs, raw BBCode history, attachments, polls, private messages, permissions, read state, and legacy URLs, plus transparent verify-and-rehash password upgrades on first login.
-- **Extensible without file patching:** Compile-time Rust trait plugins for core extensions alongside signed outgoing webhooks for external integrations — no fragile core-file modification XMLs.
-- **Single-binary + PostgreSQL simplicity:** Server-rendered HTML via Axum + MiniJinja (overridable themes on disk) + HTMX, backed by PostgreSQL (`sqlx` + native full-text search).
+## Highlights
 
-## Core Technical Stack
+- **Classic High-Density Chronological UX:** Categories, sub-boards, numbered pagination, compact scannable rows, 3-tier monotonic cutoff-safe unread tracking (zero stale-tab "Mark All Read" races), jump-to-first-unread, curated prefixes, and optional topic tags (`GET /tags/{slug}`).
+- **Beyond Classic Ergonomics (`v1.1`):**
+  - **Threadmarks, Reader Mode (`?reader=1`), Thread Media Gallery (`?gallery=1`), OP-Only Filter, & In-Thread Search.**
+  - **Highlight-to-Quote, Cross-Page Multi-Quote, Cross-Device Auto-Saved Drafts, & Clipboard Image Paste with Automatic Lossless EXIF/GPS Stripping.**
+  - **Wiki-Grade RBAC-Filtered Internal Backlinks ("Mentioned In...") & Per-Board Q&A Accepted Solutions.**
+  - **Optional Non-Intrusive SSE Live Updates (`GET /events/stream`), `Ctrl+K` / `/` Command Palette + `j`/`k` Navigation, `@mention` Autocomplete, & First-Party `bw-reactions` + `.zip` Smiley Pack Manager.**
+  - **Static HTML "Time Capsule" Export (`boardwright archive export`) & Self-Serve GDPR "Download My Data" ZIP Export.**
+- **Crypto-Agile & Post-Quantum Hardened Security:**
+  - **Pure-Rust WebAuthn Passkeys** (ES256 / ES384 / RS256, zero OpenSSL) + TOTP 2FA (with per-group `require_2fa` and replay guard) + Argon2id + transparent legacy `$2y$`/SMF SHA-1 verify-and-rehash.
+  - **`v2:` Dual-AEAD Cascade** (`XChaCha20-Poly1305` wrapping `AES-256-GCM` with `HKDF-SHA512` subkeys) + `SecretKeyring` online zero-downtime key rotation (`boardwright maintain rotate-secrets`).
+  - **Dual-Family Post-Quantum Plugin Signing:** FIPS 204 **ML-DSA-87** (lattice) + FIPS 205 **SLH-DSA-SHAKE-256f** (hash-based) `.bwp` bundle & static Community Center registry verification.
+  - **Dual-Hash Signed Webhooks** (`X-Boardwright-Signature-256` + `X-Boardwright-Signature-512`), `PrivateForumGuard`, 3-layer anti-login-hammering, New-Member Probation, Private Staff Notes, and Per-Topic Slow Mode / Scheduled Auto-Lock.
+- **Power-User Search + Optional External Scale Backend (`v1.4`):**
+  - Structured operators (`author:`, `board:`, `tag:`, `is:solved`, `has:attachment`, `in:title`, `after:`, `before:`), Saved Searches, RBAC-filtered PostgreSQL FTS by default, plus opt-in `Meilisearch` backend with transparent PG fallback and `boardwright maintain reindex-search`.
+- **Opt-In ActivityPub Federation Bridge (`v1.2`–`v1.3`):**
+  - WebFinger, NodeInfo 2.1, per-board `Group` actors (P-256 + ML-DSA-87 `assertionMethod`), signed inbox (`Follow`/`Undo` + opt-in moderated `Create(Note)` remote replies), and defederation domain blocklists (`suspend`/`silence` with subdomain matching) — **off by default and strictly hard-blocked in Private Forum Mode or restricted boards**.
+- **Clean-Room 5-Platform Migration Suite:**
+  - `boardwright audit|import smf` (SMF 2.0 & 2.1, lossless BBCode, `--dry-run`, `--delta`, legacy URL redirects, parity verifier)
+  - `boardwright audit|import phpbb` (phpBB 3.x s9e XML & UID BBCode normalizer, `$2y$`/`$argon2id$`)
+  - `boardwright audit|import mybb` (MyBB 1.8 MyCode normalizer)
+  - `boardwright audit|import discourse` (Discourse PostgreSQL, native Markdown preserved)
+  - `boardwright audit|import xenforo` (XenForo 2.x, `$2y$` bcrypt extraction & `[QUOTE]`/`[USER]` normalization)
 
-| Layer | Choice | Notes |
-|---|---|---|
-| Language & Runtime | Rust + Tokio + Axum | Static binary, low memory footprint, async I/O |
-| Templates & Frontend | MiniJinja + HTMX + minimal vanilla JS | Overridable themes without recompiling; progressive enhancement |
-| Database | PostgreSQL (`sqlx`) | Compile-time checked SQL; PostgreSQL-only through v1.0 |
-| Search | PostgreSQL Full-Text Search (`tsvector` + GIN) | Single-query permission-filtered search with zero sync lag |
-| Auth | Argon2id + transparent legacy verify/rehash + TOTP 2FA | Supports upgrading SMF bcrypt and legacy SHA-1 hashes seamlessly |
-| Content Rendering | Clean-room `bw-bbcode` + `ammonia` HTML sanitizer | Preserves raw historical BBCode verbatim; supports Markdown for new posts |
-| Extensions | Rust trait hooks + sandboxed WASM (`extism`) + signed webhooks | Native first-party plugins + drop-in third-party `.wasm` bundles (`v1.0`) |
+---
 
-## Planned Workspace Layout
+## Workspace Layout (12 Crates)
 
 ```text
 boardwright/
 ├── crates/
-│   ├── bw-core/         # Domain models, RBAC permissions, read-state engine, plugin traits
-│   ├── bw-bbcode/       # Clean-room SMF BBCode parser + ammonia sanitizer
-│   ├── bw-db/           # PostgreSQL migrations and sqlx repositories
-│   ├── bw-import/       # Canonical Import IR, ID reservation, dry-run & parity engine
-│   ├── bw-import-smf/   # SMF 2.0 / 2.1 auditor and MySQL source adapter
-│   ├── bw-plugins/      # First-party plugins (embeds, bookmarks, activity stats)
-│   ├── bw-web/          # Axum HTTP server, MiniJinja themes, HTMX handlers, legacy redirects
-│   └── bw-cli/          # Unified binary: serve, audit smf, import smf, setup
-├── themes/default/      # Overridable MiniJinja templates + Light/Dark CSS variables
-└── docs/                # Project brief, architecture, migration design, roadmap, non-goals
+│   ├── bw-core/             # Domain models, RBAC, read-state, crypto-agility, search parser, WebAuthn, EXIF strip
+│   ├── bw-bbcode/           # Clean-room BBCode & Markdown renderer + ammonia HTML sanitizer
+│   ├── bw-db/               # PostgreSQL migrations (0001–0009) & sqlx repositories
+│   ├── bw-plugins/          # First-party plugins (embeds, bookmarks, activity, reactions), Extism WASM sandbox & PQ registry
+│   ├── bw-web/              # Axum HTTP server, MiniJinja multi-theme engine, SSE, ActivityPub, search backend & worker
+│   ├── bw-import/           # Source-agnostic Import IR, collision resolver, bulk loader & parity verifier
+│   ├── bw-import-smf/       # SMF 2.0 / 2.1 auditor & MySQL importer
+│   ├── bw-import-phpbb/     # phpBB 3.x auditor & MySQL importer
+│   ├── bw-import-mybb/      # MyBB 1.8 auditor & MySQL importer
+│   ├── bw-import-discourse/ # Discourse PostgreSQL auditor & importer
+│   ├── bw-import-xenforo/   # XenForo 2.x auditor & MySQL importer
+│   └── bw-cli/              # Unified `boardwright` binary
+├── themes/
+│   ├── default/             # Light / Dark responsive classic bulletin-board theme
+│   └── retro-bbs/           # Amber / Green / Classic-Paper CRT BBS starter theme
+└── docs/                    # Architecture, specs (v1.0–v1.4), roadmap, and non-goals
 ```
 
-## Roadmap Summary
+---
 
-Boardwright is built **Core Product First** across four independently shippable phases:
+## Quick Start
 
-1. **Phase 1 — v0.1 Standalone Core Forum:** Live HTML/CSS theme prototypes (`default` + `retro-bbs`), PostgreSQL schema + `boardwright dev seed` scale seeder, multi-theme SSR browsing, `/recent`, FTS search, auth/2FA/private-forum/anti-hammering, dual-format composer (`markdown` + `smf_bbcode` + clipboard paste), and cutoff-safe unread tracking.
-2. **Phase 2 — v0.5 Daily-Driver Beta:** Threaded PMs, polls, rich profiles, user ignore, curated topic prefixes, RSS/Atom + private feed tokens, full moderation suite (including thread-level reply bans), essential admin UI + `/admin/themes`, `bw-embeds`, and `bw-bookmarks`.
-3. **Phase 3 — v0.8 Migration Suite (`bw-import` + `bw-import-smf`):** Read-only `boardwright audit smf` pre-flight CLI, lossless SMF 2.0/2.1 → PostgreSQL import (`--dry-run` + Parity Verifier), legacy URL redirects, and `--delta` cutover sync.
-4. **Phase 4 — v1.0 Production Ready:** Background `jobs` + SMTP mail/digests, `bw-activity` plugin, drop-in sandboxed WASM third-party plugins (`extism` + `plg_kv_store`), signed webhooks, S3/R2 presigned CDN offloading, `boardwright setup`, Docker/Cloudflare/nginx ops, and security/load audit.
-5. **Post-v1.0:** `bw-reactions` plugin, SSE/WebSocket live updates, ActivityPub federation, and additional importers (`phpBB`, `MyBB`).
+### Docker Compose (Production)
+```bash
+# Generate keys and start PostgreSQL 17 + Boardwright:
+docker compose up -d
+
+# Optional: include Meilisearch scale search engine:
+docker compose --profile meilisearch up -d
+```
+
+### Local Development (Windows PowerShell)
+```powershell
+powershell -ExecutionPolicy Bypass -File ".\scripts\dev.ps1"
+```
+
+### CLI Setup & Seed
+```bash
+cargo run -p bw-cli -- setup --database-url postgres://... --admin-user admin
+cargo run -p bw-cli -- dev seed --database-url postgres://... --users 50 --topics 200 --posts 2000
+cargo run -p bw-cli -- serve --config ./boardwright.toml
+```
+
+---
 
 ## Documentation
 
-- [AGENTS.md](AGENTS.md) — Contributor and AI-agent ground rules, privacy boundary, and clean-room policy
-- [docs/specs/README.md](docs/specs/README.md) — Complete 8-part technical & product specifications plus execution plan
-- [docs/PROJECT_BRIEF.md](docs/PROJECT_BRIEF.md) — Vision, market positioning, feature scope, and success criteria
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Stack tradeoffs, workspace crates, PostgreSQL v1 schema, and plugin architecture
-- [docs/SMF_MIGRATION_DESIGN.md](docs/SMF_MIGRATION_DESIGN.md) — Canonical Import IR, SMF 2.0/2.1 differences, 73-table classification, and parity checks
-- [docs/ROADMAP.md](docs/ROADMAP.md) — Realistic LOE estimates, Wave 0 CLI spec, and milestone gates
-- [docs/NON_GOALS.md](docs/NON_GOALS.md) — Explicit scope boundaries and architectural exclusions
+- [AGENTS.md](AGENTS.md) — Contributor & AI-agent rules, privacy boundary, and clean-room policy
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Complete milestone history (Phases 1–8)
+- [docs/specs/README.md](docs/specs/README.md) — Core v1.0 specifications
+- [docs/specs/V1_1_BEYOND_CLASSIC.md](docs/specs/V1_1_BEYOND_CLASSIC.md) — v1.1 Wave 1 & 2 specification
+- [docs/specs/V1_2_ECOSYSTEM.md](docs/specs/V1_2_ECOSYSTEM.md) — v1.2 PQ Registry, ActivityPub & phpBB specification
+- [docs/NON_GOALS.md](docs/NON_GOALS.md) — Explicit architectural boundaries
 
 ## License & Disclaimer
 
-Boardwright is dual-licensed under **MIT OR Apache-2.0**.
+Dual-licensed under **MIT OR Apache-2.0**.
 
-**Clean-Room & Trademark Notice:** Boardwright is an independent, clean-room implementation. It is not affiliated with, endorsed by, or derived from Simple Machines or Simple Machines Forum (SMF). References to "SMF" describe data-migration interoperability only.
+**Clean-Room & Trademark Notice:** Boardwright is an independent, clean-room implementation. References to SMF, phpBB, MyBB, Discourse, and XenForo describe data-migration interoperability with documented public database schemas only.

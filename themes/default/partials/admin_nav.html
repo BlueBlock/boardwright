@@ -1,0 +1,15 @@
+<div class="bw-toolbar" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group" style="flex-wrap: wrap;">
+    <a class="bw-btn{% if admin_tab == 'overview' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn{% if admin_tab == 'settings' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/settings') }}">Settings</a>
+    <a class="bw-btn{% if admin_tab == 'boards' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/boards') }}">Boards</a>
+    <a class="bw-btn{% if admin_tab == 'announcements' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/announcements') }}">Announcements</a>
+    <a class="bw-btn{% if admin_tab == 'permissions' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/permissions') }}">Permissions</a>
+    <a class="bw-btn{% if admin_tab == 'users' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
+    <a class="bw-btn{% if admin_tab == 'fields' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
+    <a class="bw-btn{% if admin_tab == 'themes' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/themes') }}">Themes</a>
+    <a class="bw-btn{% if admin_tab == 'plugins' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/plugins') }}">Plugins</a>
+    <a class="bw-btn{% if admin_tab == 'webhooks' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/webhooks') }}">Webhooks</a>
+    <a class="bw-btn{% if admin_tab == 'maintenance' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/maintenance') }}">Maintenance</a>
+  </div>
+</div>

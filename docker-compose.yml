@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:17-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: boardwright
@@ -14,6 +14,16 @@ services:
       timeout: 5s
       retries: 10
 
+  meilisearch:
+    image: getmeili/meilisearch:v1.12
+    profiles: ["meilisearch"]
+    restart: unless-stopped
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-change_me_meili_master_key}
+    volumes:
+      - bw_meili_data:/meili_data
+
   boardwright:
     build: .
     restart: unless-stopped
@@ -26,8 +36,8 @@ services:
       BW__SERVER__BIND: "0.0.0.0:8080"
       BW__DATABASE__URL: "postgres://boardwright:${POSTGRES_PASSWORD:-change_me_pg_password}@postgres:5432/boardwright"
       BW__SITE__PUBLIC_URL: ${BW__SITE__PUBLIC_URL:-http://127.0.0.1:8080}
-      BW__SECURITY__TOTP_ENCRYPTION_KEY: ${BW__SECURITY__TOTP_ENCRYPTION_KEY:?Set 32-byte key}
-      BW__SECURITY__WEBHOOK_ENCRYPTION_KEY: ${BW__SECURITY__WEBHOOK_ENCRYPTION_KEY:?Set 32-byte key}
+      BW__SECURITY__TOTP_ENCRYPTION_KEY: ${BW__SECURITY__TOTP_ENCRYPTION_KEY:?Set v2:32-byte-hex key}
+      BW__SECURITY__WEBHOOK_ENCRYPTION_KEY: ${BW__SECURITY__WEBHOOK_ENCRYPTION_KEY:?Set v2:32-byte-hex key}
     volumes:
       - ./data:/var/lib/boardwright/data
       - ./themes:/var/lib/boardwright/themes
@@ -36,4 +46,4 @@ services:
 
 volumes:
   bw_pg_data:
-
+  bw_meili_data:

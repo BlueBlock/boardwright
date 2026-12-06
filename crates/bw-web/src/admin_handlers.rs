@@ -592,11 +592,13 @@ pub async fn admin_boards_get(
         .into_iter()
         .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "sort_order": c.sort_order }))
         .collect();
-    let sol_rows: Vec<(i64, bool)> = sqlx::query_as("SELECT id, enable_solutions FROM boards")
-        .fetch_all(&state.pool)
-        .await
-        .map_err(bw_db::error::DbError::from)?;
-    let sol_map: HashMap<i64, bool> = sol_rows.into_iter().collect();
+    let extra_rows: Vec<(i64, bool, String)> =
+        sqlx::query_as("SELECT id, enable_solutions, topic_template FROM boards")
+            .fetch_all(&state.pool)
+            .await
+            .map_err(bw_db::error::DbError::from)?;
+    let sol_map: HashMap<i64, bool> = extra_rows.iter().map(|(id, s, _)| (*id, *s)).collect();
+    let tpl_map: HashMap<i64, String> = extra_rows.into_iter().map(|(id, _, t)| (id, t)).collect();
 
     let boards_vm: Vec<serde_json::Value> = boards
         .into_iter()
@@ -614,6 +616,7 @@ pub async fn admin_boards_get(
                 "is_recycle_bin": b.is_recycle_bin,
                 "redirect_url": b.redirect_url,
                 "enable_solutions": sol_map.get(&b.id).copied().unwrap_or(false),
+                "topic_template": tpl_map.get(&b.id).cloned().unwrap_or_default(),
             })
         })
         .collect();

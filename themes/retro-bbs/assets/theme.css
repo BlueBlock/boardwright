@@ -248,6 +248,29 @@ html[data-theme-id="retro-bbs"] .bw-sparkline {
   color: var(--bw-accent);
 }
 
+html[data-theme-id="retro-bbs"] .bw-palette-dialog,
+html[data-theme-id="retro-bbs"] .bw-mention-menu,
+html[data-theme-id="retro-bbs"] .bw-gallery-card,
+html[data-theme-id="retro-bbs"] .bw-solution-banner {
+  border-radius: 0;
+  border: 2px solid var(--bw-border-strong);
+  background: var(--bw-bg-surface);
+}
+
+html[data-theme-id="retro-bbs"] .bw-reaction-pill,
+html[data-theme-id="retro-bbs"] .bw-tag-pill {
+  border-radius: 0;
+  border: 1px dashed var(--bw-border-strong);
+  background: var(--bw-bg-subtle);
+}
+
+html[data-theme-id="retro-bbs"] .bw-reaction-pill--active,
+html[data-theme-id="retro-bbs"] .bw-tag-pill:hover {
+  border-style: solid;
+  border-color: var(--bw-accent);
+  color: var(--bw-accent);
+}
+
 html[data-theme-id="retro-bbs"] .bw-plugin-badge,
 html[data-theme-id="retro-bbs"] .bw-dev-switcher {
   border-radius: 0;
