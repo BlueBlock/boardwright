@@ -96,11 +96,11 @@ fn decode_single_entity(entity: &str) -> Option<char> {
         "nbsp" => Some(' '),
         _ if entity.starts_with("#x") || entity.starts_with("#X") => {
             let code = u32::from_str_radix(&entity[2..], 16).ok()?;
-            char::from_u32(code)
+            (code != 0).then(|| char::from_u32(code)).flatten()
         }
         _ if entity.starts_with('#') => {
             let code = entity[1..].parse::<u32>().ok()?;
-            char::from_u32(code)
+            (code != 0).then(|| char::from_u32(code)).flatten()
         }
         _ => None,
     }

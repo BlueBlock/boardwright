@@ -33,6 +33,7 @@ fn decodes_smf_html_entities_and_classifies_hashes() {
         decode_smf_entities("Rock &amp; Roll &lt;Test&gt; &quot;Hi&#039;s&#x21;&quot;"),
         "Rock & Roll <Test> \"Hi's!\""
     );
+    assert!(!decode_smf_entities("no&#0;nul&#x00;bytes").contains('\0'));
 
     let bcrypt = "$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
     let sha1 = "a94a8fe5ccb19ba61c4c0873d391e987982fbbd3";

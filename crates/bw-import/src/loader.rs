@@ -69,6 +69,10 @@ pub async fn load_dataset(
     mut dataset: ImportDataset,
     opts: &ImportOptions,
 ) -> Result<ImportSummary, ImportError> {
+    // PostgreSQL UTF-8 TEXT columns strictly reject embedded NUL (0x00) bytes,
+    // which legacy MySQL/MariaDB forum databases occasionally contain.
+    strip_nul_bytes_dataset(&mut dataset);
+
     // 1. Resolve CI username & email collisions (including existing users on --delta).
     let (existing_usernames, existing_emails) = if opts.delta {
         load_existing_user_keys(pool).await?
@@ -172,6 +176,129 @@ pub async fn load_dataset(
     save_watermark(pool, &dataset.watermark).await?;
 
     Ok(summary)
+}
+
+fn strip_nul(s: &mut String) {
+    if s.contains('\0') {
+        s.retain(|c| c != '\0');
+    }
+}
+
+fn strip_nul_opt(opt: &mut Option<String>) {
+    if let Some(s) = opt {
+        strip_nul(s);
+    }
+}
+
+fn strip_nul_bytes_dataset(ds: &mut ImportDataset) {
+    strip_nul_opt(&mut ds.settings.site_name);
+    for c in &mut ds.categories {
+        strip_nul(&mut c.name);
+        strip_nul(&mut c.slug);
+    }
+    for g in &mut ds.groups {
+        strip_nul(&mut g.name);
+        strip_nul(&mut g.description);
+        strip_nul_opt(&mut g.badge_color);
+    }
+    for p in &mut ds.permission_profiles {
+        strip_nul(&mut p.name);
+    }
+    for p in &mut ds.global_permissions {
+        strip_nul(&mut p.permission_key);
+    }
+    for p in &mut ds.board_permissions {
+        strip_nul(&mut p.permission_key);
+    }
+    for u in &mut ds.users {
+        strip_nul(&mut u.username);
+        strip_nul(&mut u.display_name);
+        strip_nul(&mut u.email);
+        strip_nul(&mut u.password_hash);
+        strip_nul(&mut u.custom_title);
+        strip_nul(&mut u.signature_raw);
+        strip_nul_opt(&mut u.avatar_url);
+    }
+    for b in &mut ds.boards {
+        strip_nul(&mut b.name);
+        strip_nul(&mut b.slug);
+        strip_nul(&mut b.description);
+        strip_nul_opt(&mut b.redirect_url);
+    }
+    for p in &mut ds.polls {
+        strip_nul(&mut p.question);
+        strip_nul(&mut p.hide_results_mode);
+    }
+    for c in &mut ds.poll_choices {
+        strip_nul(&mut c.label);
+    }
+    for t in &mut ds.topics {
+        strip_nul(&mut t.author_name_snapshot);
+        strip_nul(&mut t.title);
+        strip_nul(&mut t.slug);
+    }
+    for p in &mut ds.posts {
+        strip_nul(&mut p.author_name_snapshot);
+        strip_nul(&mut p.subject);
+        strip_nul(&mut p.body_raw);
+        strip_nul(&mut p.edit_reason);
+    }
+    for a in &mut ds.attachments {
+        strip_nul(&mut a.filename);
+        strip_nul(&mut a.mime_hint);
+    }
+    for s in &mut ds.smileys {
+        strip_nul(&mut s.code);
+        strip_nul(&mut s.filename);
+        strip_nul(&mut s.description);
+    }
+    for cf in &mut ds.custom_fields {
+        strip_nul(&mut cf.slug);
+        strip_nul(&mut cf.name);
+        strip_nul(&mut cf.description);
+        strip_nul(&mut cf.field_type);
+    }
+    for v in &mut ds.custom_field_values {
+        strip_nul(&mut v.value);
+    }
+    for c in &mut ds.pm_conversations {
+        strip_nul(&mut c.subject);
+    }
+    for m in &mut ds.pm_messages {
+        strip_nul(&mut m.sender_name_snapshot);
+        strip_nul(&mut m.body_raw);
+    }
+    for l in &mut ds.pm_labels {
+        strip_nul(&mut l.name);
+        strip_nul_opt(&mut l.color);
+    }
+    for b in &mut ds.bans {
+        strip_nul(&mut b.scope);
+        strip_nul(&mut b.reason);
+        strip_nul(&mut b.staff_notes);
+        for rule in &mut b.rules {
+            if let crate::ir::ImportBanRule::EmailPattern(pat) = rule {
+                strip_nul(pat);
+            }
+        }
+    }
+    for d in &mut ds.drafts {
+        strip_nul(&mut d.subject);
+        strip_nul(&mut d.body_raw);
+    }
+    for r in &mut ds.reports {
+        strip_nul(&mut r.target_type);
+        strip_nul(&mut r.reason);
+        strip_nul(&mut r.status);
+    }
+    for rc in &mut ds.report_comments {
+        strip_nul(&mut rc.body);
+    }
+    for ev in &mut ds.audit_events {
+        strip_nul(&mut ev.actor_name_snapshot);
+        strip_nul(&mut ev.action);
+        strip_nul(&mut ev.target_type);
+    }
 }
 
 async fn load_existing_user_keys(
@@ -1022,39 +1149,75 @@ async fn load_pms(
         .into_iter()
         .collect();
 
-    for c in &dataset.pm_conversations {
-        let creator = c.created_by.filter(|id| valid_users.contains(id));
+    const CONV_BATCH: usize = 2_000;
+    for chunk in dataset.pm_conversations.chunks(CONV_BATCH) {
+        let mut ids = Vec::with_capacity(chunk.len());
+        let mut subjects = Vec::with_capacity(chunk.len());
+        let mut creators = Vec::with_capacity(chunk.len());
+        let mut createds = Vec::with_capacity(chunk.len());
+        for c in chunk {
+            ids.push(c.id);
+            subjects.push(c.subject.as_str());
+            creators.push(c.created_by.filter(|id| valid_users.contains(id)));
+            createds.push(c.created_at);
+        }
         sqlx::query(
             "INSERT INTO pm_conversations (id, subject, created_by, created_at)
-             VALUES ($1, $2, $3, $4)
+             SELECT id, subj, creator, created
+             FROM UNNEST($1::bigint[], $2::text[], $3::bigint[], $4::timestamptz[])
+                  AS v(id, subj, creator, created)
              ON CONFLICT (id) DO NOTHING",
         )
-        .bind(c.id)
-        .bind(&c.subject)
-        .bind(creator)
-        .bind(c.created_at)
+        .bind(&ids)
+        .bind(&subjects)
+        .bind(&creators)
+        .bind(&createds)
         .execute(pool)
         .await?;
     }
 
+    let mut dedup_parts: HashMap<(i64, i64), (i64, bool)> = HashMap::new();
     for p in &dataset.pm_participants {
         if valid_users.contains(&p.user_id) {
-            sqlx::query(
-                "INSERT INTO pm_participants (
-                    conversation_id, user_id, joined_at_pm_id, last_read_pm_id, is_deleted
-                 )
-                 VALUES ($1, $2, 0, $3, $4)
-                 ON CONFLICT (conversation_id, user_id) DO UPDATE SET
-                    last_read_pm_id = GREATEST(pm_participants.last_read_pm_id, EXCLUDED.last_read_pm_id),
-                    is_deleted = EXCLUDED.is_deleted",
-            )
-            .bind(p.conversation_id)
-            .bind(p.user_id)
-            .bind(p.last_read_pm_id)
-            .bind(p.is_deleted)
-            .execute(pool)
-            .await?;
+            dedup_parts
+                .entry((p.conversation_id, p.user_id))
+                .and_modify(|(last_read, del)| {
+                    *last_read = (*last_read).max(p.last_read_pm_id);
+                    *del = p.is_deleted;
+                })
+                .or_insert((p.last_read_pm_id, p.is_deleted));
         }
+    }
+    let parts_vec: Vec<((i64, i64), (i64, bool))> = dedup_parts.into_iter().collect();
+    const PART_BATCH: usize = 5_000;
+    for chunk in parts_vec.chunks(PART_BATCH) {
+        let mut cids = Vec::with_capacity(chunk.len());
+        let mut uids = Vec::with_capacity(chunk.len());
+        let mut reads = Vec::with_capacity(chunk.len());
+        let mut dels = Vec::with_capacity(chunk.len());
+        for &((cid, uid), (lr, del)) in chunk {
+            cids.push(cid);
+            uids.push(uid);
+            reads.push(lr);
+            dels.push(del);
+        }
+        sqlx::query(
+            "INSERT INTO pm_participants (
+                conversation_id, user_id, joined_at_pm_id, last_read_pm_id, is_deleted
+             )
+             SELECT cid, uid, 0, lr, del
+             FROM UNNEST($1::bigint[], $2::bigint[], $3::bigint[], $4::bool[])
+                  AS v(cid, uid, lr, del)
+             ON CONFLICT (conversation_id, user_id) DO UPDATE SET
+                last_read_pm_id = GREATEST(pm_participants.last_read_pm_id, EXCLUDED.last_read_pm_id),
+                is_deleted = EXCLUDED.is_deleted",
+        )
+        .bind(&cids)
+        .bind(&uids)
+        .bind(&reads)
+        .bind(&dels)
+        .execute(pool)
+        .await?;
     }
 
     let rendered_pms: Vec<String> = dataset
@@ -1074,25 +1237,52 @@ async fn load_pms(
         })
         .collect();
 
-    for (m, html) in dataset.pm_messages.iter().zip(rendered_pms.iter()) {
-        let sender = m.sender_id.filter(|id| valid_users.contains(id));
+    const PM_BATCH: usize = 1_000;
+    for chunk_start in (0..dataset.pm_messages.len()).step_by(PM_BATCH) {
+        let chunk_end = (chunk_start + PM_BATCH).min(dataset.pm_messages.len());
+        let cap = chunk_end - chunk_start;
+        let mut ids = Vec::with_capacity(cap);
+        let mut cids = Vec::with_capacity(cap);
+        let mut senders = Vec::with_capacity(cap);
+        let mut sender_names = Vec::with_capacity(cap);
+        let mut raws = Vec::with_capacity(cap);
+        let mut fmts = Vec::with_capacity(cap);
+        let mut htmls = Vec::with_capacity(cap);
+        let mut ips: Vec<Option<IpNetwork>> = Vec::with_capacity(cap);
+        let mut createds = Vec::with_capacity(cap);
+        for idx in chunk_start..chunk_end {
+            let m = &dataset.pm_messages[idx];
+            ids.push(m.id);
+            cids.push(m.conversation_id);
+            senders.push(m.sender_id.filter(|id| valid_users.contains(id)));
+            sender_names.push(m.sender_name_snapshot.as_str());
+            raws.push(m.body_raw.as_str());
+            fmts.push(body_format_str(m.body_format));
+            htmls.push(rendered_pms[idx].as_str());
+            ips.push(m.ip_addr.map(IpNetwork::from));
+            createds.push(m.created_at);
+        }
         sqlx::query(
             "INSERT INTO pm_messages (
                 id, conversation_id, sender_id, sender_name_snapshot,
                 body_raw, body_format, body_html_cache, render_version, ip_addr, created_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9)
+             SELECT id, cid, sender, sname, raw, fmt, html, 1, ip, created
+             FROM UNNEST(
+                $1::bigint[], $2::bigint[], $3::bigint[], $4::text[],
+                $5::text[], $6::text[], $7::text[], $8::inet[], $9::timestamptz[]
+             ) AS v(id, cid, sender, sname, raw, fmt, html, ip, created)
              ON CONFLICT (id) DO NOTHING",
         )
-        .bind(m.id)
-        .bind(m.conversation_id)
-        .bind(sender)
-        .bind(&m.sender_name_snapshot)
-        .bind(&m.body_raw)
-        .bind(body_format_str(m.body_format))
-        .bind(html)
-        .bind(m.ip_addr.map(IpNetwork::from))
-        .bind(m.created_at)
+        .bind(&ids)
+        .bind(&cids)
+        .bind(&senders)
+        .bind(&sender_names)
+        .bind(&raws)
+        .bind(&fmts)
+        .bind(&htmls)
+        .bind(&ips)
+        .bind(&createds)
         .execute(pool)
         .await?;
     }
@@ -1226,64 +1416,121 @@ async fn load_bans_read_state_and_mod(
         }
     }
 
+    let mut dedup_trs: HashMap<(i64, i64), (i64, bool)> = HashMap::new();
     for trs in &dataset.topic_read_states {
         if valid_users.contains(&trs.user_id) && valid_topics.contains(&trs.topic_id) {
-            sqlx::query(
-                "INSERT INTO topic_read_state (user_id, topic_id, last_read_post_id, is_unwatched)
-                 VALUES ($1, $2, $3, $4)
-                 ON CONFLICT (user_id, topic_id) DO UPDATE SET
-                    last_read_post_id = GREATEST(topic_read_state.last_read_post_id, EXCLUDED.last_read_post_id),
-                    is_unwatched = EXCLUDED.is_unwatched",
-            )
-            .bind(trs.user_id)
-            .bind(trs.topic_id)
-            .bind(trs.last_read_post_id.max(0))
-            .bind(trs.is_unwatched)
-            .execute(pool)
-            .await?;
+            let pid = trs.last_read_post_id.max(0);
+            dedup_trs
+                .entry((trs.user_id, trs.topic_id))
+                .and_modify(|(best, unwatched)| {
+                    *best = (*best).max(pid);
+                    *unwatched = *unwatched || trs.is_unwatched;
+                })
+                .or_insert((pid, trs.is_unwatched));
         }
     }
+    let trs_vec: Vec<((i64, i64), (i64, bool))> = dedup_trs.into_iter().collect();
+    const READ_BATCH: usize = 5_000;
+    for chunk in trs_vec.chunks(READ_BATCH) {
+        let mut uids = Vec::with_capacity(chunk.len());
+        let mut tids = Vec::with_capacity(chunk.len());
+        let mut pids = Vec::with_capacity(chunk.len());
+        let mut unws = Vec::with_capacity(chunk.len());
+        for &((uid, tid), (pid, unw)) in chunk {
+            uids.push(uid);
+            tids.push(tid);
+            pids.push(pid);
+            unws.push(unw);
+        }
+        sqlx::query(
+            "INSERT INTO topic_read_state (user_id, topic_id, last_read_post_id, is_unwatched)
+             SELECT uid, tid, pid, unw
+             FROM UNNEST($1::bigint[], $2::bigint[], $3::bigint[], $4::bool[])
+                  AS v(uid, tid, pid, unw)
+             ON CONFLICT (user_id, topic_id) DO UPDATE SET
+                last_read_post_id = GREATEST(topic_read_state.last_read_post_id, EXCLUDED.last_read_post_id),
+                is_unwatched = EXCLUDED.is_unwatched",
+        )
+        .bind(&uids)
+        .bind(&tids)
+        .bind(&pids)
+        .bind(&unws)
+        .execute(pool)
+        .await?;
+    }
 
+    let mut dedup_brs: HashMap<(i64, i64), i64> = HashMap::new();
     for brs in &dataset.board_read_states {
         if valid_users.contains(&brs.user_id) && valid_boards.contains(&brs.board_id) {
-            sqlx::query(
-                "INSERT INTO board_read_state (user_id, board_id, mark_read_cutoff_post_id)
-                 VALUES ($1, $2, $3)
-                 ON CONFLICT (user_id, board_id) DO UPDATE SET
-                    mark_read_cutoff_post_id = GREATEST(board_read_state.mark_read_cutoff_post_id, EXCLUDED.mark_read_cutoff_post_id)",
-            )
-            .bind(brs.user_id)
-            .bind(brs.board_id)
-            .bind(brs.mark_read_cutoff_post_id.max(0))
-            .execute(pool)
-            .await?;
+            let cutoff = brs.mark_read_cutoff_post_id.max(0);
+            dedup_brs
+                .entry((brs.user_id, brs.board_id))
+                .and_modify(|best| *best = (*best).max(cutoff))
+                .or_insert(cutoff);
         }
     }
-
-    for bs in &dataset.board_subscriptions {
-        if valid_users.contains(&bs.user_id) && valid_boards.contains(&bs.board_id) {
-            sqlx::query(
-                "INSERT INTO board_subscriptions (user_id, board_id)
-                 VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            )
-            .bind(bs.user_id)
-            .bind(bs.board_id)
-            .execute(pool)
-            .await?;
+    let brs_vec: Vec<((i64, i64), i64)> = dedup_brs.into_iter().collect();
+    for chunk in brs_vec.chunks(READ_BATCH) {
+        let mut uids = Vec::with_capacity(chunk.len());
+        let mut bids = Vec::with_capacity(chunk.len());
+        let mut cutoffs = Vec::with_capacity(chunk.len());
+        for &((uid, bid), cutoff) in chunk {
+            uids.push(uid);
+            bids.push(bid);
+            cutoffs.push(cutoff);
         }
+        sqlx::query(
+            "INSERT INTO board_read_state (user_id, board_id, mark_read_cutoff_post_id)
+             SELECT uid, bid, cutoff
+             FROM UNNEST($1::bigint[], $2::bigint[], $3::bigint[]) AS v(uid, bid, cutoff)
+             ON CONFLICT (user_id, board_id) DO UPDATE SET
+                mark_read_cutoff_post_id = GREATEST(board_read_state.mark_read_cutoff_post_id, EXCLUDED.mark_read_cutoff_post_id)",
+        )
+        .bind(&uids)
+        .bind(&bids)
+        .bind(&cutoffs)
+        .execute(pool)
+        .await?;
     }
 
-    for ts in &dataset.topic_subscriptions {
-        if valid_users.contains(&ts.user_id) && valid_topics.contains(&ts.topic_id) {
-            sqlx::query(
-                "INSERT INTO topic_subscriptions (user_id, topic_id)
-                 VALUES ($1, $2) ON CONFLICT DO NOTHING",
-            )
-            .bind(ts.user_id)
-            .bind(ts.topic_id)
-            .execute(pool)
-            .await?;
-        }
+    let bsubs: Vec<(i64, i64)> = dataset
+        .board_subscriptions
+        .iter()
+        .filter(|bs| valid_users.contains(&bs.user_id) && valid_boards.contains(&bs.board_id))
+        .map(|bs| (bs.user_id, bs.board_id))
+        .collect();
+    for chunk in bsubs.chunks(READ_BATCH) {
+        let uids: Vec<i64> = chunk.iter().map(|&(u, _)| u).collect();
+        let bids: Vec<i64> = chunk.iter().map(|&(_, b)| b).collect();
+        sqlx::query(
+            "INSERT INTO board_subscriptions (user_id, board_id)
+             SELECT uid, bid FROM UNNEST($1::bigint[], $2::bigint[]) AS v(uid, bid)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&uids)
+        .bind(&bids)
+        .execute(pool)
+        .await?;
+    }
+
+    let tsubs: Vec<(i64, i64)> = dataset
+        .topic_subscriptions
+        .iter()
+        .filter(|ts| valid_users.contains(&ts.user_id) && valid_topics.contains(&ts.topic_id))
+        .map(|ts| (ts.user_id, ts.topic_id))
+        .collect();
+    for chunk in tsubs.chunks(READ_BATCH) {
+        let uids: Vec<i64> = chunk.iter().map(|&(u, _)| u).collect();
+        let tids: Vec<i64> = chunk.iter().map(|&(_, t)| t).collect();
+        sqlx::query(
+            "INSERT INTO topic_subscriptions (user_id, topic_id)
+             SELECT uid, tid FROM UNNEST($1::bigint[], $2::bigint[]) AS v(uid, tid)
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(&uids)
+        .bind(&tids)
+        .execute(pool)
+        .await?;
     }
 
     for d in &dataset.drafts {
@@ -1369,22 +1616,44 @@ async fn load_bans_read_state_and_mod(
         }
     }
 
-    for ev in &dataset.audit_events {
-        let actor = ev.actor_id.filter(|id| valid_users.contains(id));
+    const AUDIT_BATCH: usize = 2_000;
+    for chunk in dataset.audit_events.chunks(AUDIT_BATCH) {
+        let mut actors = Vec::with_capacity(chunk.len());
+        let mut actor_names = Vec::with_capacity(chunk.len());
+        let mut actions = Vec::with_capacity(chunk.len());
+        let mut ttypes = Vec::with_capacity(chunk.len());
+        let mut tids = Vec::with_capacity(chunk.len());
+        let mut ips: Vec<Option<IpNetwork>> = Vec::with_capacity(chunk.len());
+        let mut metas = Vec::with_capacity(chunk.len());
+        let mut createds = Vec::with_capacity(chunk.len());
+        for ev in chunk {
+            actors.push(ev.actor_id.filter(|id| valid_users.contains(id)));
+            actor_names.push(ev.actor_name_snapshot.as_str());
+            actions.push(ev.action.as_str());
+            ttypes.push(ev.target_type.as_str());
+            tids.push(ev.target_id);
+            ips.push(ev.ip_addr.map(IpNetwork::from));
+            metas.push(&ev.metadata);
+            createds.push(ev.created_at);
+        }
         sqlx::query(
             "INSERT INTO audit_log (
                 actor_id, actor_name_snapshot, action, target_type, target_id, ip_addr, metadata, created_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+             SELECT actor, aname, act, ttype, tid, ip, meta, created
+             FROM UNNEST(
+                $1::bigint[], $2::text[], $3::text[], $4::text[],
+                $5::bigint[], $6::inet[], $7::jsonb[], $8::timestamptz[]
+             ) AS v(actor, aname, act, ttype, tid, ip, meta, created)",
         )
-        .bind(actor)
-        .bind(&ev.actor_name_snapshot)
-        .bind(&ev.action)
-        .bind(&ev.target_type)
-        .bind(ev.target_id)
-        .bind(ev.ip_addr.map(IpNetwork::from))
-        .bind(&ev.metadata)
-        .bind(ev.created_at)
+        .bind(&actors)
+        .bind(&actor_names)
+        .bind(&actions)
+        .bind(&ttypes)
+        .bind(&tids)
+        .bind(&ips)
+        .bind(&metas)
+        .bind(&createds)
         .execute(pool)
         .await?;
     }
