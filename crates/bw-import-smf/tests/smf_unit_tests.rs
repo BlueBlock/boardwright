@@ -9,7 +9,7 @@ use bw_import_smf::tables::{TableBucket, classify_table};
 use bw_import_smf::util::{
     ClassifiedPassword, classify_password_hash, decode_smf_entities, ip_range_to_cidrs,
     mask_dsn_password, parse_attachment_dir_arg, parse_attachment_upload_dirs, parse_smf_ip,
-    resolve_attachment_path, to_bw_password_scheme, validate_prefix,
+    resolve_attachment_path, resolve_custom_avatar_path, to_bw_password_scheme, validate_prefix,
 };
 use chrono::Utc;
 use tempfile::TempDir;
@@ -114,6 +114,32 @@ fn parses_all_attachment_dir_formats_and_resolves_disk_files() {
     assert_eq!(
         resolve_attachment_path(&php_dirs, 1, 99, "missing", "none.bin"),
         None::<PathBuf>
+    );
+
+    // Custom avatar directory resolution (direct filename, path traversal rejection, fallback)
+    let avs = tmp.path().join("avs");
+    std::fs::create_dir_all(&avs).expect("avs");
+    std::fs::write(avs.join("avatar_7_1700000000.png"), b"png").expect("av1");
+    assert_eq!(
+        resolve_custom_avatar_path(
+            Some(&avs),
+            &php_dirs,
+            1,
+            55,
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "avatar_7_1700000000.png"
+        ),
+        Some(avs.join("avatar_7_1700000000.png"))
+    );
+    // Path traversal attempt must not escape custom_avatar_dir
+    assert_eq!(
+        resolve_custom_avatar_path(Some(&avs), &php_dirs, 1, 56, "", "../att1/10_deadbeef"),
+        None::<PathBuf>
+    );
+    // Falls back to attachmentUploadDir when not in custom_avatar_dir
+    assert_eq!(
+        resolve_custom_avatar_path(Some(&avs), &php_dirs, 1, 10, "deadbeef", "file.png"),
+        Some(f1.join("10_deadbeef"))
     );
 }
 
@@ -256,6 +282,10 @@ fn classifies_stock_and_third_party_tables() {
     );
     assert_eq!(
         classify_table("smf_", "smf_sessions"),
+        TableBucket::SkippedEphemeral
+    );
+    assert_eq!(
+        classify_table("smf_", "smf_log_search_words"),
         TableBucket::SkippedEphemeral
     );
     assert_eq!(

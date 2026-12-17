@@ -32,6 +32,7 @@ pub struct SmfSchemaInfo {
     pub allow_guest_access: bool,
     pub site_name: Option<String>,
     pub attachment_upload_dir_raw: Option<String>,
+    pub custom_avatar_dir_raw: Option<String>,
     pub recycle_enable: bool,
     pub recycle_board_id: Option<i64>,
     pub tables: Vec<TableMeta>,
@@ -220,6 +221,10 @@ pub async fn introspect_schema(pool: &MySqlPool, prefix: &str) -> Result<SmfSche
         .get("mbname")
         .map(|s| crate::util::decode_smf_entities(s));
     let attachment_upload_dir_raw = settings_map.get("attachmentUploadDir").cloned();
+    let custom_avatar_dir_raw = settings_map
+        .get("custom_avatar_dir")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let recycle_enable = settings_map
         .get("recycle_enable")
         .is_some_and(|v| v.trim() == "1");
@@ -237,6 +242,7 @@ pub async fn introspect_schema(pool: &MySqlPool, prefix: &str) -> Result<SmfSche
         allow_guest_access,
         site_name,
         attachment_upload_dir_raw,
+        custom_avatar_dir_raw,
         recycle_enable,
         recycle_board_id,
         tables,

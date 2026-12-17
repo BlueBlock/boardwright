@@ -1,0 +1,16 @@
+# Keep Docker build context fast, minimal, and free of local artifacts
+.git/
+.github/
+.local/
+target/
+data/
+docs/
+prototypes/
+scripts/
+*.sql
+*.sql.gz
+*.dump
+*.bak
+.env
+.env.*
+boardwright.toml

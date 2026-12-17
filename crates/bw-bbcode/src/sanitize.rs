@@ -116,7 +116,16 @@ pub fn sanitize_html(raw_html: &str) -> String {
         .add_allowed_classes("details", &["bw-spoiler"])
         .add_allowed_classes("figure", &["bw-inline-attach"])
         .add_allowed_classes("img", &["bw-smiley"])
-        .add_allowed_classes("a", &["bw-attach-link", "bw-external-img-link"])
+        .add_allowed_classes(
+            "a",
+            &[
+                "bw-attach-link",
+                "bw-external-img-link",
+                "bw-mention",
+                "bw-embed-link",
+            ],
+        )
+        .add_allowed_classes("span", &["bw-mention"])
         .attribute_filter(|element, attribute, value| {
             if attribute == "style" {
                 return filter_safe_style(element, value).map(Cow::Owned);

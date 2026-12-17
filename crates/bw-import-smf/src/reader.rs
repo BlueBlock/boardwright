@@ -26,7 +26,7 @@ use crate::pm::{RawSmfPm, RawSmfPmLabel, RawSmfPmLabeledMsg, RawSmfPmRecipient, 
 use crate::schema::{SmfSchemaInfo, connect_read_only_mysql, introspect_schema};
 use crate::util::{
     classify_password_hash, decode_smf_entities, parse_attachment_upload_dirs, parse_smf_ip,
-    resolve_attachment_path, slugify, to_bw_password_scheme,
+    resolve_attachment_path, resolve_custom_avatar_path, slugify, to_bw_password_scheme,
 };
 
 #[derive(Debug, Clone)]
@@ -34,6 +34,7 @@ pub struct ImportSmfConfig {
     pub mysql_url: String,
     pub prefix: String,
     pub attachments_dir_overrides: Vec<(Option<i32>, PathBuf)>,
+    pub custom_avatar_dir_override: Option<PathBuf>,
     pub dry_run: bool,
     pub delta: bool,
     pub totp_key: Option<[u8; 32]>,
@@ -910,6 +911,10 @@ async fn read_attachments(
         schema.attachment_upload_dir_raw.as_deref(),
         &cfg.attachments_dir_overrides,
     );
+    let custom_avatar_dir = cfg
+        .custom_avatar_dir_override
+        .clone()
+        .or_else(|| schema.custom_avatar_dir_raw.as_deref().map(PathBuf::from));
     let att_tbl = schema.tbl("attachments");
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_attach AS SIGNED) AS id_attach, CAST(id_thumb AS SIGNED) AS id_thumb,
@@ -947,7 +952,18 @@ async fn read_attachments(
         let id_folder = i32::try_from(r.try_get::<i64, _>("id_folder")?).unwrap_or(1);
         let filename: String = r.try_get("filename")?;
         let file_hash: String = r.try_get("file_hash")?;
-        let path = resolve_attachment_path(&dirs, id_folder, id, &file_hash, &filename);
+        let path = if att_type == 1 {
+            resolve_custom_avatar_path(
+                custom_avatar_dir.as_deref(),
+                &dirs,
+                id_folder,
+                id,
+                &file_hash,
+                &filename,
+            )
+        } else {
+            resolve_attachment_path(&dirs, id_folder, id, &file_hash, &filename)
+        };
 
         if att_type == 3 {
             if let Some(p) = path {

@@ -34,7 +34,7 @@ fn walk_plain(node: &Node, out: &mut String) {
             if name == "attach" {
                 return;
             }
-            if name == "spoiler"
+            if matches!(name.as_str(), "spoiler" | "hide")
                 && let Some(title) = default_attr
             {
                 out.push_str(title);
@@ -47,6 +47,7 @@ fn walk_plain(node: &Node, out: &mut String) {
                 name.as_str(),
                 "quote"
                     | "spoiler"
+                    | "hide"
                     | "list"
                     | "li"
                     | "*"

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use bw_core::types::PasswordScheme;
 use ipnet::{IpNet, Ipv4Net, Ipv6Net};
@@ -306,6 +306,52 @@ pub fn resolve_attachment_path(
         return Some(legacy);
     }
     None
+}
+
+/// Resolves an SMF custom uploaded avatar (`attachment_type = 1`) on disk.
+///
+/// When `custom_avatar_enabled = 1`, SMF stores custom avatars inside `custom_avatar_dir`
+/// directly under `filename` (e.g. `avatar_42_1700000000.png`), even when `file_hash` is set.
+/// Falls back to hashed filenames inside `custom_avatar_dir` and finally to the standard
+/// `attachmentUploadDir` resolver for sites that store avatars alongside attachments.
+#[must_use]
+pub fn resolve_custom_avatar_path(
+    custom_avatar_dir: Option<&Path>,
+    dirs: &BTreeMap<i32, PathBuf>,
+    id_folder: i32,
+    id_attach: i64,
+    file_hash: &str,
+    filename: &str,
+) -> Option<PathBuf> {
+    if let Some(dir) = custom_avatar_dir
+        && dir.is_dir()
+    {
+        let trimmed_name = filename.trim();
+        let is_single_normal_component = !trimmed_name.is_empty()
+            && !trimmed_name.contains('/')
+            && !trimmed_name.contains('\\')
+            && !trimmed_name.contains('\0')
+            && matches!(
+                Path::new(trimmed_name)
+                    .components()
+                    .collect::<Vec<_>>()
+                    .as_slice(),
+                [Component::Normal(_)]
+            );
+        if is_single_normal_component {
+            let direct = dir.join(trimmed_name);
+            if direct.is_file() {
+                return Some(direct);
+            }
+        }
+        let mut custom_map = BTreeMap::new();
+        custom_map.insert(1, dir.to_path_buf());
+        if let Some(found) = resolve_attachment_path(&custom_map, 1, id_attach, file_hash, filename)
+        {
+            return Some(found);
+        }
+    }
+    resolve_attachment_path(dirs, id_folder, id_attach, file_hash, filename)
 }
 
 /// Parses SMF IP bytes (`VARCHAR` text in SMF 2.0 or `VARBINARY(16)` in SMF 2.1).

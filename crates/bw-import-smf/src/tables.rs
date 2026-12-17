@@ -82,6 +82,7 @@ const SKIPPED_EPHEMERAL: &[&str] = &[
     "log_search_results",
     "log_search_subjects",
     "log_search_topics",
+    "log_search_words",
     "log_spider_hits",
     "log_spider_stats",
     "member_logins",

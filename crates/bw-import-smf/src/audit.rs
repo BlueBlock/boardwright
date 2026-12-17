@@ -17,7 +17,7 @@ use crate::schema::{SmfGeneration, SmfSchemaInfo, connect_read_only_mysql, intro
 use crate::tables::{TableBucket, classify_table};
 use crate::util::{
     ClassifiedPassword, classify_password_hash, parse_attachment_upload_dirs,
-    resolve_attachment_path,
+    resolve_attachment_path, resolve_custom_avatar_path,
 };
 
 #[derive(Debug, Clone)]
@@ -25,6 +25,7 @@ pub struct AuditSmfConfig {
     pub mysql_url: String,
     pub prefix: String,
     pub attachments_dir_overrides: Vec<(Option<i32>, PathBuf)>,
+    pub custom_avatar_dir_override: Option<PathBuf>,
     pub bbcode_workers: Option<usize>,
     pub fail_on_missing_attach: bool,
 }
@@ -343,13 +344,17 @@ async fn classify_all_tables(
 ) -> Result<AuditTableGroups, SmfError> {
     let mut groups = AuditTableGroups::default();
     for tm in &schema.tables {
+        // Ignore unrelated tables in a shared MySQL schema that do not use this SMF prefix.
+        if !tm.name.starts_with(&schema.prefix) {
+            continue;
+        }
         let bucket = classify_table(&schema.prefix, &tm.name);
+        let exact_count_bucket = bucket == TableBucket::Wave1Core
+            || bucket == TableBucket::Wave2Interactive
+            || (bucket == TableBucket::UnmappedThirdParty && tm.rows_approx <= 1_000_000);
         let entry = TableCountEntry {
             name: tm.name.clone(),
-            rows: if bucket == TableBucket::Wave1Core
-                || bucket == TableBucket::Wave2Interactive
-                || bucket == TableBucket::UnmappedThirdParty
-            {
+            rows: if exact_count_bucket {
                 let escaped_tbl = tm.name.replace('`', "``");
                 sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                     "SELECT COUNT(*) FROM `{escaped_tbl}`"
@@ -509,6 +514,10 @@ async fn check_attachments(
         schema.attachment_upload_dir_raw.as_deref(),
         &cfg.attachments_dir_overrides,
     );
+    let custom_avatar_dir = cfg
+        .custom_avatar_dir_override
+        .clone()
+        .or_else(|| schema.custom_avatar_dir_raw.as_deref().map(PathBuf::from));
     let mut stats = AuditAttachments {
         folders_resolved: dirs.len(),
         ..Default::default()
@@ -547,8 +556,19 @@ async fn check_attachments(
                 _ => {}
             }
 
-            if let Some(path) =
+            let resolved = if att_type == 1 {
+                resolve_custom_avatar_path(
+                    custom_avatar_dir.as_deref(),
+                    &dirs,
+                    id_folder,
+                    last_id,
+                    &file_hash,
+                    &filename,
+                )
+            } else {
                 resolve_attachment_path(&dirs, id_folder, last_id, &file_hash, &filename)
+            };
+            if let Some(path) = resolved
                 && let Ok(meta) = std::fs::metadata(&path)
             {
                 let len = meta.len();

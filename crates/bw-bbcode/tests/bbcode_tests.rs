@@ -223,3 +223,47 @@ fn markdown_escapes_raw_html_and_extracts_clean_fts_and_mentions() {
     );
     assert!(!bb_out.plain_text.contains("author=old"));
 }
+
+#[test]
+fn renders_member_youtube_video_pdf_and_hide_tags_safely() {
+    let ctx = RenderContext {
+        base_path: "/forum",
+        ..RenderContext::default()
+    };
+    let raw = concat!(
+        "Ping [member=42]Alice_42[/member] and [member=bad]Bob[/member] ",
+        "[youtube]dQw4w9WgXcQ[/youtube] ",
+        "[youtube]https://youtu.be/abcDEF123_-?t=10[/youtube] ",
+        "[youtube]javascript:alert(1)[/youtube] ",
+        "[video]https://example.org/clip.mp4[/video] ",
+        "[pdf=https://example.org/doc.pdf]Spec PDF[/pdf] ",
+        "[pdf]javascript:evil()[/pdf] ",
+        "[hide=Details]Secret note[/hide]"
+    );
+
+    let out = render_bbcode(raw, &ctx, &[]);
+    assert!(out.html.contains("class=\"bw-mention\""));
+    assert!(out.html.contains("href=\"/forum/users/42\""));
+    assert!(out.html.contains(">@Alice_42</a>"));
+    assert!(out.html.contains("<span class=\"bw-mention\">@Bob</span>"));
+    assert!(
+        out.html
+            .contains("href=\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\"")
+    );
+    assert!(
+        out.html
+            .contains("href=\"https://www.youtube.com/watch?v=abcDEF123_-\"")
+    );
+    assert!(out.html.contains("data-bw-embed=\"youtube\""));
+    assert!(out.html.contains("href=\"https://example.org/clip.mp4\""));
+    assert!(out.html.contains("href=\"https://example.org/doc.pdf\""));
+    assert!(out.html.contains("[PDF: Spec PDF]"));
+    assert!(out.html.contains("<summary>Hidden: Details</summary>"));
+    assert!(!out.html.contains("href=\"javascript:"));
+    assert!(!out.html.contains("<iframe"));
+    assert_eq!(
+        out.mentions,
+        vec!["alice_42".to_string(), "bob".to_string()]
+    );
+    assert!(out.diagnostics.unknown_tags.is_empty());
+}

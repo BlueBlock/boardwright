@@ -145,6 +145,9 @@ enum AuditCommand {
         /// Override attachment folder(s): <PATH> or <folder_id>=<PATH> (repeatable)
         #[arg(long = "attachments-dir", value_name = "SPEC")]
         attachments_dir: Vec<String>,
+        /// Override SMF custom uploaded avatars directory (`custom_avatar_dir`)
+        #[arg(long)]
+        custom_avatar_dir: Option<PathBuf>,
         /// Write Markdown audit report to FILE (or '-' for stdout)
         #[arg(long)]
         output_md: Option<PathBuf>,
@@ -232,6 +235,9 @@ enum ImportCommand {
         /// Override attachment folder(s): <PATH> or <folder_id>=<PATH> (repeatable)
         #[arg(long = "attachments-dir", value_name = "SPEC")]
         attachments_dir: Vec<String>,
+        /// Override SMF custom uploaded avatars directory (`custom_avatar_dir`)
+        #[arg(long)]
+        custom_avatar_dir: Option<PathBuf>,
         /// Boardwright local attachment/blob storage directory
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
@@ -688,6 +694,7 @@ async fn run() -> Result<(), RunError> {
                     mysql_url,
                     prefix,
                     attachments_dir,
+                    custom_avatar_dir,
                     output_md,
                     output_json,
                     bbcode_workers,
@@ -707,6 +714,14 @@ async fn run() -> Result<(), RunError> {
                 }
                 overrides.push(parsed);
             }
+            if let Some(ref dir) = custom_avatar_dir
+                && !dir.is_dir()
+            {
+                return Err(RunError::Config(format!(
+                    "unreadable --custom-avatar-dir path: {}",
+                    dir.display()
+                )));
+            }
             eprintln!(
                 "Auditing SMF database at {}...",
                 mask_dsn_password(&mysql_url)
@@ -715,6 +730,7 @@ async fn run() -> Result<(), RunError> {
                 mysql_url,
                 prefix,
                 attachments_dir_overrides: overrides,
+                custom_avatar_dir_override: custom_avatar_dir,
                 bbcode_workers,
                 fail_on_missing_attach,
             })
@@ -1036,6 +1052,7 @@ async fn run() -> Result<(), RunError> {
                     database_url,
                     prefix,
                     attachments_dir,
+                    custom_avatar_dir,
                     data_dir,
                     dry_run,
                     delta,
@@ -1049,6 +1066,14 @@ async fn run() -> Result<(), RunError> {
                 let parsed =
                     parse_attachment_dir_arg(spec).map_err(|e| RunError::Config(e.to_string()))?;
                 overrides.push(parsed);
+            }
+            if let Some(ref dir) = custom_avatar_dir
+                && !dir.is_dir()
+            {
+                return Err(RunError::Config(format!(
+                    "unreadable --custom-avatar-dir path: {}",
+                    dir.display()
+                )));
             }
             let totp_key = match totp_encryption_key {
                 Some(ref raw) if !raw.trim().is_empty() => Some(
@@ -1075,6 +1100,7 @@ async fn run() -> Result<(), RunError> {
                     mysql_url,
                     prefix,
                     attachments_dir_overrides: overrides,
+                    custom_avatar_dir_override: custom_avatar_dir,
                     dry_run,
                     delta,
                     totp_key,

@@ -314,13 +314,14 @@ fn render_element(
         }
         "tr" => wrap_simple("tr", children, ctx, out, stats, inside_link),
         "td" | "th" => render_table_cell(name, attrs, children, ctx, out, stats, inside_link),
-        "spoiler" => {
+        "spoiler" | "hide" => {
             out.push_str("<details class=\"bw-spoiler\" data-bw-spoiler=\"1\"><summary>");
+            let prefix = if name == "hide" { "Hidden" } else { "Spoiler" };
             if let Some(title) = default_attr.filter(|s| !s.trim().is_empty()) {
-                out.push_str("Spoiler: ");
+                let _ = write!(out, "{prefix}: ");
                 push_html_escaped(title.trim(), out);
             } else {
-                out.push_str("Spoiler");
+                out.push_str(prefix);
             }
             out.push_str("</summary><div class=\"bw-spoiler-body\">");
             for c in children {
@@ -328,6 +329,10 @@ fn render_element(
             }
             out.push_str("</div></details>");
         }
+        "member" => render_member(default_attr, children, ctx, out, inside_link),
+        "youtube" => render_youtube(default_attr, children, out),
+        "video" => render_media_link("Video", default_attr, children, out),
+        "pdf" => render_media_link("PDF", default_attr, children, out),
         "abbr" | "acronym" => {
             let title = default_attr.unwrap_or("").trim();
             out.push_str("<abbr title=\"");
@@ -387,6 +392,162 @@ fn wrap_simple(
         render_node(c, ctx, out, stats, inside_link);
     }
     let _ = write!(out, "</{tag}>");
+}
+
+fn render_member(
+    default_attr: Option<&str>,
+    children: &[Node],
+    ctx: &RenderContext<'_>,
+    out: &mut String,
+    inside_link: bool,
+) {
+    let raw_name = collect_raw_text(children);
+    let trimmed_name = raw_name.trim();
+    let display = trimmed_name.strip_prefix('@').unwrap_or(trimmed_name);
+    let member_id = default_attr
+        .map(str::trim)
+        .and_then(|s| s.parse::<i64>().ok())
+        .filter(|&id| id > 0);
+
+    if let Some(id) = member_id
+        && !inside_link
+    {
+        let base = ctx.base_path.trim_end_matches('/');
+        let _ = write!(out, "<a class=\"bw-mention\" href=\"{base}/users/{id}\">@");
+        if display.is_empty() {
+            let _ = write!(out, "user{id}");
+        } else {
+            push_html_escaped(display, out);
+        }
+        out.push_str("</a>");
+    } else {
+        out.push_str("<span class=\"bw-mention\">@");
+        if display.is_empty() {
+            out.push_str("member");
+        } else {
+            push_html_escaped(display, out);
+        }
+        out.push_str("</span>");
+    }
+}
+
+fn render_youtube(default_attr: Option<&str>, children: &[Node], out: &mut String) {
+    let inner = collect_raw_text(children);
+    let inner_trimmed = inner.trim();
+    let source = default_attr
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(inner_trimmed);
+
+    if let Some(video_id) = extract_youtube_id(source) {
+        let canonical = format!("https://www.youtube.com/watch?v={video_id}");
+        let label = if default_attr.is_some() && !inner_trimmed.is_empty() {
+            inner_trimmed
+        } else {
+            canonical.as_str()
+        };
+        out.push_str("<div class=\"bw-embed-card\" data-bw-embed=\"youtube\"><a class=\"bw-embed-link\" href=\"");
+        push_html_escaped(&canonical, out);
+        out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer ugc\">YouTube: ");
+        push_html_escaped(label, out);
+        out.push_str("</a></div>");
+    } else if let Some(safe_url) = sanitize_href(source)
+        && (safe_url.starts_with("https://") || safe_url.starts_with("http://"))
+    {
+        let label = if default_attr.is_some() && !inner_trimmed.is_empty() {
+            inner_trimmed
+        } else {
+            safe_url.as_str()
+        };
+        out.push_str("<a class=\"bw-embed-link\" href=\"");
+        push_html_escaped(&safe_url, out);
+        out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer ugc\">[YouTube: ");
+        push_html_escaped(label, out);
+        out.push_str("]</a>");
+    } else {
+        push_html_escaped(source, out);
+    }
+}
+
+fn render_media_link(kind: &str, default_attr: Option<&str>, children: &[Node], out: &mut String) {
+    let inner = collect_raw_text(children);
+    let inner_trimmed = inner.trim();
+    let target = default_attr
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(inner_trimmed);
+
+    if let Some(safe_url) = sanitize_href(target)
+        && (safe_url.starts_with("https://") || safe_url.starts_with("http://"))
+    {
+        let label = if default_attr.is_some() && !inner_trimmed.is_empty() {
+            inner_trimmed
+        } else {
+            safe_url.as_str()
+        };
+        out.push_str("<a class=\"bw-embed-link\" href=\"");
+        push_html_escaped(&safe_url, out);
+        let _ = write!(
+            out,
+            "\" target=\"_blank\" rel=\"noopener noreferrer ugc\">[{kind}: "
+        );
+        push_html_escaped(label, out);
+        out.push_str("]</a>");
+    } else {
+        push_html_escaped(target, out);
+    }
+}
+
+fn is_youtube_video_id(candidate: &str) -> bool {
+    candidate.len() == 11
+        && candidate
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn extract_youtube_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if is_youtube_video_id(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let without_www = without_scheme
+        .strip_prefix("www.")
+        .or_else(|| without_scheme.strip_prefix("m."))
+        .unwrap_or(without_scheme);
+
+    if let Some(rest) = without_www.strip_prefix("youtu.be/") {
+        let id = rest.split(['?', '&', '/', '#']).next().unwrap_or("");
+        if is_youtube_video_id(id) {
+            return Some(id.to_string());
+        }
+    }
+    let yt_path = without_www
+        .strip_prefix("youtube.com/")
+        .or_else(|| without_www.strip_prefix("youtube-nocookie.com/"))?;
+
+    if let Some((_, query)) = yt_path.split_once('?') {
+        for pair in query.split('&') {
+            if let Some(val) = pair.strip_prefix("v=") {
+                let id = val.split('#').next().unwrap_or("");
+                if is_youtube_video_id(id) {
+                    return Some(id.to_string());
+                }
+            }
+        }
+    }
+    for prefix in ["embed/", "shorts/", "v/", "live/"] {
+        if let Some(rest) = yt_path.strip_prefix(prefix) {
+            let id = rest.split(['?', '&', '/', '#']).next().unwrap_or("");
+            if is_youtube_video_id(id) {
+                return Some(id.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn render_img(

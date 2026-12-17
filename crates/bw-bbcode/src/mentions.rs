@@ -45,7 +45,26 @@ fn walk_nodes(nodes: &[Node], seen: &mut HashSet<String>, ordered: &mut Vec<Stri
             Node::Text(t) => scan_line_for_mentions(t, seen, ordered),
             Node::Verbatim { .. } | Node::SelfClosing { .. } => {}
             Node::Element { name, children, .. } => {
-                if matches!(name.as_str(), "quote" | "url" | "iurl" | "email" | "img") {
+                if matches!(
+                    name.as_str(),
+                    "quote" | "url" | "iurl" | "email" | "img" | "youtube" | "video" | "pdf"
+                ) {
+                    continue;
+                }
+                if name == "member" {
+                    let raw = crate::render::collect_raw_text(children);
+                    let candidate = raw.trim().trim_start_matches('@');
+                    if (3..=32).contains(&candidate.len())
+                        && candidate.as_bytes()[0].is_ascii_alphanumeric()
+                        && candidate
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+                    {
+                        let lower = candidate.to_ascii_lowercase();
+                        if seen.insert(lower.clone()) {
+                            ordered.push(lower);
+                        }
+                    }
                     continue;
                 }
                 walk_nodes(children, seen, ordered);
