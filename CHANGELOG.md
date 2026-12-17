@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes to Boardwright are documented in this file.
+
+## [1.5.0] - 2026-12-17
+
+### Highlights
+- **Core Classic Bulletin-Board Platform (`v1.0`):**
+  - 12-crate pure-Rust workspace (`unsafe_code = "forbid"`, zero external CDNs, zero telemetry) powered by Axum, MiniJinja, HTMX, and PostgreSQL (`sqlx`).
+  - Multi-theme SSR engine (`themes/default/` Light/Dark + `themes/retro-bbs/` Amber/Green CRT), `site.base_path` subpath routing, 3-tier monotonic cutoff-safe unread tracking, RBAC deny-wins permissions, Private Forum Mode (`allow_guest_access = false`), 3-layer anti-login-hammering, Argon2id + transparent legacy verify-and-rehash, TOTP 2FA, threaded PMs, polls, moderation suite, `LocalBlobStore` + `X-Accel-Redirect` + S3/R2 presigned URLs, background `jobs` runner, first-party plugins (`bw-embeds`, `bw-bookmarks`, `bw-activity`, `bw-reactions`), `extism` sandboxed WASM plugins, and HMAC-SHA256/SHA-512 webhooks.
+- **Beyond Classic Ergonomics (`v1.1`):**
+  - Threadmarks, Reader Mode (`?reader=1`), Thread Media Gallery (`?gallery=1`), OP-only & in-thread search, cross-device auto-saved drafts, highlight-to-quote, cross-page multi-quote, clipboard paste-to-upload with lossless EXIF/GPS stripping, RBAC-filtered internal backlinks, per-board Q&A Accepted Solutions, pure-Rust WebAuthn Passkeys, per-topic slow mode, static HTML Time Capsule archive export, optional SSE live updates, `Ctrl+K` Command Palette + `j`/`k` navigation, custom `.zip` smiley packs, new-member probation, private staff notes, and self-serve GDPR ZIP export.
+- **Post-Quantum Crypto-Agility, Registry & ActivityPub (`v1.2`–`v1.3`):**
+  - `v2:` Dual-AEAD Cascade (`XChaCha20-Poly1305` wrapping `AES-256-GCM`) with zero-downtime key rotation (`boardwright maintain rotate-secrets`).
+  - Dual-family post-quantum `.bwp` plugin & static Community Center registry signing (FIPS 204 ML-DSA-87 + FIPS 205 SLH-DSA-SHAKE-256f).
+  - Opt-in ActivityPub federation bridge with defederation domain blocklists and moderated remote replies (strictly off by default and hard-blocked in Private Forum Mode).
+  - Optional Topic Tags (`GET /tags/{slug}`) and `@mention` autocomplete.
+- **Power-User Search, 5-Platform Clean-Room Importers & Ops Polish (`v1.4`–`v1.5`):**
+  - Structured search operators (`author:`, `board:`, `tag:`, `is:solved`, `has:attachment`, `in:title`, `after:`, `before:`), Saved Searches, RBAC-filtered PostgreSQL FTS + opt-in Meilisearch backend, scheduled announcements, starter topic templates, and scheduled topic auto-lock.
+  - Clean-room read-only auditors & importers for **SMF 2.0/2.1** (including `--users-only`, `--dry-run`, `--delta`, `--custom-avatar-dir`, legacy URL redirects, and parity verifier), **phpBB 3.x**, **MyBB 1.8**, **Discourse**, and **XenForo 2.x**.
+  - `UNNEST`-batched PostgreSQL bulk loading for posts, PMs, read state, subscriptions, and audit logs, with embedded NUL-byte (`0x00`) sanitization for legacy MySQL text.
+  - Clean-room BBCode support for `[member]`, `[youtube]`, `[video]`, `[pdf]`, and `[hide]` alongside full SMF BBCode & Markdown rendering.
+  - Synthetic car-community beta sandbox preset (`boardwright dev seed --preset cars`).
+  - Unified 11-section admin navigation, `retro-bbs` theme parity, GitHub Actions CI, Docker Compose with optional `--profile meilisearch`, and BuildKit-cached `Dockerfile`.

@@ -148,15 +148,6 @@ pub fn parse_smf_legacy_query(raw_query: &str) -> Option<LegacySmfTarget> {
 }
 
 fn is_legacy_entry_path(uri_path: &str, state: &AppState) -> bool {
-    let candidates = std::iter::once(state.urls.base_path.as_str()).chain(
-        state.config.site.legacy_base_paths.iter().filter_map(|p| {
-            normalize_base_path(p)
-                .ok()
-                .map(|s| Box::leak(s.into_boxed_str()) as &str)
-        }),
-    );
-    // Avoid heap leaking: check base_path and normalized legacy_base_paths directly.
-    let _ = candidates;
     if matches_entry_for_base(uri_path, &state.urls.base_path) {
         return true;
     }

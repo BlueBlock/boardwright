@@ -88,7 +88,9 @@ cargo run -p bw-cli -- serve --config ./boardwright.toml
 ## Documentation
 
 - [AGENTS.md](AGENTS.md) — Contributor & AI-agent rules, privacy boundary, and clean-room policy
-- [docs/ROADMAP.md](docs/ROADMAP.md) — Complete milestone history (Phases 1–8)
+- [docs/ROADMAP.md](docs/ROADMAP.md) — Complete milestone history (Phases 1–9)
+- [CHANGELOG.md](CHANGELOG.md) — Release history and highlights
+- [boardwright.toml.example](boardwright.toml.example) — Annotated configuration template
 - [docs/specs/README.md](docs/specs/README.md) — Core v1.0 specifications
 - [docs/specs/V1_1_BEYOND_CLASSIC.md](docs/specs/V1_1_BEYOND_CLASSIC.md) — v1.1 Wave 1 & 2 specification
 - [docs/specs/V1_2_ECOSYSTEM.md](docs/specs/V1_2_ECOSYSTEM.md) — v1.2 PQ Registry, ActivityPub & phpBB specification

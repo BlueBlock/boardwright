@@ -1,0 +1,90 @@
+# Boardwright Configuration Example
+# Copy to `boardwright.toml` or generate via `boardwright setup`.
+# Every key can also be overridden with `BW__<SECTION>__<KEY>` environment variables.
+
+[server]
+bind = "127.0.0.1:8080"
+shutdown_grace_seconds = 30
+max_request_body_bytes = 16777216 # 16 MiB
+
+[site]
+public_url = "https://community.example.com"
+# Set to "/forum" for subpath deployments behind Caddy or nginx.
+base_path = "/"
+legacy_base_paths = []
+
+[database]
+url = "postgres://boardwright:REPLACE_WITH_DB_PASSWORD@127.0.0.1:5432/boardwright"
+max_connections = 20
+
+[storage]
+data_dir = "./data"
+# Optional nginx internal redirect prefix for zero-copy RBAC-checked attachment serving:
+# x_accel_prefix = "/_internal_blobs"
+x_accel_prefix = ""
+static_cdn_url = ""
+media_cdn_url = ""
+
+# Optional S3 / Cloudflare R2 BlobStore (short-lived presigned GET redirects):
+# [storage.s3]
+# bucket = "my-forum-blobs"
+# region = "auto"
+# endpoint = "https://<account-id>.r2.cloudflarestorage.com"
+# access_key_id = "REPLACE_WITH_ACCESS_KEY"
+# secret_access_key = "REPLACE_WITH_SECRET_KEY"
+# presign_ttl_seconds = 180
+
+[network]
+# Only trust proxy IP headers from explicitly listed proxy CIDRs.
+trusted_proxies = ["127.0.0.1/32", "::1/128"]
+# Allowed values: "peer" | "x-forwarded-for" | "cf-connecting-ip" | "true-client-ip"
+client_ip_header = "peer"
+
+[security]
+# Generate 32-byte hex keys: `openssl rand -hex 32`
+totp_encryption_key = "v2:REPLACE_WITH_64_HEX_CHARS"
+totp_previous_keys = []
+webhook_encryption_key = "v2:REPLACE_WITH_64_HEX_CHARS"
+webhook_previous_keys = []
+# "cascade_v2" (Dual-AEAD AES-256-GCM + XChaCha20-Poly1305) or "xchacha20_v1"
+secret_cipher = "cascade_v2"
+max_concurrent_hashes = 4
+
+[theme]
+themes_dir = "./themes"
+
+[plugins]
+plugins_dir = "./plugins"
+wasm_enabled = true
+allow_unsigned = false
+# "any_pqc" (ML-DSA-87 or SLH-DSA-SHAKE-256f) or "require_dual_pqc" (both families required)
+signature_policy = "any_pqc"
+registry_url = ""
+trusted_signing_keys = []
+
+[webhooks]
+allow_private_targets = false
+
+[smtp]
+enabled = false
+host = "127.0.0.1"
+port = 587
+username = ""
+password = ""
+from_address = "forum@example.com"
+from_name = "Boardwright Forum"
+
+[search]
+# "postgres" (default, zero external daemons) or "meilisearch" (optional scale backend)
+backend = "postgres"
+meilisearch_url = ""
+meilisearch_api_key = ""
+meilisearch_index = "boardwright_posts"
+
+[metrics]
+enabled = false
+bind = "127.0.0.1:9090"
+
+[logging]
+format = "pretty"
+level = "info"
