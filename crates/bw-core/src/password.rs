@@ -137,7 +137,18 @@ pub fn verify_password(
             }
         }
         PasswordScheme::SmfBcrypt => {
-            let valid = bcrypt::verify(password.as_str(), stored_hash).unwrap_or(false);
+            // SMF 2.1 hashes `lowercase_utf8(username) + raw_password` via PHP `password_hash(..., PASSWORD_BCRYPT)`
+            // (which truncates inputs at 72 bytes). Also accept raw-password `$2y$` hashes imported from
+            // phpBB 3.x / XenForo 2.x.
+            let mut smf_input = Zeroizing::new(Vec::with_capacity(username.len() + password.len()));
+            smf_input.extend_from_slice(username.to_lowercase().as_bytes());
+            smf_input.extend_from_slice(password.as_bytes());
+            let smf_slice = &smf_input[..smf_input.len().min(72)];
+            let pw_bytes = password.as_bytes();
+            let raw_slice = &pw_bytes[..pw_bytes.len().min(72)];
+
+            let valid = bcrypt::verify(smf_slice, stored_hash).unwrap_or(false)
+                || bcrypt::verify(raw_slice, stored_hash).unwrap_or(false);
             VerifyOutcome {
                 valid,
                 needs_rehash: valid,

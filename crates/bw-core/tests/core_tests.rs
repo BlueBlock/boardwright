@@ -196,7 +196,29 @@ fn password_hashing_and_legacy_smf_upgrade_paths() {
     assert!(res_sha1.valid);
     assert!(res_sha1.needs_rehash);
 
-    // Legacy SMF 2.1 bcrypt ($2y$)
+    // Legacy SMF 2.1 bcrypt ($2y$): bcrypt(lowercase_utf8(username) + raw_password)
+    let smf_bcrypt_hash = bcrypt::hash(format!("ada_l{}", pw.as_str()), 4).expect("smf bcrypt");
+    let res_smf_bcrypt = verify_password(
+        "Ada_L",
+        &pw,
+        &smf_bcrypt_hash,
+        PasswordScheme::SmfBcrypt,
+        cfg,
+    );
+    assert!(res_smf_bcrypt.valid);
+    assert!(res_smf_bcrypt.needs_rehash);
+    assert!(
+        !verify_password(
+            "Ada_L",
+            &wrong,
+            &smf_bcrypt_hash,
+            PasswordScheme::SmfBcrypt,
+            cfg
+        )
+        .valid
+    );
+
+    // Generic raw-password bcrypt ($2y$ from phpBB / XenForo)
     let bcrypt_hash = bcrypt::hash(pw.as_str(), 4).expect("bcrypt hash");
     let res_bcrypt = verify_password("ada_l", &pw, &bcrypt_hash, PasswordScheme::SmfBcrypt, cfg);
     assert!(res_bcrypt.valid);
