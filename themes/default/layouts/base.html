@@ -100,8 +100,9 @@
   </main>
 
   <footer class="bw-site-footer">
-    <div class="bw-wrap">
-      <span>Powered by Boardwright</span>
+    <div class="bw-wrap" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+      <span>Powered by Boardwright v{{ app_version }}</span>
+      <span>{{ now_utc() }}</span>
     </div>
   </footer>
 

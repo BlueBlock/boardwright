@@ -249,6 +249,11 @@ impl ThemeRegistry {
                 u_for_theme.theme_asset_url(&tid, &path)
             });
 
+            env.add_global("app_version", env!("CARGO_PKG_VERSION"));
+            env.add_function("now_utc", || {
+                chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
+            });
+
             for (name, src) in template_sources {
                 env.add_template_owned(name, src)?;
             }
