@@ -250,9 +250,11 @@ impl ThemeRegistry {
             });
 
             env.add_global("app_version", env!("CARGO_PKG_VERSION"));
+            env.add_global("asset_rev", embedded_asset_rev());
             env.add_function("now_utc", || {
                 chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string()
             });
+            env.add_function("now_utc_iso", || chrono::Utc::now().to_rfc3339());
 
             for (name, src) in template_sources {
                 env.add_template_owned(name, src)?;
@@ -442,6 +444,19 @@ impl ThemeRegistry {
             },
         }
     }
+}
+
+fn embedded_asset_rev() -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for path in ["assets/app.js", "assets/theme.css"] {
+        if let Some(file) = EMBEDDED_DEFAULT_THEME.get_file(path) {
+            for &b in file.contents() {
+                h ^= u64::from(b);
+                h = h.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    format!("{h:016x}")
 }
 
 fn validate_manifest(m: &ThemeManifest) -> Result<(), ThemeError> {

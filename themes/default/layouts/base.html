@@ -6,7 +6,7 @@
   {% if csrf_token %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
   <title>{% block title %}{{ page_title }} — {{ site.name }}{% endblock %}</title>
   {% for css_url in theme.stylesheets -%}
-  <link rel="stylesheet" href="{{ css_url }}">
+  <link rel="stylesheet" href="{{ css_url }}?v={{ asset_rev }}">
   {% endfor -%}
   <script nonce="{{ csp_nonce }}">
     (function () {
@@ -102,7 +102,7 @@
   <footer class="bw-site-footer">
     <div class="bw-wrap" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
       <span>Powered by Boardwright v{{ app_version }}</span>
-      <span>{{ now_utc() }}</span>
+      <time datetime="{{ now_utc_iso() }}" data-bw-local-clock>{{ now_utc() }}</time>
     </div>
   </footer>
 
@@ -120,7 +120,7 @@
   </dialog>
 
   {% for js_url in theme.scripts -%}
-  <script src="{{ js_url }}" defer></script>
+  <script src="{{ js_url }}?v={{ asset_rev }}" defer></script>
   {% endfor -%}
   {% if theme.dev_switcher -%}
   <script nonce="{{ csp_nonce }}">

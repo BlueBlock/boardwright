@@ -770,8 +770,55 @@
     });
   }
 
+  function initLocalTimes() {
+    if (typeof Intl === "undefined" || typeof Intl.DateTimeFormat !== "function") return;
+    let fmt;
+    try {
+      fmt = new Intl.DateTimeFormat(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+        timeZoneName: "short"
+      });
+    } catch (_) {
+      return;
+    }
+
+    function apply(el, date) {
+      if (Number.isNaN(date.getTime())) return;
+      if (!el.getAttribute("title") && el.textContent) {
+        el.setAttribute("title", el.textContent.trim());
+      }
+      el.textContent = fmt.format(date);
+    }
+
+    document.querySelectorAll("time[datetime]").forEach((el) => {
+      const iso = el.getAttribute("datetime");
+      if (!iso) return;
+      apply(el, new Date(iso));
+    });
+
+    const clocks = document.querySelectorAll("time[data-bw-local-clock]");
+    if (clocks.length) {
+      const tick = () => {
+        const now = new Date();
+        const utcTitle = now.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+        clocks.forEach((el) => {
+          el.setAttribute("datetime", now.toISOString());
+          el.setAttribute("title", utcTitle);
+          el.textContent = fmt.format(now);
+        });
+      };
+      tick();
+      setInterval(tick, 30000);
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initThemePicker();
+    initLocalTimes();
     initCategoryCollapse();
     initIgnoreReveals();
     initCopyButtons();

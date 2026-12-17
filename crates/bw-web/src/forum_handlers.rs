@@ -1595,6 +1595,7 @@ pub async fn recent_get(
     let posts_vm: Vec<serde_json::Value> = rows
         .into_iter()
         .map(|r| {
+            let (created_iso, created_label) = fmt_time(r.created_at);
             serde_json::json!({
                 "post_id": r.post_id,
                 "board_name": r.board_name,
@@ -1603,7 +1604,8 @@ pub async fn recent_get(
                 "post_url": state.urls.url_for(&format!("/posts/{}", r.post_id)),
                 "author_name": r.author_name_snapshot,
                 "body_html": r.body_html_cache,
-                "created_label": fmt_time(r.created_at).1,
+                "created_iso": created_iso,
+                "created_label": created_label,
             })
         })
         .collect();

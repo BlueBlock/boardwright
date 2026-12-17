@@ -20,7 +20,7 @@
         <div>
           <a href="{{ p.board_url }}">{{ p.board_name }}</a> &rsaquo;
           <a href="{{ p.post_url }}"><strong>{{ p.topic_title }}</strong></a>
-          &middot; by {{ p.author_name }} &middot; <time>{{ p.created_label }}</time>
+          &middot; by {{ p.author_name }} &middot; <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time>
         </div>
         <div class="bw-post-body" style="margin-top: 8px;">{{ p.body_html | safe }}</div>
       </article>
