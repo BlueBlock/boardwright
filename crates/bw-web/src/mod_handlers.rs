@@ -40,8 +40,10 @@ pub struct ReplyBanForm {
     pub _csrf: Option<String>,
     pub action: Option<String>,
     pub username: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub user_id: Option<i64>,
     pub reason: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub days: Option<i64>,
 }
 
@@ -75,7 +77,9 @@ pub struct WarningForm {
     pub points: i16,
     pub reason: String,
     pub staff_notes: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub post_id: Option<i64>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub expires_days: Option<i64>,
 }
 
@@ -88,6 +92,7 @@ pub struct BanForm {
     pub ip_cidr: Option<String>,
     pub reason: String,
     pub staff_notes: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub expires_days: Option<i64>,
 }
 

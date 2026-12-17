@@ -52,9 +52,11 @@ pub struct NewTopicForm {
     attachment_ids: Option<String>,
     poll_question: Option<String>,
     poll_choices: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     poll_max_votes: Option<i16>,
     poll_change_vote: Option<String>,
     poll_hide_results_mode: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     poll_expires_days: Option<i64>,
 }
 
@@ -85,7 +87,9 @@ pub struct PreviewForm {
 #[derive(Debug, Deserialize)]
 pub struct DraftForm {
     _csrf: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     board_id: Option<i64>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     topic_id: Option<i64>,
     subject: Option<String>,
     body_raw: Option<String>,
@@ -94,7 +98,9 @@ pub struct DraftForm {
 
 #[derive(Debug, Deserialize)]
 pub struct DraftQuery {
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     board_id: Option<i64>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     topic_id: Option<i64>,
 }
 

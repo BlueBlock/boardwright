@@ -54,6 +54,7 @@ pub struct PreferencesForm {
     pub hide_signatures: Option<String>,
     pub hide_avatars: Option<String>,
     pub hide_online: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub unignore_user_id: Option<i64>,
 }
 

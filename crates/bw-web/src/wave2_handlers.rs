@@ -37,6 +37,7 @@ use crate::state::{AppState, LiveEvent};
 
 #[derive(Debug, Deserialize)]
 pub struct SseQuery {
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub topic_id: Option<i64>,
 }
 
@@ -53,6 +54,7 @@ pub struct AdminReactionForm {
     pub reaction_key: String,
     pub emoji: String,
     pub label: String,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub sort_order: Option<i32>,
     pub is_enabled: Option<String>,
 }

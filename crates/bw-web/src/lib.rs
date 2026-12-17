@@ -22,6 +22,7 @@ pub mod rate_limit;
 pub mod router;
 pub mod search_backend;
 pub mod security_headers;
+pub mod serde_form;
 pub mod server;
 pub mod settings_handlers;
 pub mod social_handlers;

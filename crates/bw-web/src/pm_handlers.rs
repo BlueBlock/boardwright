@@ -26,6 +26,7 @@ use crate::url::slugify;
 #[derive(Debug, Deserialize)]
 pub struct PmListQuery {
     pub folder: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub label: Option<i64>,
 }
 

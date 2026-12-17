@@ -23,6 +23,7 @@ pub struct MarkReadForm {
     _csrf: Option<String>,
     scope: String,
     cutoff_post_id: i64,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     board_id: Option<i64>,
     topic_ids: Option<String>,
 }

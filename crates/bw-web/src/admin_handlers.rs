@@ -99,6 +99,7 @@ pub struct AdminSettingsForm {
     pub topics_per_page: i32,
     pub posts_per_page: i32,
     pub deletion_mode: String,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub probation_post_threshold: Option<i32>,
     pub probation_block_links: Option<String>,
     pub federation_settings_present: Option<String>,
@@ -111,6 +112,7 @@ pub struct AdminSettingsForm {
 pub struct CreateCategoryForm {
     pub _csrf: Option<String>,
     pub name: String,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub sort_order: Option<i32>,
 }
 
@@ -122,6 +124,7 @@ pub struct CreateBoardForm {
     pub permission_profile_id: i64,
     pub name: String,
     pub description: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub sort_order: Option<i32>,
     pub count_posts: Option<String>,
 }
@@ -144,6 +147,7 @@ pub struct BoardModForm {
     pub _csrf: Option<String>,
     pub action: Option<String>,
     pub username: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub user_id: Option<i64>,
 }
 
@@ -207,7 +211,9 @@ pub struct AdminUpdateUserForm {
 pub struct AdminCreateInviteForm {
     pub _csrf: Option<String>,
     pub assign_group_id: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub max_uses: Option<i32>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub expires_days: Option<i64>,
 }
 
@@ -227,6 +233,7 @@ pub struct CreatePrefixForm {
     pub _csrf: Option<String>,
     pub name: String,
     pub badge_color: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub sort_order: Option<i32>,
 }
 
@@ -236,6 +243,7 @@ pub struct CreateSmileyForm {
     pub code: String,
     pub filename: String,
     pub description: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub sort_order: Option<i32>,
 }
 

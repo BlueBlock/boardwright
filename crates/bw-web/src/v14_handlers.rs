@@ -44,6 +44,7 @@ pub struct AnnouncementCreateForm {
     pub title: String,
     pub body_md: String,
     pub variant: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub duration_hours: Option<i64>,
 }
 

@@ -43,6 +43,7 @@ pub struct NotificationsQuery {
 #[derive(Debug, Deserialize)]
 pub struct ReadNotificationForm {
     pub _csrf: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub notification_id: Option<i64>,
     pub next: Option<String>,
 }

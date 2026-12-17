@@ -51,6 +51,7 @@ pub struct CsrfForm {
 #[derive(Debug, Deserialize)]
 pub struct SolutionForm {
     pub _csrf: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub post_id: Option<i64>,
 }
 
