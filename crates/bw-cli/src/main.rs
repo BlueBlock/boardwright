@@ -13,6 +13,7 @@ use bw_db::jobs::JobsRepo;
 use bw_db::plugins::InstalledPluginRepo;
 use bw_db::pool::{connect_pool, run_migrations, run_plugin_migrations};
 use bw_db::seed::{SeedConfig, seed_synthetic_forum};
+use bw_db::seed_cars::seed_cars_sandbox;
 use bw_db::settings::SettingsRepo;
 use bw_db::users::{NewUserInput, UserRepo};
 use bw_import::verify::verify_import;
@@ -247,6 +248,9 @@ enum ImportCommand {
         /// Incremental cutover sync since last stored import watermark
         #[arg(long, default_value_t = false)]
         delta: bool,
+        /// Import only user accounts, groups, password hashes, 2FA secrets, bans, and custom avatars (no boards, topics, posts, PMs, or post attachments)
+        #[arg(long, default_value_t = false)]
+        users_only: bool,
         /// Optional 32-byte key (hex or base64) to re-encrypt imported SMF 2.1 TOTP secrets
         #[arg(long, env = "BW__SECURITY__TOTP_ENCRYPTION_KEY")]
         totp_encryption_key: Option<String>,
@@ -457,6 +461,9 @@ enum DevCommand {
         /// Deterministic PRNG seed
         #[arg(long, default_value_t = 42)]
         seed: u64,
+        /// Seed content preset: "default" (generic scale seed) or "cars" (car-community beta sandbox)
+        #[arg(long, default_value = "default")]
+        preset: String,
     },
     /// Benchmark warm SSR and FTS latency directly against PostgreSQL
     Bench {
@@ -1056,6 +1063,7 @@ async fn run() -> Result<(), RunError> {
                     data_dir,
                     dry_run,
                     delta,
+                    users_only,
                     totp_encryption_key,
                     output_json,
                 },
@@ -1103,6 +1111,7 @@ async fn run() -> Result<(), RunError> {
                     custom_avatar_dir_override: custom_avatar_dir,
                     dry_run,
                     delta,
+                    users_only,
                     totp_key,
                     ts_config: "english".to_string(),
                     base_path: String::new(),
@@ -1152,14 +1161,23 @@ async fn run() -> Result<(), RunError> {
                     posts,
                     users,
                     seed,
+                    preset,
                 },
         }) => {
             let started = Instant::now();
             let pool = connect_pool(&database_url, 8).await?;
             run_migrations(&pool).await?;
-            let summary = seed_synthetic_forum(&pool, SeedConfig { posts, users, seed }).await?;
+            let summary = match preset.trim().to_ascii_lowercase().as_str() {
+                "cars" => seed_cars_sandbox(&pool).await?,
+                "default" => seed_synthetic_forum(&pool, SeedConfig { posts, users, seed }).await?,
+                other => {
+                    return Err(RunError::Config(format!(
+                        "unsupported --preset '{other}' (expected 'default' or 'cars')"
+                    )));
+                }
+            };
             println!(
-                "Seeded synthetic forum in {:.2}s: categories={}, boards={}, users={}, topics={}, posts={}, staff_board_id={}",
+                "Seeded synthetic forum (preset={preset}) in {:.2}s: categories={}, boards={}, users={}, topics={}, posts={}, staff_board_id={}",
                 started.elapsed().as_secs_f64(),
                 summary.categories_created,
                 summary.boards_created,

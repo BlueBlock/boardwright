@@ -19,6 +19,7 @@ pub mod rbac;
 pub mod read_state;
 pub mod s3_blob;
 pub mod seed;
+pub mod seed_cars;
 pub mod settings;
 pub mod social;
 pub mod tags;

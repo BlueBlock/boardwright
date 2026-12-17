@@ -37,6 +37,7 @@ pub struct ImportSmfConfig {
     pub custom_avatar_dir_override: Option<PathBuf>,
     pub dry_run: bool,
     pub delta: bool,
+    pub users_only: bool,
     pub totp_key: Option<[u8; 32]>,
     pub ts_config: String,
     pub base_path: String,
@@ -148,7 +149,7 @@ async fn read_smf_dataset(
         settings: ImportSettings {
             site_name: schema.site_name.clone(),
             allow_guest_access: Some(schema.allow_guest_access),
-            recycle_board_id: if schema.recycle_enable {
+            recycle_board_id: if !cfg.users_only && schema.recycle_enable {
                 schema.recycle_board_id
             } else {
                 None
@@ -157,6 +158,15 @@ async fn read_smf_dataset(
         watermark: prev_wm.clone(),
         ..Default::default()
     };
+
+    if cfg.users_only {
+        read_groups(pool, schema, &mut ds).await?;
+        read_users(pool, schema, prev_wm.max_user_id, &mut ds).await?;
+        read_global_permissions(pool, schema, &mut ds).await?;
+        read_attachments(pool, schema, cfg, prev_wm.max_attach_id, &mut ds).await?;
+        read_bans(pool, schema, &mut ds).await?;
+        return Ok(ds);
+    }
 
     read_categories(pool, schema, &mut ds).await?;
     read_groups(pool, schema, &mut ds).await?;
@@ -376,6 +386,35 @@ async fn read_users(
     Ok(())
 }
 
+async fn read_global_permissions(
+    pool: &MySqlPool,
+    schema: &SmfSchemaInfo,
+    ds: &mut ImportDataset,
+) -> Result<(), SmfError> {
+    if schema.has_prefixed_table("permissions") {
+        let perm_tbl = schema.tbl("permissions");
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(id_group AS SIGNED) AS id_group, permission, CAST(add_deny AS SIGNED) AS add_deny
+             FROM `{perm_tbl}`"
+        )))
+        .fetch_all(pool)
+        .await?;
+        for r in rows {
+            let gid: i64 = r.try_get("id_group")?;
+            let perm: String = r.try_get("permission")?;
+            let allow = r.try_get::<i64, _>("add_deny")? != 0;
+            for key in map_smf_global_perm(&perm) {
+                ds.global_permissions.push(ImportGlobalPermission {
+                    group_id: gid,
+                    permission_key: key.to_string(),
+                    allow,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn read_boards_and_permissions(
     pool: &MySqlPool,
     schema: &SmfSchemaInfo,
@@ -400,27 +439,7 @@ async fn read_boards_and_permissions(
         }
     }
 
-    if schema.has_prefixed_table("permissions") {
-        let perm_tbl = schema.tbl("permissions");
-        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT CAST(id_group AS SIGNED) AS id_group, permission, CAST(add_deny AS SIGNED) AS add_deny
-             FROM `{perm_tbl}`"
-        )))
-        .fetch_all(pool)
-        .await?;
-        for r in rows {
-            let gid: i64 = r.try_get("id_group")?;
-            let perm: String = r.try_get("permission")?;
-            let allow = r.try_get::<i64, _>("add_deny")? != 0;
-            for key in map_smf_global_perm(&perm) {
-                ds.global_permissions.push(ImportGlobalPermission {
-                    group_id: gid,
-                    permission_key: key.to_string(),
-                    allow,
-                });
-            }
-        }
-    }
+    read_global_permissions(pool, schema, ds).await?;
 
     let mut base_profile_perms: HashMap<i64, Vec<(i64, String, bool)>> = HashMap::new();
     if schema.has_prefixed_table("board_permissions") {
@@ -899,13 +918,18 @@ async fn read_attachments(
         .clone()
         .or_else(|| schema.custom_avatar_dir_raw.as_deref().map(PathBuf::from));
     let att_tbl = schema.tbl("attachments");
+    let type_filter = if cfg.users_only {
+        "AND attachment_type = 1"
+    } else {
+        ""
+    };
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_attach AS SIGNED) AS id_attach, CAST(id_thumb AS SIGNED) AS id_thumb,
                 CAST(id_msg AS SIGNED) AS id_msg, CAST(id_member AS SIGNED) AS id_member,
                 CAST(id_folder AS SIGNED) AS id_folder, CAST(attachment_type AS SIGNED) AS attachment_type,
                 filename, file_hash, mime_type, CAST(width AS SIGNED) AS width, CAST(height AS SIGNED) AS height,
                 CAST(downloads AS SIGNED) AS downloads
-         FROM `{att_tbl}` WHERE id_attach > ? ORDER BY id_attach ASC"
+         FROM `{att_tbl}` WHERE id_attach > ? {type_filter} ORDER BY id_attach ASC"
     )))
     .bind(min_id_exclusive)
     .fetch_all(pool)
@@ -1186,7 +1210,7 @@ async fn read_pms(
     Ok(())
 }
 
-async fn read_bans_read_state_mod(
+async fn read_bans(
     pool: &MySqlPool,
     schema: &SmfSchemaInfo,
     ds: &mut ImportDataset,
@@ -1318,6 +1342,15 @@ async fn read_bans_read_state_mod(
             });
         }
     }
+    Ok(())
+}
+
+async fn read_bans_read_state_mod(
+    pool: &MySqlPool,
+    schema: &SmfSchemaInfo,
+    ds: &mut ImportDataset,
+) -> Result<(), SmfError> {
+    read_bans(pool, schema, ds).await?;
 
     // 2. Read state (`log_topics`, `log_boards`, `log_mark_read`)
     if schema.has_prefixed_table("log_topics") {
