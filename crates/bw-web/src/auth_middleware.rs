@@ -261,26 +261,48 @@ pub fn verify_csrf(
         .origin()
         .ascii_serialization();
 
-    let source_header = headers
+    let origin_header = headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
-        .or_else(|| headers.get(header::REFERER).and_then(|v| v.to_str().ok()));
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let referer_header = headers
+        .get(header::REFERER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
 
-    let Some(raw_src) = source_header else {
-        return Err(WebError::Forbidden(
-            "Session or form token missing origin header; please reload and try again.".to_string(),
-        ));
+    let url_source = match origin_header {
+        Some(raw) if !raw.eq_ignore_ascii_case("null") => Some(raw),
+        _ => referer_header,
     };
 
-    let Ok(parsed_src) = Url::parse(raw_src) else {
-        return Err(WebError::Forbidden(
-            "Invalid request origin; please reload and try again.".to_string(),
-        ));
-    };
-    if parsed_src.origin().ascii_serialization() != expected_origin {
-        return Err(WebError::Forbidden(
-            "Cross-origin request rejected.".to_string(),
-        ));
+    if let Some(raw_src) = url_source {
+        let Ok(parsed_src) = Url::parse(raw_src) else {
+            return Err(WebError::Forbidden(
+                "Invalid request origin; please reload and try again.".to_string(),
+            ));
+        };
+        if parsed_src.origin().ascii_serialization() != expected_origin {
+            return Err(WebError::Forbidden(
+                "Cross-origin request rejected.".to_string(),
+            ));
+        }
+    } else {
+        let same_origin_fetch = headers
+            .get("sec-fetch-site")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case("same-origin"));
+        if !same_origin_fetch {
+            return Err(WebError::Forbidden(
+                if origin_header.is_some() {
+                    "Invalid request origin; please reload and try again."
+                } else {
+                    "Session or form token missing origin header; please reload and try again."
+                }
+                .to_string(),
+            ));
+        }
     }
 
     let submitted = form_csrf

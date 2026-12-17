@@ -296,6 +296,12 @@ async fn csrf_rejects_missing_or_mismatched_token_and_origin(pool: PgPool) {
         )
         .await
         .expect("home");
+    assert_eq!(
+        home.headers()
+            .get(header::REFERRER_POLICY)
+            .and_then(|v| v.to_str().ok()),
+        Some("same-origin")
+    );
     let body = String::from_utf8(
         home.into_body()
             .collect()
@@ -342,6 +348,23 @@ async fn csrf_rejects_missing_or_mismatched_token_and_origin(pool: PgPool) {
         .await
         .expect("res");
     assert_eq!(bad_origin.status(), StatusCode::FORBIDDEN);
+
+    // 2b. `Origin: null` without `Sec-Fetch-Site: same-origin` -> 403
+    let null_origin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/logout")
+                .header(header::COOKIE, cookie.as_str())
+                .header(header::ORIGIN, "null")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("_csrf={csrf}")))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(null_origin.status(), StatusCode::FORBIDDEN);
 
     // 3. Valid Origin + wrong CSRF token -> 403
     let bad_tok = app

@@ -43,8 +43,11 @@ pub async fn security_headers_middleware(
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
 
     let is_private = !state.allow_guest_access.load(Ordering::Relaxed);
+    // Use `same-origin` (not `no-referrer`) in private mode: browsers still strip Referer
+    // on every cross-origin link, while sending a valid `Origin` header on same-origin POST forms
+    // instead of `Origin: null`.
     let referrer_val = if is_private {
-        HeaderValue::from_static("no-referrer")
+        HeaderValue::from_static("same-origin")
     } else {
         HeaderValue::from_static("strict-origin-when-cross-origin")
     };
