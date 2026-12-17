@@ -119,7 +119,10 @@ pub fn build_signed_registry_index(
             let mut f = archive
                 .by_index(i)
                 .map_err(|e| PluginError::Init(e.to_string()))?;
-            let name = f.name().replace('\\', "/");
+            let name = f
+                .name()
+                .map_err(|e| PluginError::Init(e.to_string()))?
+                .replace('\\', "/");
             if name == "plugin.toml" {
                 f.read_to_end(&mut manifest_bytes)
                     .map_err(|e| PluginError::Init(e.to_string()))?;

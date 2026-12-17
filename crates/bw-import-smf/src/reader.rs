@@ -194,10 +194,10 @@ async fn read_categories(
     ds: &mut ImportDataset,
 ) -> Result<(), SmfError> {
     let tbl = schema.tbl("categories");
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_cat AS SIGNED) AS id_cat, name, CAST(cat_order AS SIGNED) AS cat_order
          FROM `{tbl}` ORDER BY cat_order ASC, id_cat ASC"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     for r in rows {
@@ -229,11 +229,11 @@ async fn read_groups(
     } else {
         "0 AS tfa_required"
     };
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_group AS SIGNED) AS id_group, group_name, description, online_color,
                 CAST(min_posts AS SIGNED) AS min_posts, {tfa_col}
          FROM `{tbl}` ORDER BY id_group ASC"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
 
@@ -291,7 +291,10 @@ async fn read_users(
 
     let mut cursor = min_id_exclusive;
     loop {
-        let rows = sqlx::query(&sql).bind(cursor).fetch_all(pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(cursor)
+            .fetch_all(pool)
+            .await?;
         if rows.is_empty() {
             break;
         }
@@ -379,10 +382,10 @@ async fn read_boards_and_permissions(
 ) -> Result<(), SmfError> {
     if schema.has_prefixed_table("permission_profiles") {
         let prof_tbl = schema.tbl("permission_profiles");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_profile AS SIGNED) AS id_profile, profile_name
              FROM `{prof_tbl}` ORDER BY id_profile ASC"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -398,10 +401,10 @@ async fn read_boards_and_permissions(
 
     if schema.has_prefixed_table("permissions") {
         let perm_tbl = schema.tbl("permissions");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_group AS SIGNED) AS id_group, permission, CAST(add_deny AS SIGNED) AS add_deny
              FROM `{perm_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -421,11 +424,11 @@ async fn read_boards_and_permissions(
     let mut base_profile_perms: HashMap<i64, Vec<(i64, String, bool)>> = HashMap::new();
     if schema.has_prefixed_table("board_permissions") {
         let bp_tbl = schema.tbl("board_permissions");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_profile AS SIGNED) AS id_profile, CAST(id_group AS SIGNED) AS id_group,
                     permission, CAST(add_deny AS SIGNED) AS add_deny
              FROM `{bp_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -446,11 +449,11 @@ async fn read_boards_and_permissions(
     let mut profile_view_rules: HashMap<i64, Vec<(i64, bool)>> = HashMap::new();
     if schema.has_board_permissions_view {
         let bpv_tbl = schema.tbl("board_permissions_view");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_profile AS SIGNED) AS id_profile, CAST(id_group AS SIGNED) AS id_group,
                     CAST(deny AS SIGNED) AS deny
              FROM `{bpv_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -465,14 +468,14 @@ async fn read_boards_and_permissions(
     }
 
     let board_tbl = schema.tbl("boards");
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_board AS SIGNED) AS id_board, CAST(id_cat AS SIGNED) AS id_cat,
                 CAST(id_parent AS SIGNED) AS id_parent, CAST(id_profile AS SIGNED) AS id_profile,
                 name, description, CAST(board_order AS SIGNED) AS board_order,
                 CAST(count_posts AS SIGNED) AS count_posts, redirect,
                 member_groups, COALESCE(deny_member_groups, '') AS deny_member_groups
          FROM `{board_tbl}` ORDER BY board_order ASC, id_board ASC"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
 
@@ -595,10 +598,10 @@ async fn read_boards_and_permissions(
 
     if schema.has_prefixed_table("moderators") {
         let mod_tbl = schema.tbl("moderators");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_board AS SIGNED) AS id_board, CAST(id_member AS SIGNED) AS id_member
              FROM `{mod_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -611,10 +614,10 @@ async fn read_boards_and_permissions(
 
     if schema.has_prefixed_table("moderator_groups") {
         let mg_tbl = schema.tbl("moderator_groups");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_board AS SIGNED) AS id_board, CAST(id_group AS SIGNED) AS id_group
              FROM `{mg_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -637,13 +640,13 @@ async fn read_polls(
         return Ok(());
     }
     let polls_tbl = schema.tbl("polls");
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_poll AS SIGNED) AS id_poll, question, CAST(voting_locked AS SIGNED) AS voting_locked,
                 CAST(max_votes AS SIGNED) AS max_votes, CAST(expire_time AS SIGNED) AS expire_time,
                 CAST(hide_results AS SIGNED) AS hide_results, CAST(change_vote AS SIGNED) AS change_vote,
                 CAST(guest_vote AS SIGNED) AS guest_vote, CAST(id_member AS SIGNED) AS id_member
          FROM `{polls_tbl}` ORDER BY id_poll ASC"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
 
@@ -680,10 +683,10 @@ async fn read_polls(
 
     if schema.has_prefixed_table("poll_choices") {
         let ch_tbl = schema.tbl("poll_choices");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_poll AS SIGNED) AS id_poll, CAST(id_choice AS SIGNED) AS id_choice, label
              FROM `{ch_tbl}` ORDER BY id_poll ASC, id_choice ASC"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -701,11 +704,11 @@ async fn read_polls(
 
     if schema.has_prefixed_table("log_polls") {
         let lp_tbl = schema.tbl("log_polls");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_poll AS SIGNED) AS id_poll, CAST(id_member AS SIGNED) AS id_member,
                     CAST(id_choice AS SIGNED) AS id_choice
              FROM `{lp_tbl}` WHERE id_member > 0"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -746,7 +749,10 @@ async fn read_topics(
 
     let mut cursor = min_id_exclusive;
     loop {
-        let rows = sqlx::query(&sql).bind(cursor).fetch_all(pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(cursor)
+            .fetch_all(pool)
+            .await?;
         if rows.is_empty() {
             break;
         }
@@ -839,14 +845,17 @@ async fn read_posts(
     let mut cursor = if delta { 0 } else { min_id_exclusive };
     loop {
         let rows = if delta {
-            sqlx::query(&sql)
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
                 .bind(cursor)
                 .bind(min_id_exclusive)
                 .bind(min_edited_at)
                 .fetch_all(pool)
                 .await?
         } else {
-            sqlx::query(&sql).bind(cursor).fetch_all(pool).await?
+            sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+                .bind(cursor)
+                .fetch_all(pool)
+                .await?
         };
         if rows.is_empty() {
             break;
@@ -902,14 +911,14 @@ async fn read_attachments(
         &cfg.attachments_dir_overrides,
     );
     let att_tbl = schema.tbl("attachments");
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_attach AS SIGNED) AS id_attach, CAST(id_thumb AS SIGNED) AS id_thumb,
                 CAST(id_msg AS SIGNED) AS id_msg, CAST(id_member AS SIGNED) AS id_member,
                 CAST(id_folder AS SIGNED) AS id_folder, CAST(attachment_type AS SIGNED) AS attachment_type,
                 filename, file_hash, mime_type, CAST(width AS SIGNED) AS width, CAST(height AS SIGNED) AS height,
                 CAST(downloads AS SIGNED) AS downloads
          FROM `{att_tbl}` WHERE id_attach > ? ORDER BY id_attach ASC"
-    ))
+    )))
     .bind(min_id_exclusive)
     .fetch_all(pool)
     .await?;
@@ -1003,14 +1012,14 @@ async fn read_smileys(
     let sm_tbl = schema.tbl("smileys");
     if schema.has_smiley_files {
         let sf_tbl = schema.tbl("smiley_files");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT s.code, COALESCE(MIN(sf.filename), '') AS filename, s.description,
                     CAST(s.smiley_order AS SIGNED) AS smiley_order, CAST(s.hidden AS SIGNED) AS hidden
              FROM `{sm_tbl}` s
              LEFT JOIN `{sf_tbl}` sf ON sf.id_smiley = s.id_smiley
              GROUP BY s.id_smiley, s.code, s.description, s.smiley_order, s.hidden
              ORDER BY s.smiley_order ASC"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -1029,11 +1038,11 @@ async fn read_smileys(
             });
         }
     } else {
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT code, filename, description, CAST(smiley_order AS SIGNED) AS smiley_order,
                     CAST(hidden AS SIGNED) AS hidden
              FROM `{sm_tbl}` ORDER BY smiley_order ASC"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -1067,12 +1076,12 @@ async fn read_pms(
     }
 
     let pm_tbl = schema.tbl("personal_messages");
-    let rows = sqlx::query(&format!(
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_pm AS SIGNED) AS id_pm, CAST(id_pm_head AS SIGNED) AS id_pm_head,
                 CAST(id_member_from AS SIGNED) AS id_member_from, from_name,
                 CAST(msgtime AS SIGNED) AS msgtime, subject, body
          FROM `{pm_tbl}` WHERE id_pm > ? ORDER BY id_pm ASC"
-    ))
+    )))
     .bind(min_pm_id)
     .fetch_all(pool)
     .await?;
@@ -1100,12 +1109,12 @@ async fn read_pms(
     }
 
     let pr_tbl = schema.tbl("pm_recipients");
-    let rec_rows = sqlx::query(&format!(
+    let rec_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(id_pm AS SIGNED) AS id_pm, CAST(id_member AS SIGNED) AS id_member,
                 CAST(bcc AS SIGNED) AS bcc, CAST(is_read AS SIGNED) AS is_read,
                 CAST(deleted AS SIGNED) AS deleted
          FROM `{pr_tbl}` WHERE id_pm > ?"
-    ))
+    )))
     .bind(min_pm_id)
     .fetch_all(pool)
     .await?;
@@ -1123,10 +1132,10 @@ async fn read_pms(
     let mut raw_labels = Vec::new();
     if schema.has_prefixed_table("pm_labels") {
         let lbl_tbl = schema.tbl("pm_labels");
-        let lrows = sqlx::query(&format!(
+        let lrows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_label AS SIGNED) AS id_label, CAST(id_member AS SIGNED) AS id_member, name
              FROM `{lbl_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in lrows {
@@ -1141,11 +1150,11 @@ async fn read_pms(
     let mut raw_labeled = Vec::new();
     if schema.has_prefixed_table("pm_labeled_messages") {
         let lm_tbl = schema.tbl("pm_labeled_messages");
-        let lmrows = sqlx::query(&format!(
+        let lmrows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_label AS SIGNED) AS id_label, CAST(id_pm AS SIGNED) AS id_pm,
                     CAST(id_member AS SIGNED) AS id_member
              FROM `{lm_tbl}` WHERE id_pm > ?"
-        ))
+        )))
         .bind(min_pm_id)
         .fetch_all(pool)
         .await?;
@@ -1185,7 +1194,7 @@ async fn read_bans_read_state_mod(
         let bg_tbl = schema.tbl("ban_groups");
         let bi_tbl = schema.tbl("ban_items");
 
-        let g_rows = sqlx::query(&format!(
+        let g_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_ban_group AS SIGNED) AS id_ban_group, reason, notes,
                     CAST(ban_time AS SIGNED) AS ban_time, CAST(expire_time AS SIGNED) AS expire_time,
                     CAST(cannot_access AS SIGNED) AS cannot_access,
@@ -1193,7 +1202,7 @@ async fn read_bans_read_state_mod(
                     CAST(cannot_register AS SIGNED) AS cannot_register,
                     CAST(cannot_login AS SIGNED) AS cannot_login
              FROM `{bg_tbl}` ORDER BY id_ban_group ASC"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
 
@@ -1215,7 +1224,9 @@ async fn read_bans_read_state_mod(
                  FROM `{bi_tbl}`"
             )
         };
-        let i_rows = sqlx::query(&i_sql).fetch_all(pool).await?;
+        let i_rows = sqlx::query(sqlx::AssertSqlSafe(i_sql))
+            .fetch_all(pool)
+            .await?;
         for r in i_rows {
             let gid: i64 = r.try_get("id_ban_group")?;
             let uid: i64 = r.try_get("id_member")?;
@@ -1303,11 +1314,11 @@ async fn read_bans_read_state_mod(
     // 2. Read state (`log_topics`, `log_boards`, `log_mark_read`)
     if schema.has_prefixed_table("log_topics") {
         let lt_tbl = schema.tbl("log_topics");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_member AS SIGNED) AS id_member, CAST(id_topic AS SIGNED) AS id_topic,
                     CAST(id_msg AS SIGNED) AS id_msg, CAST(unwatched AS SIGNED) AS unwatched
              FROM `{lt_tbl}` WHERE id_member > 0"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -1324,11 +1335,11 @@ async fn read_bans_read_state_mod(
     for stem in ["log_boards", "log_mark_read"] {
         if schema.has_prefixed_table(stem) {
             let tbl = schema.tbl(stem);
-            let rows = sqlx::query(&format!(
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT CAST(id_member AS SIGNED) AS id_member, CAST(id_board AS SIGNED) AS id_board,
                         CAST(id_msg AS SIGNED) AS id_msg
                  FROM `{tbl}` WHERE id_member > 0"
-            ))
+            )))
             .fetch_all(pool)
             .await?;
             for r in rows {
@@ -1351,11 +1362,11 @@ async fn read_bans_read_state_mod(
     // 3. Notify subscriptions (`log_notify`)
     if schema.has_prefixed_table("log_notify") {
         let ln_tbl = schema.tbl("log_notify");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_member AS SIGNED) AS id_member, CAST(id_topic AS SIGNED) AS id_topic,
                     CAST(id_board AS SIGNED) AS id_board
              FROM `{ln_tbl}` WHERE id_member > 0"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -1379,13 +1390,13 @@ async fn read_bans_read_state_mod(
     // 4. Custom fields + values (`custom_fields` + `themes` where `id_theme = 1`)
     if schema.has_prefixed_table("custom_fields") {
         let cf_tbl = schema.tbl("custom_fields");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_field AS SIGNED) AS id_field, col_name, field_name, field_desc,
                     field_type, field_options, CAST(show_profile AS SIGNED) AS show_profile,
                     CAST(show_display AS SIGNED) AS show_display,
                     CAST(field_order AS SIGNED) AS field_order
              FROM `{cf_tbl}` WHERE active <> 0 ORDER BY field_order ASC, id_field ASC"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
 
@@ -1424,10 +1435,10 @@ async fn read_bans_read_state_mod(
 
         if !col_to_field_id.is_empty() && schema.has_prefixed_table("themes") {
             let th_tbl = schema.tbl("themes");
-            let val_rows = sqlx::query(&format!(
+            let val_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
                 "SELECT CAST(id_member AS SIGNED) AS id_member, variable, value
                  FROM `{th_tbl}` WHERE id_theme = 1 AND id_member > 0"
-            ))
+            )))
             .fetch_all(pool)
             .await?;
             for r in val_rows {
@@ -1446,12 +1457,12 @@ async fn read_bans_read_state_mod(
     // 5. Drafts (SMF 2.1)
     if schema.has_user_drafts {
         let dr_tbl = schema.tbl("user_drafts");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_member AS SIGNED) AS id_member, CAST(id_board AS SIGNED) AS id_board,
                     CAST(id_topic AS SIGNED) AS id_topic, subject, body,
                     CAST(poster_time AS SIGNED) AS poster_time
              FROM `{dr_tbl}` WHERE id_member > 0"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -1473,13 +1484,13 @@ async fn read_bans_read_state_mod(
     // 6. Reports + Comments
     if schema.has_prefixed_table("log_reported") {
         let rep_tbl = schema.tbl("log_reported");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_report AS SIGNED) AS id_report, CAST(id_msg AS SIGNED) AS id_msg,
                     CAST(id_board AS SIGNED) AS id_board, CAST(id_member AS SIGNED) AS id_member,
                     comment, CAST(time_started AS SIGNED) AS time_started,
                     CAST(closed AS SIGNED) AS closed, CAST(ignore_all AS SIGNED) AS ignore_all
              FROM `{rep_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -1511,12 +1522,12 @@ async fn read_bans_read_state_mod(
 
     if schema.has_prefixed_table("log_reported_comments") {
         let rc_tbl = schema.tbl("log_reported_comments");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_comment AS SIGNED) AS id_comment, CAST(id_report AS SIGNED) AS id_report,
                     CAST(id_member AS SIGNED) AS id_member, comment,
                     CAST(time_sent AS SIGNED) AS time_sent
              FROM `{rc_tbl}`"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {
@@ -1535,12 +1546,12 @@ async fn read_bans_read_state_mod(
     // 7. Audit Log (`log_actions`)
     if schema.has_prefixed_table("log_actions") {
         let act_tbl = schema.tbl("log_actions");
-        let rows = sqlx::query(&format!(
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_member AS SIGNED) AS id_member, CAST(id_board AS SIGNED) AS id_board,
                     CAST(id_topic AS SIGNED) AS id_topic, CAST(id_msg AS SIGNED) AS id_msg,
                     action, CAST(log_time AS SIGNED) AS log_time
              FROM `{act_tbl}` ORDER BY id_action ASC LIMIT 5000"
-        ))
+        )))
         .fetch_all(pool)
         .await?;
         for r in rows {

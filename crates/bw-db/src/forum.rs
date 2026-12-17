@@ -413,7 +413,7 @@ impl ForumRepo {
              ORDER BY {order_sql}
              LIMIT $5 OFFSET $6"
         );
-        let rows = sqlx::query_as::<_, TopicRecord>(&sql)
+        let rows = sqlx::query_as::<_, TopicRecord>(sqlx::AssertSqlSafe(sql))
             .bind(board_id.0)
             .bind(viewer_id.map(|u| u.0))
             .bind(prefix_id)

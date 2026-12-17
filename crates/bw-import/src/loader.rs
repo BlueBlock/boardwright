@@ -1401,7 +1401,7 @@ pub async fn sync_identity_sequences(pool: &PgPool) -> Result<(), ImportError> {
                 TRUE
             )"
         );
-        sqlx::query(&sql).execute(pool).await?;
+        sqlx::query(sqlx::AssertSqlSafe(sql)).execute(pool).await?;
     }
     Ok(())
 }

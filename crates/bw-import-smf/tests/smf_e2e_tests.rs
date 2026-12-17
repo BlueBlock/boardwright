@@ -14,6 +14,10 @@ use sqlx::MySqlPool;
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
+fn raw_mysql(sql: &str) -> sqlx::query::Query<'static, sqlx::MySql, sqlx::mysql::MySqlArguments> {
+    sqlx::query(sqlx::AssertSqlSafe(sql))
+}
+
 async fn setup_test_dbs(mysql_url: &str, pg_url: &str) -> (MySqlPool, sqlx::PgPool) {
     let mp = MySqlPool::connect(mysql_url).await.expect("connect mysql");
     let pp = connect_pool(pg_url, 5).await.expect("connect postgres");
@@ -71,7 +75,7 @@ async fn drop_prefixed_tables(mp: &MySqlPool, prefix: &str) {
         "custom_mod_notes",
     ];
     for t in tables {
-        let _ = sqlx::query(&format!("DROP TABLE IF EXISTS `{prefix}{t}`"))
+        let _ = raw_mysql(&format!("DROP TABLE IF EXISTS `{prefix}{t}`"))
             .execute(mp)
             .await;
     }
@@ -85,7 +89,7 @@ async fn seed_synthetic_smf_corpus(
 ) {
     drop_prefixed_tables(mp, prefix).await;
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}settings` (variable VARCHAR(255) PRIMARY KEY, value TEXT NOT NULL)"
     ))
     .execute(mp)
@@ -107,7 +111,7 @@ async fn seed_synthetic_smf_corpus(
         ("recycle_enable", "1"),
         ("recycle_board", "2"),
     ] {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}settings` (variable, value) VALUES (?, ?)"
         ))
         .bind(k)
@@ -117,13 +121,13 @@ async fn seed_synthetic_smf_corpus(
         .expect("ins setting");
     }
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}categories` (id_cat INT PRIMARY KEY, name VARCHAR(255), cat_order INT)"
     ))
     .execute(mp)
     .await
     .expect("cats");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}categories` VALUES (1, 'General &amp; News', 1)"
     ))
     .execute(mp)
@@ -135,7 +139,7 @@ async fn seed_synthetic_smf_corpus(
     } else {
         ""
     };
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}membergroups` (
             id_group INT PRIMARY KEY, group_name VARCHAR(80), description TEXT,
             online_color VARCHAR(20), min_posts INT DEFAULT -1{tfa_req_col}
@@ -144,7 +148,7 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("membergroups");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}membergroups` (id_group, group_name, description, online_color, min_posts)
          VALUES (1, 'Administrator', 'Admins', '#ff0000', -1),
                 (2, 'Global Moderator', 'Mods', '#00aa00', -1),
@@ -159,7 +163,7 @@ async fn seed_synthetic_smf_corpus(
     } else {
         ""
     };
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}members` (
             id_member BIGINT PRIMARY KEY, member_name VARCHAR(80), real_name VARCHAR(255),
             email_address VARCHAR(255), passwd VARCHAR(255), is_activated TINYINT DEFAULT 1,
@@ -177,7 +181,7 @@ async fn seed_synthetic_smf_corpus(
     let sha1_alice = hex::encode(Sha1::digest(b"alice_smflegacy-secret"));
     let bcrypt_bob = "$2y$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy";
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}members`
          (id_member, member_name, real_name, email_address, passwd, is_activated, id_group, additional_groups, posts, usertitle, signature, avatar)
          VALUES
@@ -193,7 +197,7 @@ async fn seed_synthetic_smf_corpus(
     .expect("ins members");
 
     if is_smf21 {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "UPDATE `{prefix}members` SET tfa_secret = 'JBSWY3DPEHPK3PXP' WHERE id_member = 1"
         ))
         .execute(mp)
@@ -201,39 +205,39 @@ async fn seed_synthetic_smf_corpus(
         .expect("tfa");
     }
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}permission_profiles` (id_profile INT PRIMARY KEY, profile_name VARCHAR(255))"
     ))
     .execute(mp)
     .await
     .expect("pp");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}permission_profiles` VALUES (1, 'Default'), (2, 'Private Staff')"
     ))
     .execute(mp)
     .await
     .expect("ins pp");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}permissions` (id_group INT, permission VARCHAR(64), add_deny TINYINT)"
     ))
     .execute(mp)
     .await
     .expect("perms");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}permissions` VALUES (0, 'pm_read', 1), (0, 'search_posts', 1), (0, 'view_mlist', 1)"
     ))
     .execute(mp)
     .await
     .expect("ins perms");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}board_permissions` (id_group INT, id_profile INT, permission VARCHAR(64), add_deny TINYINT)"
     ))
     .execute(mp)
     .await
     .expect("bp");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}board_permissions` VALUES
          (0, 1, 'post_new', 1), (0, 1, 'post_reply_any', 1), (0, 1, 'poll_vote', 1),
          (4, 2, 'post_new', 1), (4, 2, 'post_reply_any', 1)"
@@ -243,13 +247,13 @@ async fn seed_synthetic_smf_corpus(
     .expect("ins bp");
 
     if is_smf21 {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "CREATE TABLE `{prefix}board_permissions_view` (id_group INT, id_profile INT, deny TINYINT)"
         ))
         .execute(mp)
         .await
         .expect("bpv");
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}board_permissions_view` VALUES
              (-1, 1, 0), (0, 1, 0),
              (4, 2, 0)"
@@ -259,7 +263,7 @@ async fn seed_synthetic_smf_corpus(
         .expect("ins bpv");
     }
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}boards` (
             id_board INT PRIMARY KEY, id_cat INT, id_parent INT DEFAULT 0, id_profile INT DEFAULT 1,
             name VARCHAR(255), description TEXT, board_order INT DEFAULT 1,
@@ -270,7 +274,7 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("boards");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}boards`
          (id_board, id_cat, id_parent, id_profile, name, description, board_order, count_posts, member_groups, deny_member_groups)
          VALUES
@@ -281,20 +285,20 @@ async fn seed_synthetic_smf_corpus(
     .await
     .expect("ins boards");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}moderators` (id_board INT, id_member INT)"
     ))
     .execute(mp)
     .await
     .expect("mods");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}moderator_groups` (id_board INT, id_group INT)"
     ))
     .execute(mp)
     .await
     .expect("mgs");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}polls` (
             id_poll BIGINT PRIMARY KEY, question VARCHAR(255), voting_locked TINYINT DEFAULT 0,
             max_votes INT DEFAULT 1, expire_time BIGINT DEFAULT 0, hide_results TINYINT DEFAULT 0,
@@ -304,38 +308,38 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("polls");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}polls` (id_poll, question) VALUES (1, 'Best Format?')"
     ))
     .execute(mp)
     .await
     .expect("ins poll");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}poll_choices` (id_poll BIGINT, id_choice INT, label VARCHAR(255), votes INT DEFAULT 0)"
     ))
     .execute(mp)
     .await
     .expect("pc");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}poll_choices` VALUES (1, 0, 'BBCode', 1), (1, 1, 'Markdown', 0)"
     ))
     .execute(mp)
     .await
     .expect("ins pc");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}log_polls` (id_poll BIGINT, id_member BIGINT, id_choice INT)"
     ))
     .execute(mp)
     .await
     .expect("lp");
-    sqlx::query(&format!("INSERT INTO `{prefix}log_polls` VALUES (1, 2, 0)"))
+    raw_mysql(&format!("INSERT INTO `{prefix}log_polls` VALUES (1, 2, 0)"))
         .execute(mp)
         .await
         .expect("ins lp");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}topics` (
             id_topic BIGINT PRIMARY KEY, id_board INT, is_sticky TINYINT DEFAULT 0,
             id_first_msg BIGINT, id_last_msg BIGINT, id_member_started BIGINT,
@@ -346,7 +350,7 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("topics");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}topics` (id_topic, id_board, is_sticky, id_first_msg, id_last_msg, id_member_started, id_poll, num_views, id_redirect_topic)
          VALUES (10, 1, 1, 100, 101, 1, 1, 42, 0),
                 (11, 1, 0, 0, 0, 1, 0, 0, 10)"
@@ -360,7 +364,7 @@ async fn seed_synthetic_smf_corpus(
     } else {
         "VARCHAR(64)"
     };
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}messages` (
             id_msg BIGINT PRIMARY KEY, id_topic BIGINT, id_board INT, poster_time BIGINT,
             id_member BIGINT, subject VARCHAR(255), poster_name VARCHAR(255),
@@ -374,7 +378,7 @@ async fn seed_synthetic_smf_corpus(
 
     if is_smf21 {
         let ip_bytes = Ipv4Addr::new(198, 51, 100, 77).octets().to_vec();
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}messages`
              (id_msg, id_topic, id_board, poster_time, id_member, subject, poster_name, poster_ip, body)
              VALUES
@@ -387,7 +391,7 @@ async fn seed_synthetic_smf_corpus(
         .await
         .expect("ins msgs 2.1");
     } else {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}messages`
              (id_msg, id_topic, id_board, poster_time, id_member, subject, poster_name, poster_ip, body)
              VALUES
@@ -404,7 +408,7 @@ async fn seed_synthetic_smf_corpus(
     std::fs::write(att_dir.join("2_hashtwo"), b"THUMB_BYTES").expect("w2");
     std::fs::write(att_dir.join("3_hashavatar"), b"AVATAR_BYTES").expect("w3");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}attachments` (
             id_attach BIGINT PRIMARY KEY, id_thumb BIGINT DEFAULT 0, id_msg BIGINT DEFAULT 0,
             id_member BIGINT DEFAULT 0, id_folder INT DEFAULT 1, attachment_type TINYINT DEFAULT 0,
@@ -415,7 +419,7 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("att");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}attachments` VALUES
          (1, 2, 100, 1, 1, 0, 'diagram.png', 'hashone', 23, 'image/png', 100, 80, 4),
          (2, 0, 0, 0, 1, 3, 'diagram_thumb.png', 'hashtwo', 11, 'image/png', 20, 20, 0),
@@ -427,38 +431,38 @@ async fn seed_synthetic_smf_corpus(
 
     // Smileys (2.0 vs 2.1 normalized smiley_files)
     if is_smf21 {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "CREATE TABLE `{prefix}smileys` (id_smiley INT PRIMARY KEY, code VARCHAR(32), description VARCHAR(80), smiley_order INT, hidden TINYINT DEFAULT 0)"
         ))
         .execute(mp)
         .await
         .expect("sm21");
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "CREATE TABLE `{prefix}smiley_files` (id_smiley INT, smiley_set VARCHAR(48), filename VARCHAR(48))"
         ))
         .execute(mp)
         .await
         .expect("sf21");
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}smileys` VALUES (1, ':)', 'Smile', 1, 0)"
         ))
         .execute(mp)
         .await
         .expect("ins sm21");
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}smiley_files` VALUES (1, 'default', 'smiley.gif')"
         ))
         .execute(mp)
         .await
         .expect("ins sf21");
     } else {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "CREATE TABLE `{prefix}smileys` (id_smiley INT PRIMARY KEY, code VARCHAR(32), filename VARCHAR(48), description VARCHAR(80), smiley_order INT, hidden TINYINT DEFAULT 0)"
         ))
         .execute(mp)
         .await
         .expect("sm20");
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}smileys` VALUES (1, ':)', 'smiley.gif', 'Smile', 1, 0)"
         ))
         .execute(mp)
@@ -467,7 +471,7 @@ async fn seed_synthetic_smf_corpus(
     }
 
     // PMs with BCC isolation check
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}personal_messages` (
             id_pm BIGINT PRIMARY KEY, id_pm_head BIGINT, id_member_from BIGINT,
             from_name VARCHAR(255), msgtime BIGINT, subject VARCHAR(255), body TEXT
@@ -476,7 +480,7 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("pm");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}personal_messages` VALUES
          (1, 1, 1, 'Alice', 1700003000, 'Secret PM', 'Hello Bob (Carol is BCC)')"
     ))
@@ -484,7 +488,7 @@ async fn seed_synthetic_smf_corpus(
     .await
     .expect("ins pm");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}pm_recipients` (
             id_pm BIGINT, id_member BIGINT, bcc TINYINT DEFAULT 0, is_read TINYINT DEFAULT 0, deleted TINYINT DEFAULT 0
         )"
@@ -492,7 +496,7 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("pmr");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}pm_recipients` VALUES (1, 2, 0, 1, 0), (1, 3, 1, 0, 0)"
     ))
     .execute(mp)
@@ -500,7 +504,7 @@ async fn seed_synthetic_smf_corpus(
     .expect("ins pmr");
 
     // Bans (2.0 octets vs 2.1 VARBINARY(16))
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}ban_groups` (
             id_ban_group INT PRIMARY KEY, reason VARCHAR(255), notes TEXT,
             ban_time BIGINT, expire_time BIGINT DEFAULT 0,
@@ -511,7 +515,7 @@ async fn seed_synthetic_smf_corpus(
     .execute(mp)
     .await
     .expect("bg");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}ban_groups` VALUES (1, 'Spam subnet', '', 1700000000, 0, 0, 1, 0, 0)"
     ))
     .execute(mp)
@@ -519,7 +523,7 @@ async fn seed_synthetic_smf_corpus(
     .expect("ins bg");
 
     if is_smf21 {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "CREATE TABLE `{prefix}ban_items` (
                 id_ban_group INT, ip_low VARBINARY(16), ip_high VARBINARY(16),
                 email_address VARCHAR(255) DEFAULT '', id_member BIGINT DEFAULT 0
@@ -534,7 +538,7 @@ async fn seed_synthetic_smf_corpus(
         let hi = Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0xffff, 0xffff, 0xffff, 0xffff)
             .octets()
             .to_vec();
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}ban_items` (id_ban_group, ip_low, ip_high) VALUES (1, ?, ?)"
         ))
         .bind(&lo)
@@ -543,7 +547,7 @@ async fn seed_synthetic_smf_corpus(
         .await
         .expect("ins bi21");
     } else {
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "CREATE TABLE `{prefix}ban_items` (
                 id_ban_group INT,
                 ip_low1 INT DEFAULT 0, ip_low2 INT DEFAULT 0, ip_low3 INT DEFAULT 0, ip_low4 INT DEFAULT 0,
@@ -554,7 +558,7 @@ async fn seed_synthetic_smf_corpus(
         .execute(mp)
         .await
         .expect("bi20");
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "INSERT INTO `{prefix}ban_items` (id_ban_group, ip_low1, ip_low2, ip_low3, ip_low4, ip_high1, ip_high2, ip_high3, ip_high4)
              VALUES (1, 198, 51, 100, 0, 198, 51, 100, 255)"
         ))
@@ -563,26 +567,26 @@ async fn seed_synthetic_smf_corpus(
         .expect("ins bi20");
     }
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}log_topics` (id_member BIGINT, id_topic BIGINT, id_msg BIGINT, unwatched TINYINT DEFAULT 0)"
     ))
     .execute(mp)
     .await
     .expect("lt");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "INSERT INTO `{prefix}log_topics` VALUES (2, 10, 100, 0)"
     ))
     .execute(mp)
     .await
     .expect("ins lt");
 
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}log_boards` (id_member BIGINT, id_board BIGINT, id_msg BIGINT)"
     ))
     .execute(mp)
     .await
     .expect("lb");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}log_mark_read` (id_member BIGINT, id_board BIGINT, id_msg BIGINT)"
     ))
     .execute(mp)
@@ -590,13 +594,13 @@ async fn seed_synthetic_smf_corpus(
     .expect("lmr");
 
     // Ephemeral & third-party mod table for audit detection
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}sessions` (session_id VARCHAR(64))"
     ))
     .execute(mp)
     .await
     .expect("sess");
-    sqlx::query(&format!(
+    raw_mysql(&format!(
         "CREATE TABLE `{prefix}custom_mod_notes` (id INT PRIMARY KEY)"
     ))
     .execute(mp)
@@ -784,7 +788,7 @@ async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity() {
         // 4. Delta sync: insert post 102 + edit post 101 in MySQL, re-run with delta=true
         if is_21 {
             let ip_bytes = Ipv4Addr::new(198, 51, 100, 79).octets().to_vec();
-            sqlx::query(&format!(
+            raw_mysql(&format!(
                 "INSERT INTO `{prefix}messages`
                  (id_msg, id_topic, id_board, poster_time, id_member, subject, poster_name, poster_ip, body)
                  VALUES (102, 10, 1, 1700005000, 1, 'Delta Post', 'Alice', ?, 'Incremental delta works')"
@@ -794,7 +798,7 @@ async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity() {
             .await
             .expect("ins delta 21");
         } else {
-            sqlx::query(&format!(
+            raw_mysql(&format!(
                 "INSERT INTO `{prefix}messages`
                  (id_msg, id_topic, id_board, poster_time, id_member, subject, poster_name, poster_ip, body)
                  VALUES (102, 10, 1, 1700005000, 1, 'Delta Post', 'Alice', '198.51.100.79', 'Incremental delta works')"
@@ -803,7 +807,7 @@ async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity() {
             .await
             .expect("ins delta 20");
         }
-        sqlx::query(&format!(
+        raw_mysql(&format!(
             "UPDATE `{prefix}messages` SET body = 'Edited during freeze', modified_time = 1700005005 WHERE id_msg = 101"
         ))
         .execute(&mp)

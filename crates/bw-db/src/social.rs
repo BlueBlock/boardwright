@@ -658,7 +658,7 @@ impl FeedTokenRepo {
             return Ok(None);
         };
         let sql = format!("SELECT {USER_SELECT_COLS} FROM users WHERE id = $1");
-        let rec = sqlx::query_as::<_, UserRecord>(&sql)
+        let rec = sqlx::query_as::<_, UserRecord>(sqlx::AssertSqlSafe(sql))
             .bind(uid)
             .fetch_optional(pool)
             .await?;

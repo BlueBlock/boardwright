@@ -150,7 +150,9 @@ pub async fn verify_import(
                 COALESCE((SELECT MAX(id) FROM {table}), 0)::bigint,
                 COALESCE((SELECT last_value FROM pg_sequences WHERE sequencename = (SELECT SPLIT_PART(pg_get_serial_sequence('{table}', 'id'), '.', 2))), 0)::bigint"
         );
-        let (max_id, last_val): (i64, i64) = sqlx::query_as(&sql).fetch_one(pool).await?;
+        let (max_id, last_val): (i64, i64) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .fetch_one(pool)
+            .await?;
         if max_id > 0 && last_val < max_id {
             let msg = format!("{table}: sequence last_value={last_val} < MAX(id)={max_id}");
             sequence_errors.push(msg.clone());

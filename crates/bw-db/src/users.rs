@@ -189,7 +189,7 @@ impl UserRepo {
              VALUES ($1, $2, $3, $4, $5, NOW(), $6, $7, $8, $9)
              RETURNING {USER_SELECT_COLS}"
         );
-        let rec = sqlx::query_as::<_, UserRecord>(&sql)
+        let rec = sqlx::query_as::<_, UserRecord>(sqlx::AssertSqlSafe(sql))
             .bind(&input.username)
             .bind(&input.display_name)
             .bind(&input.email)
@@ -207,7 +207,7 @@ impl UserRepo {
 
     pub async fn find_by_id(pool: &PgPool, id: UserId) -> Result<Option<UserRecord>, DbError> {
         let sql = format!("SELECT {USER_SELECT_COLS} FROM users WHERE id = $1");
-        let rec = sqlx::query_as::<_, UserRecord>(&sql)
+        let rec = sqlx::query_as::<_, UserRecord>(sqlx::AssertSqlSafe(sql))
             .bind(id.0)
             .fetch_optional(pool)
             .await?;
@@ -225,7 +225,7 @@ impl UserRepo {
              WHERE LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1)
              LIMIT 1"
         );
-        let rec = sqlx::query_as::<_, UserRecord>(&sql)
+        let rec = sqlx::query_as::<_, UserRecord>(sqlx::AssertSqlSafe(sql))
             .bind(ident)
             .fetch_optional(pool)
             .await?;
@@ -242,7 +242,7 @@ impl UserRepo {
              WHERE LOWER(username) = LOWER($1)
              LIMIT 1"
         );
-        let rec = sqlx::query_as::<_, UserRecord>(&sql)
+        let rec = sqlx::query_as::<_, UserRecord>(sqlx::AssertSqlSafe(sql))
             .bind(username.trim())
             .fetch_optional(pool)
             .await?;
@@ -629,7 +629,7 @@ impl UserRepo {
              VALUES ($1, $2, $3, $4, $5, NOW(), $6, $7, $8, $9, $10)
              RETURNING {USER_SELECT_COLS}"
         );
-        let rec = sqlx::query_as::<_, UserRecord>(&insert_sql)
+        let rec = sqlx::query_as::<_, UserRecord>(sqlx::AssertSqlSafe(insert_sql))
             .bind(&input.username)
             .bind(&input.display_name)
             .bind(&input.email)

@@ -185,29 +185,37 @@ pub async fn audit_mybb(cfg: &AuditMybbConfig) -> Result<MybbAuditReport, MybbEr
         .connect(&cfg.mysql_url)
         .await?;
 
-    let users: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{prefix}users`"))
-        .fetch_one(&pool)
-        .await?;
-    let categories: i64 = sqlx::query_scalar(&format!(
+    let users: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM `{prefix}users`"
+    )))
+    .fetch_one(&pool)
+    .await?;
+    let categories: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM `{prefix}forums` WHERE type = 'c'"
-    ))
+    )))
     .fetch_one(&pool)
     .await?;
-    let boards: i64 = sqlx::query_scalar(&format!(
+    let boards: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM `{prefix}forums` WHERE type = 'f'"
-    ))
+    )))
     .fetch_one(&pool)
     .await?;
-    let threads: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{prefix}threads`"))
-        .fetch_one(&pool)
-        .await?;
-    let posts: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{prefix}posts`"))
-        .fetch_one(&pool)
-        .await?;
+    let threads: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM `{prefix}threads`"
+    )))
+    .fetch_one(&pool)
+    .await?;
+    let posts: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM `{prefix}posts`"
+    )))
+    .fetch_one(&pool)
+    .await?;
 
-    let pw_rows = sqlx::query(&format!("SELECT password FROM `{prefix}users`"))
-        .fetch_all(&pool)
-        .await?;
+    let pw_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT password FROM `{prefix}users`"
+    )))
+    .fetch_all(&pool)
+    .await?;
     let mut passwords = MybbPasswordAudit {
         argon2id: 0,
         bcrypt: 0,
@@ -231,9 +239,11 @@ pub async fn audit_mybb(cfg: &AuditMybbConfig) -> Result<MybbAuditReport, MybbEr
         }
     }
 
-    let att_rows = sqlx::query(&format!("SELECT attachname FROM `{prefix}attachments`"))
-        .fetch_all(&pool)
-        .await?;
+    let att_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT attachname FROM `{prefix}attachments`"
+    )))
+    .fetch_all(&pool)
+    .await?;
     let attachments_total = u64::try_from(att_rows.len()).unwrap_or(0);
     let mut attachments_missing_on_disk = 0u64;
     if let Some(ref up_dir) = cfg.uploads_dir {
@@ -245,9 +255,9 @@ pub async fn audit_mybb(cfg: &AuditMybbConfig) -> Result<MybbAuditReport, MybbEr
         }
     }
 
-    let sample_rows = sqlx::query(&format!(
+    let sample_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT message FROM `{prefix}posts` ORDER BY pid ASC LIMIT 500"
-    ))
+    )))
     .fetch_all(&pool)
     .await?;
     let rc = RenderContext::default();
@@ -303,11 +313,11 @@ pub async fn import_mybb(
     };
 
     // 1. Users (MyBB usergroup 4 = Administrators)
-    let user_rows = sqlx::query(&format!(
+    let user_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT uid, username, email, password, usergroup, postnum, usertitle, signature, regdate, lastvisit
          FROM `{prefix}users`
          ORDER BY uid ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -362,11 +372,11 @@ pub async fn import_mybb(
     }
 
     // 2. Categories (type='c') and Forums (type='f')
-    let forum_rows = sqlx::query(&format!(
+    let forum_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT fid, pid, type, name, description, disporder
          FROM `{prefix}forums`
          ORDER BY disporder ASC, fid ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -427,11 +437,11 @@ pub async fn import_mybb(
     }
 
     // 3. Threads
-    let thread_rows = sqlx::query(&format!(
+    let thread_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT tid, fid, uid, username, subject, sticky, closed, visible, views, dateline
          FROM `{prefix}threads`
          ORDER BY tid ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -473,11 +483,11 @@ pub async fn import_mybb(
     let valid_topics: HashSet<i64> = dataset.topics.iter().map(|t| t.id).collect();
 
     // 4. Posts
-    let post_rows = sqlx::query(&format!(
+    let post_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT pid, tid, fid, uid, username, subject, message, visible, edittime, editreason, dateline
          FROM `{prefix}posts`
          ORDER BY pid ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -534,11 +544,11 @@ pub async fn import_mybb(
     }
 
     // 5. Attachments
-    let att_rows = sqlx::query(&format!(
+    let att_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT aid, pid, uid, filename, filetype, attachname, downloads, dateuploaded
          FROM `{prefix}attachments`
          ORDER BY aid ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 

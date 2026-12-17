@@ -81,16 +81,16 @@ fn extract_s9e_text(xml: &str) -> String {
     let bytes = xml.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'<' {
-            if let Some(rel_end) = xml[i..].find('>') {
-                let tag = &xml[i + 1..i + rel_end];
-                let tag_trim = tag.trim();
-                if tag_trim.eq_ignore_ascii_case("br") || tag_trim.eq_ignore_ascii_case("br/") {
-                    out.push('\n');
-                }
-                i += rel_end + 1;
-                continue;
+        if bytes[i] == b'<'
+            && let Some(rel_end) = xml[i..].find('>')
+        {
+            let tag = &xml[i + 1..i + rel_end];
+            let tag_trim = tag.trim();
+            if tag_trim.eq_ignore_ascii_case("br") || tag_trim.eq_ignore_ascii_case("br/") {
+                out.push('\n');
             }
+            i += rel_end + 1;
+            continue;
         }
         if let Some(ch) = xml[i..].chars().next() {
             out.push(ch);
@@ -235,23 +235,33 @@ pub async fn audit_phpbb(cfg: &AuditPhpbbConfig) -> Result<PhpbbAuditReport, Php
 
     let users_q =
         format!("SELECT COUNT(*) FROM `{prefix}users` WHERE user_type IN (0, 3) AND user_id > 1");
-    let users: i64 = sqlx::query_scalar(&users_q).fetch_one(&pool).await?;
+    let users: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(users_q))
+        .fetch_one(&pool)
+        .await?;
 
     let cats_q = format!("SELECT COUNT(*) FROM `{prefix}forums` WHERE forum_type = 0");
-    let categories: i64 = sqlx::query_scalar(&cats_q).fetch_one(&pool).await?;
+    let categories: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(cats_q))
+        .fetch_one(&pool)
+        .await?;
 
     let boards_q = format!("SELECT COUNT(*) FROM `{prefix}forums` WHERE forum_type = 1");
-    let boards: i64 = sqlx::query_scalar(&boards_q).fetch_one(&pool).await?;
+    let boards: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(boards_q))
+        .fetch_one(&pool)
+        .await?;
 
     let topics_q = format!("SELECT COUNT(*) FROM `{prefix}topics`");
-    let topics: i64 = sqlx::query_scalar(&topics_q).fetch_one(&pool).await?;
+    let topics: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(topics_q))
+        .fetch_one(&pool)
+        .await?;
 
     let posts_q = format!("SELECT COUNT(*) FROM `{prefix}posts`");
-    let posts: i64 = sqlx::query_scalar(&posts_q).fetch_one(&pool).await?;
+    let posts: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(posts_q))
+        .fetch_one(&pool)
+        .await?;
 
-    let pw_rows = sqlx::query(&format!(
+    let pw_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT user_password FROM `{prefix}users` WHERE user_type IN (0, 3) AND user_id > 1"
-    ))
+    )))
     .fetch_all(&pool)
     .await?;
     let mut passwords = PhpbbPasswordAudit {
@@ -277,9 +287,9 @@ pub async fn audit_phpbb(cfg: &AuditPhpbbConfig) -> Result<PhpbbAuditReport, Php
         }
     }
 
-    let att_rows = sqlx::query(&format!(
+    let att_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT physical_filename FROM `{prefix}attachments`"
-    ))
+    )))
     .fetch_all(&pool)
     .await?;
     let attachments_total = u64::try_from(att_rows.len()).unwrap_or(0);
@@ -294,9 +304,9 @@ pub async fn audit_phpbb(cfg: &AuditPhpbbConfig) -> Result<PhpbbAuditReport, Php
     }
 
     // Stream sample of up to 500 posts through normalize_phpbb_bbcode + bw-bbcode
-    let sample_rows = sqlx::query(&format!(
+    let sample_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT post_text, bbcode_uid FROM `{prefix}posts` ORDER BY post_id ASC LIMIT 500"
-    ))
+    )))
     .fetch_all(&pool)
     .await?;
     let rc = RenderContext::default();
@@ -354,13 +364,13 @@ pub async fn import_phpbb(
     };
 
     // 1. Users (exclude phpBB Anonymous user_id=1 and bots user_type=2)
-    let user_rows = sqlx::query(&format!(
+    let user_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT user_id, username, user_email, user_password, user_type, user_posts, user_sig,
                 user_sig_bbcode_uid, user_regdate, user_lastvisit
          FROM `{prefix}users`
          WHERE user_id > 1 AND user_type IN (0, 3)
          ORDER BY user_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -416,11 +426,11 @@ pub async fn import_phpbb(
     }
 
     // 2. Categories (forum_type = 0) and Boards (forum_type = 1)
-    let forum_rows = sqlx::query(&format!(
+    let forum_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT forum_id, parent_id, forum_type, forum_name, forum_desc, left_id
          FROM `{prefix}forums`
          ORDER BY left_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -483,12 +493,12 @@ pub async fn import_phpbb(
     }
 
     // 3. Topics
-    let topic_rows = sqlx::query(&format!(
+    let topic_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT topic_id, forum_id, topic_poster, topic_first_poster_name, topic_title,
                 topic_type, topic_status, topic_visibility, topic_views, topic_time
          FROM `{prefix}topics`
          ORDER BY topic_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -531,13 +541,13 @@ pub async fn import_phpbb(
         dataset.topics.iter().map(|t| t.id).collect();
 
     // 4. Posts
-    let post_rows = sqlx::query(&format!(
+    let post_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT post_id, topic_id, forum_id, poster_id, post_username, post_subject,
                 post_text, bbcode_uid, post_visibility, post_edit_time, post_edit_reason,
                 poster_ip, post_time
          FROM `{prefix}posts`
          ORDER BY post_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -596,13 +606,13 @@ pub async fn import_phpbb(
     }
 
     // 5. Attachments
-    let att_rows = sqlx::query(&format!(
+    let att_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT attach_id, post_msg_id, poster_id, physical_filename, real_filename,
                 mimetype, download_count, filetime
          FROM `{prefix}attachments`
          WHERE in_message = 0
          ORDER BY attach_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 

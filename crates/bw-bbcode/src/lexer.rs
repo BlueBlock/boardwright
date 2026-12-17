@@ -29,49 +29,49 @@ pub fn tokenize(input: &str) -> Vec<Token> {
     let mut i = 0;
 
     while i < bytes.len() {
-        if bytes[i] == b'[' {
-            if let Some((parsed, adv)) = try_parse_tag(&input[i..]) {
-                match parsed {
-                    ParsedBracket::Open {
+        if bytes[i] == b'['
+            && let Some((parsed, adv)) = try_parse_tag(&input[i..])
+        {
+            match parsed {
+                ParsedBracket::Open {
+                    name,
+                    default_attr,
+                    attrs,
+                    raw,
+                } => {
+                    if !text_buf.is_empty() {
+                        tokens.push(Token::Text(std::mem::take(&mut text_buf)));
+                    }
+                    if is_verbatim_tag(&name) {
+                        let content_start = i + adv;
+                        let (content, next_pos, closed) =
+                            scan_verbatim_until_close(input, content_start, &name);
+                        tokens.push(Token::Verbatim {
+                            name,
+                            default_attr,
+                            attrs,
+                            content,
+                            closed,
+                        });
+                        i = next_pos;
+                        continue;
+                    }
+                    tokens.push(Token::OpenTag {
                         name,
                         default_attr,
                         attrs,
                         raw,
-                    } => {
-                        if !text_buf.is_empty() {
-                            tokens.push(Token::Text(std::mem::take(&mut text_buf)));
-                        }
-                        if is_verbatim_tag(&name) {
-                            let content_start = i + adv;
-                            let (content, next_pos, closed) =
-                                scan_verbatim_until_close(input, content_start, &name);
-                            tokens.push(Token::Verbatim {
-                                name,
-                                default_attr,
-                                attrs,
-                                content,
-                                closed,
-                            });
-                            i = next_pos;
-                            continue;
-                        }
-                        tokens.push(Token::OpenTag {
-                            name,
-                            default_attr,
-                            attrs,
-                            raw,
-                        });
-                        i += adv;
-                        continue;
+                    });
+                    i += adv;
+                    continue;
+                }
+                ParsedBracket::Close { name, raw } => {
+                    if !text_buf.is_empty() {
+                        tokens.push(Token::Text(std::mem::take(&mut text_buf)));
                     }
-                    ParsedBracket::Close { name, raw } => {
-                        if !text_buf.is_empty() {
-                            tokens.push(Token::Text(std::mem::take(&mut text_buf)));
-                        }
-                        tokens.push(Token::CloseTag { name, raw });
-                        i += adv;
-                        continue;
-                    }
+                    tokens.push(Token::CloseTag { name, raw });
+                    i += adv;
+                    continue;
                 }
             }
         }

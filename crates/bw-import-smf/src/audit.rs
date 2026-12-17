@@ -330,9 +330,11 @@ async fn count_opt(
         return Ok(0);
     }
     let tbl = schema.tbl(stem);
-    Ok(sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{tbl}`"))
-        .fetch_one(pool)
-        .await?)
+    Ok(
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM `{tbl}`")))
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 async fn classify_all_tables(
@@ -348,10 +350,13 @@ async fn classify_all_tables(
                 || bucket == TableBucket::Wave2Interactive
                 || bucket == TableBucket::UnmappedThirdParty
             {
-                sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{}`", tm.name))
-                    .fetch_one(pool)
-                    .await
-                    .unwrap_or(i64::try_from(tm.rows_approx).unwrap_or(0))
+                let escaped_tbl = tm.name.replace('`', "``");
+                sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+                    "SELECT COUNT(*) FROM `{escaped_tbl}`"
+                )))
+                .fetch_one(pool)
+                .await
+                .unwrap_or(i64::try_from(tm.rows_approx).unwrap_or(0))
             } else {
                 i64::try_from(tm.rows_approx).unwrap_or(0)
             },
@@ -388,49 +393,49 @@ async fn check_health(
     let board_tbl = schema.tbl("boards");
     let mem_tbl = schema.tbl("members");
 
-    let (min_t, max_t): (Option<i64>, Option<i64>) = sqlx::query_as(&format!(
+    let (min_t, max_t): (Option<i64>, Option<i64>) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(MIN(poster_time) AS SIGNED), CAST(MAX(poster_time) AS SIGNED) FROM `{msg_tbl}`"
-    ))
+    )))
     .fetch_one(pool)
     .await?;
 
-    let orphan_posts: i64 = sqlx::query_scalar(&format!(
+    let orphan_posts: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM `{msg_tbl}` m
          LEFT JOIN `{topic_tbl}` t ON t.id_topic = m.id_topic
          LEFT JOIN `{board_tbl}` b ON b.id_board = m.id_board
          WHERE t.id_topic IS NULL OR b.id_board IS NULL"
-    ))
+    )))
     .fetch_one(pool)
     .await?;
 
-    let orphan_topics: i64 = sqlx::query_scalar(&format!(
+    let orphan_topics: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM `{topic_tbl}` t
          LEFT JOIN `{msg_tbl}` m1 ON m1.id_msg = t.id_first_msg
          LEFT JOIN `{msg_tbl}` m2 ON m2.id_msg = t.id_last_msg
          WHERE t.id_redirect_topic = 0 AND (m1.id_msg IS NULL OR m2.id_msg IS NULL)"
-    ))
+    )))
     .fetch_one(pool)
     .await?;
 
-    let guest_or_missing_author_posts: i64 = sqlx::query_scalar(&format!(
+    let guest_or_missing_author_posts: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM `{msg_tbl}` m
          LEFT JOIN `{mem_tbl}` u ON u.id_member = m.id_member
          WHERE m.id_member = 0 OR u.id_member IS NULL"
-    ))
+    )))
     .fetch_one(pool)
     .await?;
 
-    let duplicate_username_ci: i64 = sqlx::query_scalar(&format!(
+    let duplicate_username_ci: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(COALESCE(SUM(cnt - 1), 0) AS SIGNED)
          FROM (SELECT COUNT(*) AS cnt FROM `{mem_tbl}` GROUP BY LOWER(member_name) HAVING COUNT(*) > 1) dup"
-    ))
+    )))
     .fetch_one(pool)
     .await?;
 
-    let duplicate_email_ci: i64 = sqlx::query_scalar(&format!(
+    let duplicate_email_ci: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT CAST(COALESCE(SUM(cnt - 1), 0) AS SIGNED)
          FROM (SELECT COUNT(*) AS cnt FROM `{mem_tbl}` WHERE TRIM(email_address) <> '' GROUP BY LOWER(email_address) HAVING COUNT(*) > 1) dup"
-    ))
+    )))
     .fetch_one(pool)
     .await?;
 
@@ -470,7 +475,7 @@ async fn check_passwords(
     };
 
     loop {
-        let rows = sqlx::query(&query_sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(query_sql.as_str()))
             .bind(last_id)
             .fetch_all(pool)
             .await?;
@@ -519,7 +524,10 @@ async fn check_attachments(
     );
     let mut last_id = 0i64;
     loop {
-        let rows = sqlx::query(&sql).bind(last_id).fetch_all(pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(last_id)
+            .fetch_all(pool)
+            .await?;
         if rows.is_empty() {
             break;
         }
@@ -585,7 +593,10 @@ async fn check_bbcode_corpus(
     let mut last_id = 0i64;
 
     loop {
-        let rows = sqlx::query(&sql).bind(last_id).fetch_all(pool).await?;
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()))
+            .bind(last_id)
+            .fetch_all(pool)
+            .await?;
         if rows.is_empty() {
             break;
         }

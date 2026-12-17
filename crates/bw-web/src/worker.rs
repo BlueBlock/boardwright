@@ -35,11 +35,11 @@ pub async fn run_job_worker_loop(state: AppState) {
 
         tick_count = tick_count.wrapping_add(1);
         // Every ~60s reap stale locks & enforce scheduled topic auto-locks; every ~1h refresh rollups.
-        if tick_count % 30 == 0 {
+        if tick_count.is_multiple_of(30) {
             let _ = JobsRepo::reap_stale_locks(&state.pool, 300).await;
             let _ = AutoLockRepo::lock_due_topics(&state.pool).await;
         }
-        if tick_count % 1800 == 0 {
+        if tick_count.is_multiple_of(1800) {
             let _ = ActivityRepo::rollup_daily(&state.pool, 2).await;
             let _ = JobsRepo::prune_expired_auth_state(&state.pool).await;
             if let Ok(keys) = JobsRepo::prune_abandoned_attachments(&state.pool, 24).await {

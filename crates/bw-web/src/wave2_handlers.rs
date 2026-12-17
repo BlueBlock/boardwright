@@ -342,7 +342,10 @@ pub async fn admin_smiley_pack_upload_post(
         if entry.is_dir() || entry.size() > 512 * 1024 {
             continue;
         }
-        let name = entry.name().replace('\\', "/");
+        let name = entry
+            .name()
+            .map_err(|e| WebError::BadRequest(e.to_string()))?
+            .replace('\\', "/");
         if name.starts_with('/') || name.contains("..") {
             continue;
         }

@@ -139,10 +139,11 @@ pub async fn introspect_schema(pool: &MySqlPool, prefix: &str) -> Result<SmfSche
     }
 
     let settings_tbl = format!("{prefix}settings");
-    let settings_rows: Vec<MySqlRow> =
-        sqlx::query(&format!("SELECT variable, value FROM `{settings_tbl}`"))
-            .fetch_all(pool)
-            .await?;
+    let settings_rows: Vec<MySqlRow> = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT variable, value FROM `{settings_tbl}`"
+    )))
+    .fetch_all(pool)
+    .await?;
     let mut settings_map: HashMap<String, String> = HashMap::with_capacity(settings_rows.len());
     for row in settings_rows {
         let k: String = row.try_get("variable")?;

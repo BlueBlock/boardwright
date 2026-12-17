@@ -396,7 +396,10 @@ pub fn verify_bwp_bundle_with_policy(
         if entry.is_dir() {
             continue;
         }
-        let name = entry.name().replace('\\', "/");
+        let name = entry
+            .name()
+            .map_err(|e| PluginError::Init(e.to_string()))?
+            .replace('\\', "/");
         if name.starts_with('/') || name.contains("..") {
             return Err(PluginError::Init(format!(
                 "unsafe path entry in .bwp bundle: '{name}'"

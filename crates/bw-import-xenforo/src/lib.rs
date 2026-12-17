@@ -191,29 +191,37 @@ pub async fn audit_xenforo(cfg: &AuditXenforoConfig) -> Result<XenforoAuditRepor
         .connect(&cfg.mysql_url)
         .await?;
 
-    let users: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{prefix}user`"))
-        .fetch_one(&pool)
-        .await?;
-    let categories: i64 = sqlx::query_scalar(&format!(
+    let users: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM `{prefix}user`"
+    )))
+    .fetch_one(&pool)
+    .await?;
+    let categories: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM `{prefix}node` WHERE node_type_id = 'Category'"
-    ))
+    )))
     .fetch_one(&pool)
     .await?;
-    let forums: i64 = sqlx::query_scalar(&format!(
+    let forums: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
         "SELECT COUNT(*) FROM `{prefix}node` WHERE node_type_id = 'Forum'"
-    ))
+    )))
     .fetch_one(&pool)
     .await?;
-    let threads: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{prefix}thread`"))
-        .fetch_one(&pool)
-        .await?;
-    let posts: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{prefix}post`"))
-        .fetch_one(&pool)
-        .await?;
+    let threads: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM `{prefix}thread`"
+    )))
+    .fetch_one(&pool)
+    .await?;
+    let posts: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT COUNT(*) FROM `{prefix}post`"
+    )))
+    .fetch_one(&pool)
+    .await?;
 
-    let auth_rows = sqlx::query(&format!("SELECT data FROM `{prefix}user_authenticate`"))
-        .fetch_all(&pool)
-        .await?;
+    let auth_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT data FROM `{prefix}user_authenticate`"
+    )))
+    .fetch_all(&pool)
+    .await?;
     let mut verifiable = 0u64;
     let mut unmapped = 0u64;
     for r in auth_rows {
@@ -225,9 +233,9 @@ pub async fn audit_xenforo(cfg: &AuditXenforoConfig) -> Result<XenforoAuditRepor
         }
     }
 
-    let sample_rows = sqlx::query(&format!(
+    let sample_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT message FROM `{prefix}post` ORDER BY post_id ASC LIMIT 500"
-    ))
+    )))
     .fetch_all(&pool)
     .await?;
     let rc = RenderContext::default();
@@ -281,14 +289,14 @@ pub async fn import_xenforo(
     };
 
     // 1. Users + Auth hashes
-    let user_rows = sqlx::query(&format!(
+    let user_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT u.user_id, u.username, u.email, u.is_admin, u.is_moderator,
                 u.message_count, u.custom_title, u.register_date, u.last_activity,
                 a.data
          FROM `{prefix}user` u
          LEFT JOIN `{prefix}user_authenticate` a ON a.user_id = u.user_id
          ORDER BY u.user_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -346,12 +354,12 @@ pub async fn import_xenforo(
     }
 
     // 2. Nodes (Category & Forum)
-    let node_rows = sqlx::query(&format!(
+    let node_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT node_id, parent_node_id, node_type_id, title, description, display_order
          FROM `{prefix}node`
          WHERE node_type_id IN ('Category', 'Forum')
          ORDER BY display_order ASC, node_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -411,12 +419,12 @@ pub async fn import_xenforo(
     }
 
     // 3. Threads
-    let thread_rows = sqlx::query(&format!(
+    let thread_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT thread_id, node_id, user_id, username, title, sticky, discussion_open,
                 discussion_state, view_count, post_date
          FROM `{prefix}thread`
          ORDER BY thread_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
@@ -463,11 +471,11 @@ pub async fn import_xenforo(
     }
 
     // 4. Posts
-    let post_rows = sqlx::query(&format!(
+    let post_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT post_id, thread_id, user_id, username, message, message_state, last_edit_date, post_date
          FROM `{prefix}post`
          ORDER BY post_id ASC"
-    ))
+    )))
     .fetch_all(&mysql)
     .await?;
 
