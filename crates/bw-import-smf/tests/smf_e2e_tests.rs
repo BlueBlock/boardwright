@@ -248,7 +248,7 @@ async fn seed_synthetic_smf_corpus(
 
     if is_smf21 {
         raw_mysql(&format!(
-            "CREATE TABLE `{prefix}board_permissions_view` (id_group INT, id_profile INT, deny TINYINT)"
+            "CREATE TABLE `{prefix}board_permissions_view` (id_group INT, id_board INT, deny TINYINT)"
         ))
         .execute(mp)
         .await

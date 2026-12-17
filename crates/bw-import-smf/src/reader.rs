@@ -446,25 +446,22 @@ async fn read_boards_and_permissions(
         }
     }
 
-    // View permissions: SMF 2.1 `board_permissions_view` or SMF 2.0 `boards.member_groups` CSVs
-    let mut profile_view_rules: HashMap<i64, Vec<(i64, bool)>> = HashMap::new();
+    // View permissions: SMF 2.1 `board_permissions_view` (keyed by `id_board`) or SMF 2.0 `boards.member_groups` CSVs
+    let mut board_view_rules: HashMap<i64, Vec<(i64, bool)>> = HashMap::new();
     if schema.has_board_permissions_view {
         let bpv_tbl = schema.tbl("board_permissions_view");
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT CAST(id_profile AS SIGNED) AS id_profile, CAST(id_group AS SIGNED) AS id_group,
+            "SELECT CAST(id_board AS SIGNED) AS id_board, CAST(id_group AS SIGNED) AS id_group,
                     CAST(deny AS SIGNED) AS deny
              FROM `{bpv_tbl}`"
         )))
         .fetch_all(pool)
         .await?;
         for r in rows {
-            let pid: i64 = r.try_get("id_profile")?;
+            let bid: i64 = r.try_get("id_board")?;
             let gid: i64 = r.try_get("id_group")?;
             let deny = r.try_get::<i64, _>("deny")? != 0;
-            profile_view_rules
-                .entry(pid)
-                .or_default()
-                .push((gid, !deny));
+            board_view_rules.entry(bid).or_default().push((gid, !deny));
         }
     }
 
@@ -507,56 +504,63 @@ async fn read_boards_and_permissions(
         let member_groups_csv: String = r.try_get("member_groups")?;
         let deny_groups_csv: String = r.try_get("deny_member_groups")?;
 
+        let mut view_map: BTreeMap<i64, bool> = BTreeMap::new();
+        if let Some(rules) = board_view_rules.get(&id) {
+            for &(gid, allow) in rules {
+                // Deny wins if both allow and deny rows exist for the same group.
+                view_map
+                    .entry(gid)
+                    .and_modify(|existing| *existing = *existing && allow)
+                    .or_insert(allow);
+            }
+        } else {
+            for part in member_groups_csv.split(',') {
+                if let Ok(gid) = part.trim().parse::<i64>() {
+                    view_map.insert(gid, true);
+                }
+            }
+            for part in deny_groups_csv.split(',') {
+                if let Ok(gid) = part.trim().parse::<i64>() {
+                    view_map.insert(gid, false);
+                }
+            }
+        }
+
         let final_profile_id =
-            if schema.has_board_permissions_view && profile_view_rules.contains_key(&smf_pid) {
-                smf_pid
+            if let Some(&cached_pid) = view_profile_cache.get(&(smf_pid, view_map.clone())) {
+                cached_pid
             } else {
-                let mut view_map: BTreeMap<i64, bool> = BTreeMap::new();
-                for part in member_groups_csv.split(',') {
-                    if let Ok(gid) = part.trim().parse::<i64>() {
-                        view_map.insert(gid, true);
-                    }
-                }
-                for part in deny_groups_csv.split(',') {
-                    if let Ok(gid) = part.trim().parse::<i64>() {
-                        view_map.insert(gid, false);
-                    }
-                }
-                if let Some(&cached_pid) = view_profile_cache.get(&(smf_pid, view_map.clone())) {
-                    cached_pid
+                let assigned_pid = if view_profile_cache.keys().all(|(p, _)| *p != smf_pid) {
+                    smf_pid.max(1)
                 } else {
-                    let assigned_pid = if view_profile_cache.keys().all(|(p, _)| *p != smf_pid) {
-                        smf_pid.max(1)
-                    } else {
-                        max_profile_id += 1;
-                        ds.permission_profiles.push(ImportPermissionProfile {
-                            id: max_profile_id,
-                            name: format!("Imported Profile {} ({})", smf_pid, name),
-                            is_system: false,
-                        });
-                        max_profile_id
-                    };
-                    view_profile_cache.insert((smf_pid, view_map.clone()), assigned_pid);
-                    if let Some(perms) = base_profile_perms.get(&smf_pid) {
-                        for (gid, key, allow) in perms {
-                            ds.board_permissions.push(ImportBoardPermission {
-                                profile_id: assigned_pid,
-                                group_id: *gid,
-                                permission_key: key.clone(),
-                                allow: *allow,
-                            });
-                        }
-                    }
-                    for (gid, allow) in view_map {
+                    max_profile_id += 1;
+                    ds.permission_profiles.push(ImportPermissionProfile {
+                        id: max_profile_id,
+                        name: format!("Imported Profile {} ({})", smf_pid, name),
+                        is_system: false,
+                    });
+                    max_profile_id
+                };
+                view_profile_cache.insert((smf_pid, view_map.clone()), assigned_pid);
+                if let Some(perms) = base_profile_perms.get(&smf_pid) {
+                    for (gid, key, allow) in perms {
                         ds.board_permissions.push(ImportBoardPermission {
                             profile_id: assigned_pid,
-                            group_id: gid,
-                            permission_key: "board.view".to_string(),
-                            allow,
+                            group_id: *gid,
+                            permission_key: key.clone(),
+                            allow: *allow,
                         });
                     }
-                    assigned_pid
                 }
+                for (gid, allow) in view_map {
+                    ds.board_permissions.push(ImportBoardPermission {
+                        profile_id: assigned_pid,
+                        group_id: gid,
+                        permission_key: "board.view".to_string(),
+                        allow,
+                    });
+                }
+                assigned_pid
             };
 
         ds.boards.push(ImportBoard {
@@ -572,29 +576,6 @@ async fn read_boards_and_permissions(
             is_recycle_bin: schema.recycle_enable && schema.recycle_board_id == Some(id),
             redirect_url,
         });
-    }
-
-    if schema.has_board_permissions_view {
-        for (pid, perms) in base_profile_perms {
-            for (gid, key, allow) in perms {
-                ds.board_permissions.push(ImportBoardPermission {
-                    profile_id: pid,
-                    group_id: gid,
-                    permission_key: key,
-                    allow,
-                });
-            }
-        }
-        for (pid, views) in profile_view_rules {
-            for (gid, allow) in views {
-                ds.board_permissions.push(ImportBoardPermission {
-                    profile_id: pid,
-                    group_id: gid,
-                    permission_key: "board.view".to_string(),
-                    allow,
-                });
-            }
-        }
     }
 
     if schema.has_prefixed_table("moderators") {
@@ -872,7 +853,9 @@ async fn read_posts(
             }
             let poster_ts: i64 = r.try_get("poster_time")?;
             let author_raw: i64 = r.try_get("id_member")?;
-            let ip_bytes: Vec<u8> = r.try_get("poster_ip")?;
+            let ip_bytes: Vec<u8> = r
+                .try_get::<Option<Vec<u8>>, _>("poster_ip")?
+                .unwrap_or_default();
 
             ds.posts.push(ImportPost {
                 id,
@@ -1164,12 +1147,15 @@ async fn read_pms(
     }
 
     let mut raw_labeled = Vec::new();
-    if schema.has_prefixed_table("pm_labeled_messages") {
+    if schema.has_prefixed_table("pm_labeled_messages") && schema.has_prefixed_table("pm_labels") {
         let lm_tbl = schema.tbl("pm_labeled_messages");
+        let lbl_tbl = schema.tbl("pm_labels");
         let lmrows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT CAST(id_label AS SIGNED) AS id_label, CAST(id_pm AS SIGNED) AS id_pm,
-                    CAST(id_member AS SIGNED) AS id_member
-             FROM `{lm_tbl}` WHERE id_pm > ?"
+            "SELECT CAST(lm.id_label AS SIGNED) AS id_label, CAST(lm.id_pm AS SIGNED) AS id_pm,
+                    CAST(l.id_member AS SIGNED) AS id_member
+             FROM `{lm_tbl}` lm
+             INNER JOIN `{lbl_tbl}` l ON l.id_label = lm.id_label
+             WHERE lm.id_pm > ?"
         )))
         .bind(min_pm_id)
         .fetch_all(pool)
@@ -1211,8 +1197,10 @@ async fn read_bans_read_state_mod(
         let bi_tbl = schema.tbl("ban_items");
 
         let g_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT CAST(id_ban_group AS SIGNED) AS id_ban_group, reason, notes,
-                    CAST(ban_time AS SIGNED) AS ban_time, CAST(expire_time AS SIGNED) AS expire_time,
+            "SELECT CAST(id_ban_group AS SIGNED) AS id_ban_group,
+                    COALESCE(reason, '') AS reason, COALESCE(notes, '') AS notes,
+                    CAST(ban_time AS SIGNED) AS ban_time,
+                    CAST(COALESCE(expire_time, 0) AS SIGNED) AS expire_time,
                     CAST(cannot_access AS SIGNED) AS cannot_access,
                     CAST(cannot_post AS SIGNED) AS cannot_post,
                     CAST(cannot_register AS SIGNED) AS cannot_register,
@@ -1255,8 +1243,12 @@ async fn read_bans_read_state_mod(
                 rules.push(ImportBanRule::EmailPattern(email.trim().to_string()));
             }
             if schema.ban_ip_is_binary {
-                let low_b: Vec<u8> = r.try_get("ip_low")?;
-                let high_b: Vec<u8> = r.try_get("ip_high")?;
+                let low_b: Vec<u8> = r
+                    .try_get::<Option<Vec<u8>>, _>("ip_low")?
+                    .unwrap_or_default();
+                let high_b: Vec<u8> = r
+                    .try_get::<Option<Vec<u8>>, _>("ip_high")?
+                    .unwrap_or_default();
                 if let (Some(low), Some(high)) =
                     (parse_smf_ip(&low_b, true), parse_smf_ip(&high_b, true))
                 {
@@ -1408,7 +1400,8 @@ async fn read_bans_read_state_mod(
         let cf_tbl = schema.tbl("custom_fields");
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_field AS SIGNED) AS id_field, col_name, field_name, field_desc,
-                    field_type, field_options, CAST(show_profile AS SIGNED) AS show_profile,
+                    field_type, field_options,
+                    COALESCE(CAST(show_profile AS CHAR), '') AS show_profile,
                     CAST(show_display AS SIGNED) AS show_display,
                     CAST(field_order AS SIGNED) AS field_order
              FROM `{cf_tbl}` WHERE active <> 0 ORDER BY field_order ASC, id_field ASC"
@@ -1436,6 +1429,10 @@ async fn read_bans_read_state_mod(
                 .filter(|s| !s.is_empty())
                 .collect();
 
+            let show_profile_raw: String = r.try_get("show_profile")?;
+            let sp = show_profile_raw.trim().to_ascii_lowercase();
+            let show_on_profile = !sp.is_empty() && sp != "none" && sp != "0";
+
             ds.custom_fields.push(ImportCustomField {
                 id,
                 slug: slugify(&col_name),
@@ -1443,7 +1440,7 @@ async fn read_bans_read_state_mod(
                 description: decode_smf_entities(&r.try_get::<String, _>("field_desc")?),
                 field_type,
                 options_json: serde_json::json!(opts),
-                show_on_profile: r.try_get::<i64, _>("show_profile")? != 0,
+                show_on_profile,
                 show_on_post: r.try_get::<i64, _>("show_display")? != 0,
                 sort_order: i32::try_from(r.try_get::<i64, _>("field_order")?).unwrap_or(0),
             });
@@ -1503,7 +1500,7 @@ async fn read_bans_read_state_mod(
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
             "SELECT CAST(id_report AS SIGNED) AS id_report, CAST(id_msg AS SIGNED) AS id_msg,
                     CAST(id_board AS SIGNED) AS id_board, CAST(id_member AS SIGNED) AS id_member,
-                    comment, CAST(time_started AS SIGNED) AS time_started,
+                    COALESCE(body, '') AS body, CAST(time_started AS SIGNED) AS time_started,
                     CAST(closed AS SIGNED) AS closed, CAST(ignore_all AS SIGNED) AS ignore_all
              FROM `{rep_tbl}`"
         )))
@@ -1529,7 +1526,7 @@ async fn read_bans_read_state_mod(
                 target_id: r.try_get("id_msg")?,
                 board_id: (bid > 0).then_some(bid),
                 reporter_id: (rep > 0).then_some(rep),
-                reason: decode_smf_entities(&r.try_get::<String, _>("comment")?),
+                reason: decode_smf_entities(&r.try_get::<String, _>("body")?),
                 status,
                 created_at: DateTime::<Utc>::from_timestamp(ts.max(0), 0).unwrap_or_else(Utc::now),
             });

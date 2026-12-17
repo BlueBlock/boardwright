@@ -7,7 +7,11 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 COPY themes ./themes
 
-RUN cargo build --release --locked -p bw-cli
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/build/target \
+    cargo build --release --locked -p bw-cli \
+    && cp /build/target/release/boardwright /usr/local/bin/boardwright
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
@@ -16,7 +20,7 @@ RUN apt-get update \
     && useradd --uid 10001 --system --create-home --home-dir /var/lib/boardwright boardwright
 
 WORKDIR /var/lib/boardwright
-COPY --from=builder /build/target/release/boardwright /usr/local/bin/boardwright
+COPY --from=builder /usr/local/bin/boardwright /usr/local/bin/boardwright
 COPY --chown=boardwright:boardwright themes ./themes
 
 RUN mkdir -p /var/lib/boardwright/data /var/lib/boardwright/plugins \
