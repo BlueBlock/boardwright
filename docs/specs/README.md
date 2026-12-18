@@ -17,6 +17,7 @@ This directory holds the implementation-ready technical and product specificatio
 | 07 | [PLUGINS_AND_WEBHOOKS.md](PLUGINS_AND_WEBHOOKS.md) | `Draft` | `BoardwrightPlugin` Rust traits, UI/route/migration hooks, `bw-embeds`, `bw-bookmarks`, `bw-activity`, and HMAC-SHA256 webhooks |
 | 08 | [OPS_AND_CONFIG.md](OPS_AND_CONFIG.md) | `Draft` | `boardwright.toml` & env config, reverse-proxy/subpath setup, `boardwright setup`, Docker deployment, health/metrics & test strategy |
 | 09 | [V1_5_BETA_POLISH.md](V1_5_BETA_POLISH.md) | `Active` | Post-v1.5 beta polish master spec, approved release batches, triaged ideas backlog, and acceptance criteria |
+| 10 | [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) | `Active` | Optional out-of-core plugin ecosystem backlog (`.bwp` WASM & opt-in first-party Rust plugins) |
 
 ---
 
