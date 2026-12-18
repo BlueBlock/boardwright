@@ -380,12 +380,13 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ## Implemented (`v1.5.8` — Unread Ergonomics, Real-Time SSE Live Experience, Dynamic Presence & Composable Feature Packs)
 
-> **Promoted from:** `IDEA-001` through `IDEA-016`  
+> **Promoted from:** `IDEA-001` through `IDEA-021`  
 > **Execution Milestones:**
 > - **Phase 1:** Unread visuals & jump/mark-unread ergonomics (`BP-024` / `IDEA-001`, `BP-025` / `IDEA-002`, `BP-026` / `IDEA-009`)
 > - **Phase 2:** SSE bugfixes, hardening, live nav badges, sticky bottom pill, reply-collision warning, click-to-append in place, opt-in auto-append & 3-layer Pause/Resume controls (`BP-027` / `IDEA-003`, `BP-028` / `IDEA-004`, `BP-029` / `IDEA-006`, `BP-030` / `IDEA-013`)
 > - **Phase 3:** Cross-tab sync, Alerts/PMs quick-peek popovers, open-thread live lock/edit/delete awareness, relative timestamps, board/unread/PM/reaction/poll live updates, dynamic Who's Online / viewing strips, live staff mod badge & opt-in browser notifications (`BP-031` / `IDEA-008`, `BP-032` / `IDEA-010`, `BP-033` / `IDEA-011`, `BP-034` / `IDEA-012`, `BP-035` / `IDEA-005`, `BP-036` / `IDEA-007`, `BP-037` / `IDEA-014`, `BP-038` / `IDEA-015`)
 > - **Phase 4:** Composable `/admin/features` Feature Packs + searchable Individual Features + Active Configuration Summary (`BP-039` / `IDEA-016`)
+> - **Phase 5:** Privacy-first guest stats default, AI-friendly CLI scaffolding/packaging/validation/test harness, owner cookbooks & schemas, and declarative forum config (`BP-040`–`BP-044` / `IDEA-017`–`IDEA-021`)
 
 ### Phase 1 — Unread Visuals & Jump/Mark-Unread Ergonomics
 
@@ -579,6 +580,64 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
   - Conflict detector flags Private Forum Mode + ActivityPub Federation and outbound network dependencies accurately.
   - Works cleanly on desktop and mobile and submits without JS.
 
+### Phase 5 — Privacy-First Default, AI-Friendly Extension CLI, Cookbooks, Schemas & Declarative Config
+
+#### `BP-040` (`IDEA-017`) — Plugin & Theme Scaffolding and Packaging CLI (`init` / `pack` / `sign`)
+- **Type:** Developer / Owner Ergonomics (`P2`)
+- **Status:** `Approved (v1.5.8)`
+- **Specification:**
+  - Add `boardwright plugin init <id> [--out-dir <dir>] [--lang rust|js|go]` scaffolding a clean starter WASM plugin (`plugin.toml`, language-specific source implementing `bw_render_slot` / `bw_before_post_create`, build instructions, and tailored `AGENTS.md`).
+  - Add `boardwright plugin pack <dir> [--out <file.bwp>] [--mldsa87-key <path>] [--slhdsa256f-key <path>]` validating `plugin.toml` + `plugin.wasm`, generating deterministic `MANIFEST.sha256`, optionally signing with FIPS 204 ML-DSA-87 and/or FIPS 205 SLH-DSA-SHAKE-256f, and writing a valid `.bwp` zip archive verifiable by `boardwright plugin verify`.
+  - Add `boardwright theme init <id> [--out-dir <dir>] [--extends default]` scaffolding a disk-overridable child theme (`theme.toml`, `assets/theme.css` overriding `--bw-*` semantic tokens with zero CDNs, optional template override stub, and tailored `AGENTS.md`).
+- **Acceptance Criteria:**
+  - `plugin init`, `plugin pack` (unsigned, ML-DSA-87 signed, dual PQ signed), and `theme init` all succeed and produce artifacts verified cleanly by `plugin verify` and `theme validate`.
+  - Invalid IDs or path-traversal attempts are rejected cleanly with non-zero exit codes.
+
+#### `BP-041` (`IDEA-018`) — Deterministic Local Validators & WASM Sandbox Test Harness (`validate` / `test`)
+- **Type:** Developer / Owner Ergonomics (`P2`)
+- **Status:** `Approved (v1.5.8)`
+- **Specification:**
+  - Add `boardwright theme validate <dir> [--themes-dir <dir>]`: validates `theme.toml`, checks `extends` inheritance, compiles every overridden MiniJinja template for syntax errors, warns when overridden templates omit expected `data-bw-*` progressive-enhancement hooks, and fails on external CDN `<script>` / `<link>` / `@import` URLs.
+  - Add `boardwright plugin test <dir|bwp> [--hook all|render_slot|before_post_create|before_user_register|on_post_rendered|on_event]`: executes the plugin inside the real `extism` sandbox against synthetic payloads, printing execution time, sanitized `ammonia` output, and capability/trap diagnostics.
+  - Add `boardwright config validate <boardwright.toml> [--require-secrets]`: parses TOML + env overrides and runs `AppConfig::validate`, reporting actionable errors without booting the server.
+- **Acceptance Criteria:**
+  - `theme validate` passes on `themes/default` and `themes/retro-bbs`, fails on broken MiniJinja syntax or external CDN URLs, and warns on missing `data-bw-*` hooks.
+  - `plugin test` runs real WASM bytes (from a directory or `.bwp` bundle) through `WasmPluginAdapter` and verifies `ammonia` HTML sanitization and timeout/trap reporting.
+  - `config validate` passes on valid TOML and exits non-zero on invalid `server.bind`, proxy CIDRs, or missing required secrets when `--require-secrets` is set.
+
+#### `BP-042` (`IDEA-019`) — Owner-Facing Extension Cookbooks, Embedded Starter `AGENTS.md` & Machine-Readable Schemas
+- **Type:** Documentation / AI-Friendliness (`P2`)
+- **Status:** `Approved (v1.5.8)`
+- **Specification:**
+  - Add concise owner-facing guides: `docs/THEME_AUTHORING.md` (inheritance, `--bw-*` tokens, `data-bw-*` hooks, no-CDN rule), `docs/PLUGIN_SDK.md` (`plugin.toml`, Extism ABI, all 11 `UiSlot` names, `ModerationDecision` / `DomainEvent` JSON contracts, PQ `.bwp` signing), and `docs/WEBHOOKS.md` (event list, envelope JSON, `X-Boardwright-Signature` / `X-Boardwright-Signature-512` verification examples).
+  - Embed tailored, self-contained `AGENTS.md` files inside folders created by `boardwright plugin init` and `boardwright theme init`.
+  - Add `boardwright schema <config|plugin|theme|features>` outputting authoritative JSON Schema (Draft 2020-12) documents directly from the binary (including the live `bw-core::features` catalog).
+- **Acceptance Criteria:**
+  - `boardwright schema {config,plugin,theme,features}` emits valid JSON Schema documents to stdout.
+  - All three owner-facing guides are concise, clean-room, and accurate against the live codebase.
+
+#### `BP-043` (`IDEA-020`) — Declarative Forum Configuration (`boardwright config export` / `apply --dry-run`)
+- **Type:** Ops / Admin Automation (`P3`)
+- **Status:** `Approved (v1.5.8)`
+- **Specification:**
+  - Add `boardwright config export --database-url <URL> [--out <file.toml>]` exporting non-secret forum structure (categories, boards, permission profiles + board/global rules, topic prefixes, and non-secret `settings` / feature flags) to clean declarative TOML (strictly excluding users, passwords, sessions, TOTP/webhook secrets, and private keys).
+  - Add `boardwright config apply <file.toml> --database-url <URL> [--dry-run]` computing a deterministic diff (creates/updates for categories, boards, permission profiles, topic prefixes, and settings), printing the diff, and when `--dry-run` is not set applying changes idempotently in a PostgreSQL transaction with an `audit_log` entry (`config.apply`).
+- **Acceptance Criteria:**
+  - Exporting, modifying a setting/category/board/prefix in the TOML file, running `--dry-run` (verifying zero DB mutations), and applying updates the DB idempotently and records an audit log entry.
+  - Re-applying the same file reports zero pending changes.
+  - Zero user credentials, sessions, or encrypted secrets appear in exported output.
+
+#### `BP-044` (`IDEA-021`) — Privacy-First Default: Enable `site.hide_stats_from_guests` by Default
+- **Type:** Privacy / Defaults (`P2`)
+- **Status:** `Approved (v1.5.8)`
+- **Specification:**
+  - Change `SiteSettings::default().hide_stats_from_guests` from `false` to `true` in `crates/bw-db/src/settings.rs`, update `FEATURE_CATALOG` default in `crates/bw-core/src/features.rs` and `docs/specs/DATABASE_SCHEMA.md`.
+  - Keep explicit saved database rows (`site.hide_stats_from_guests = false`) fully respected on existing installations.
+  - Update affected tests to explicitly set `site.hide_stats_from_guests = false` where testing public guest stats, and add a regression test verifying fresh instances hide stats/online presence/activity from unauthenticated guests by default.
+- **Acceptance Criteria:**
+  - A fresh Boardwright database without a `site.hide_stats_from_guests` row hides Info Center stats, Who's Online, Users Viewing strips, and `/plugins/activity` from unauthenticated guests.
+  - Setting `site.hide_stats_from_guests = false` in `settings` restores public guest visibility.
+
 ---
 
 ## Cross-Cutting Edge Cases & Implementation Guardrails (`v1.5.8`)
@@ -593,50 +652,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ## Ideas / Under Review (Not Committed Yet)
 
-*(Previous `IDEA-001`–`IDEA-016` items were promoted, implemented, and verified in `v1.5.8` as `BP-024`–`BP-039` above.)*
-
-### `IDEA-017` — Plugin & Theme Scaffolding and Packaging CLI (`init` / `pack` / `sign`)
-- **Type:** Developer / Owner Ergonomics (`P2`)
-- **Status:** `Under Review`
-- **Problem:** `bw-cli` currently supports `plugin list/keygen/verify/install/disable/registry-*`, but forum owners (and their AI coding assistants) have no 1-command scaffold or packaging loop to spin up a new WASM `.bwp` plugin or child theme without manually assembling manifests and directory structure.
-- **Proposed Scope:**
-  - Add `boardwright plugin init <id> [--lang rust|js|go]` to generate a working starter WASM plugin (`plugin.toml`, source template wired to real host ABI & UI slot example, build script, and local smoke test).
-  - Add `boardwright plugin pack <dir> [--out <file.bwp>] [--mldsa87-key ...] [--slhdsa256f-key ...]` to package and post-quantum sign `.bwp` bundles in one command.
-  - Add `boardwright theme init <id> [--extends default]` to scaffold a disk-overridable child theme (`theme.toml`, minimal `assets/theme.css` overriding `--bw-*` tokens, optional template override stub).
-
-### `IDEA-018` — Deterministic Local Validators & WASM Sandbox Test Harness (`validate` / `test`)
-- **Type:** Developer / Owner Ergonomics (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Forum owners customizing themes, plugins, or config—especially with AI assistance—need fast deterministic feedback to catch broken MiniJinja templates, missing `data-bw-*` hooks, accidental external CDN URLs, or WASM capability violations before deploying to a live forum.
-- **Proposed Scope:**
-  - Add `boardwright theme validate <dir>`: checks `theme.toml`, compiles every overridden MiniJinja template for syntax errors, warns if required `data-bw-*` progressive-enhancement hooks are missing, and flags external CDN `<script>`/`<link>`/`@import` URLs.
-  - Add `boardwright plugin test <dir|bwp>`: runs the plugin inside the real `extism` 6-boundary sandbox against synthetic posts, topics, and hook events, reporting stdout/errors, execution time, `ammonia` output sanitization, and capability violations.
-  - Add `boardwright config validate <boardwright.toml>`: validates TOML syntax, paths, proxy CIDRs, and secret/keyring settings cleanly without starting the server.
-
-### `IDEA-019` — Owner-Facing Extension Cookbooks, Embedded Starter `AGENTS.md` & Machine-Readable Schemas
-- **Type:** Documentation / AI-Friendliness (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Current specs under `docs/specs/` are deep internal architecture docs rather than concise, copy-pasteable cookbooks for forum owners and AI coding tools customizing an installed Boardwright instance.
-- **Proposed Scope:**
-  - Add concise owner-facing guides: `docs/THEME_AUTHORING.md` (documenting theme inheritance, stable `--bw-*` CSS custom properties, and required `data-bw-*` hooks), `docs/PLUGIN_SDK.md` (exact `plugin.toml` format, host ABI, all 11 UI slot names, `plg_kv_store`, and Hello World examples), and `docs/WEBHOOKS.md` (payload catalog & HMAC-SHA256 verification).
-  - Automatically generate a tailored, self-contained `AGENTS.md` (with exact rules, contracts, and `validate`/`test` commands) inside folders created by `boardwright plugin init` and `boardwright theme init`.
-  - Add `boardwright schema [config|plugin|theme|features]` to output authoritative JSON Schemas (including the `bw-core::features` catalog) so editors and AI tools never guess key names.
-
-### `IDEA-020` — Declarative Forum Configuration (`boardwright config export` / `apply --dry-run`)
-- **Type:** Ops / Admin Automation (`P3`)
-- **Status:** `Under Review`
-- **Problem:** Configuring categories, boards, permission profiles, topic prefixes, and `/admin/features` packs across a new or replicated community currently requires manual clicks through HTML admin forms.
-- **Proposed Scope:**
-  - Add `boardwright config export` to dump non-secret forum structure (categories, boards, permission profiles, topic prefixes, site settings, and feature flags/packs) to clean declarative YAML/TOML.
-  - Add `boardwright config apply <file> [--dry-run]` to compute and display a clean diff before applying changes idempotently in a transaction with full `audit_log` recording (never exporting or overwriting user passwords, sessions, or TOTP secrets).
-
-### `IDEA-021` — Privacy-First Default: Enable `site.hide_stats_from_guests` by Default
-- **Type:** Privacy / Defaults (`P2`)
-- **Status:** `Under Review`
-- **Problem:** `SiteSettings::default()` in `crates/bw-db/src/settings.rs` currently defaults `hide_stats_from_guests` to `false`, exposing member counts, newest member names, Who's Online lists, and `/plugins/activity` statistics to unauthenticated guests/scrapers out of the box on new forums.
-- **Proposed Scope:**
-  - Change the default of `site.hide_stats_from_guests` from `false` to `true` in `crates/bw-db/src/settings.rs` (`SiteSettings::default()`), align `bw-core::features` metadata/pack defaults and `docs/specs/DATABASE_SCHEMA.md`, and keep explicit saved database overrides (`settings` row `false`) respected on existing installations.
-  - Update affected integration tests that relied on the old `false` default (explicitly configuring `site.hide_stats_from_guests = false` where testing public guest stats, and adding a regression assertion verifying fresh instances hide stats from guests by default).
+*(Previous `IDEA-001`–`IDEA-021` items were promoted into `v1.5.8` as `BP-024`–`BP-044` above.)*
 
 ### `IDEA-022` — Full Threadiverse ActivityPub Alignment (`FEP-1b12` Group `Announce` & `FEP-7888` Thread Context)
 - **Type:** Federation / Interoperability (`P3`)
@@ -666,6 +682,34 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
   - Build as **optional plugins** (first-party or `.bwp` WASM / webhook extensions, keeping core lean):
     - **RSS/Atom-to-Board plugin:** Periodically polls admin-configured SSRF-checked RSS/Atom URLs on a background job schedule, deduplicating by feed item GUID/URL to create clean discussion topics in a designated board.
     - **Bluesky / ATProto Cross-Poster plugin:** Opt-in outbound syndication of new public board topics (title + excerpt + canonical link) to an admin-configured Bluesky/ATProto account via app password/token, strictly disabled for private/restricted boards.
+
+### `IDEA-025` — Privacy-First Rich Video, Audio & Social Embeds v3 (Two-Click Facades & Local Cached Thumbnails)
+- **Type:** Feature / Privacy / Media (`P2`)
+- **Status:** `Under Review`
+- **Problem:**
+  - `bw-embeds` currently renders hardcoded placeholder text for YouTube/Vimeo (no real title, channel name, thumbnail poster, or `?t=` start-time preservation, and YouTube's footer link points to `/embed/{id}` instead of `/watch?v={id}`).
+  - Embed cards currently show zero thumbnails (`og:image`, video posters, or X/Bluesky images), and major platforms (**Twitch**, **Streamable**, **PeerTube/Odysee/Rumble**, **SoundCloud/Spotify/Bandcamp**, **Bluesky**, **Reddit**, **Mastodon**) lack dedicated rich-card or click-to-load player support.
+  - Directly hotlinking third-party thumbnails (e.g., `i.ytimg.com`, `pbs.twimg.com`) would leak reader IPs to third parties on page load, undermining Boardwright's privacy-first click-to-load model.
+- **Proposed Scope:**
+  - **Strict zero-third-party-request page load (Two-Click Facade):** Never load external iframes, widget scripts, or hotlinked third-party thumbnails on page render; external domains are contacted by the reader's browser *only* after an explicit click, with a clear label showing which external host will load (e.g., *"Click to load player from youtube-nocookie.com"*).
+  - **Server-cached local thumbnails (`/media/embeds/{hash}`), on by default with owner controls:**
+    - Expose an admin mode setting (`plugin.embeds.mode`, also surfaced in `/admin/features` under *Rich Media & Visual Authoring*):
+      - **`cached_thumbnails` (default):** Server fetches oEmbed/OpenGraph metadata + poster/preview image via the SSRF-pinned HTTP client, verifies raster magic bytes, strips EXIF/metadata, downscales/compresses to a compact thumbnail (e.g., max `640px` wide, ~20–50 KB) in `BlobStore` (SHA-256 deduplicated, gated by Private Forum Mode auth), and serves from Boardwright's own origin—bounded by a configurable **thumbnail cache budget** (e.g., default `256 MB`, holding thousands of thumbnails) with **automatic LRU eviction** so disk usage stays strictly capped.
+      - **`text_only` (zero image storage):** Caches titles, authors, and excerpts while storing zero thumbnail blobs on disk (ideal for low-storage hosts).
+      - **`offline` (zero outbound server HTTP):** Renders clean CSS-only click-to-load facades for recognized video/social URLs using URL parsing alone with zero server egress.
+    - Keep `BP-021` full-size `[img]` mirroring strictly separate (still opt-in / `off` by default) since full external images are much larger than standardized embed thumbnails.
+  - **YouTube & Vimeo upgrades:** Fetch & cache real video title, channel/author, and local poster thumbnail; preserve `?t=` / `#t=` start timestamps on click-to-load; fix YouTube's external footer link to canonical `https://www.youtube.com/watch?v={id}`.
+  - **Expanded Video & Audio click-to-load providers:** Add privacy-first click-to-load facades for **Twitch** (clips/VODs/channels), **Streamable**, **PeerTube / Odysee / Rumble**, **Dailymotion**, and audio players (**SoundCloud**, **Spotify**, **Bandcamp**), with an admin-configurable provider allowlist in `/admin/features` / `/admin/settings`.
+  - **Expanded Social cards:**
+    - Native theme-matched cached cards (zero third-party scripts) for **Bluesky** (`public.api.bsky.app`), **Reddit**, **Mastodon / Fediverse**, alongside enhanced **X / Twitter** cards (with local cached photo previews).
+    - For scraper-hostile platforms (**Instagram**, **TikTok**, **Facebook**, **Threads**), render clean branded link cards by default, with strictly opt-in admin control if an owner chooses to allow click-to-load official iframes.
+
+### `IDEA-026` — Legacy `[youtube]` / `[media]` BBCode Tag Normalization to Privacy-First Embed Facades
+- **Type:** Migration / Classic Parity (`P3`)
+- **Status:** `Under Review`
+- **Problem:** Posts imported from SMF, phpBB, MyBB, and XenForo frequently wrap video/social links inside legacy mod tags like `[youtube]ID[/youtube]`, `[vimeo]ID[/vimeo]`, or `[media=youtube]ID[/media]` rather than standalone bare URLs.
+- **Proposed Scope:**
+  - Recognize common legacy video/media BBCode tags during rendering/backfill (without mutating `posts.body_raw`, preserving `NON_GOALS.md` #4) and render them through the same click-to-load `.bw-embed-card` privacy facade pipeline as standalone URLs.
 
 ---
 
