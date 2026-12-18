@@ -593,7 +593,50 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ## Ideas / Under Review (Not Committed Yet)
 
-*(All previous `IDEA-001`–`IDEA-016` items have been promoted, implemented, and verified in `v1.5.8` as `BP-024`–`BP-039` above.)*
+*(Previous `IDEA-001`–`IDEA-016` items were promoted, implemented, and verified in `v1.5.8` as `BP-024`–`BP-039` above.)*
+
+### `IDEA-017` — Plugin & Theme Scaffolding and Packaging CLI (`init` / `pack` / `sign`)
+- **Type:** Developer / Owner Ergonomics (`P2`)
+- **Status:** `Under Review`
+- **Problem:** `bw-cli` currently supports `plugin list/keygen/verify/install/disable/registry-*`, but forum owners (and their AI coding assistants) have no 1-command scaffold or packaging loop to spin up a new WASM `.bwp` plugin or child theme without manually assembling manifests and directory structure.
+- **Proposed Scope:**
+  - Add `boardwright plugin init <id> [--lang rust|js|go]` to generate a working starter WASM plugin (`plugin.toml`, source template wired to real host ABI & UI slot example, build script, and local smoke test).
+  - Add `boardwright plugin pack <dir> [--out <file.bwp>] [--mldsa87-key ...] [--slhdsa256f-key ...]` to package and post-quantum sign `.bwp` bundles in one command.
+  - Add `boardwright theme init <id> [--extends default]` to scaffold a disk-overridable child theme (`theme.toml`, minimal `assets/theme.css` overriding `--bw-*` tokens, optional template override stub).
+
+### `IDEA-018` — Deterministic Local Validators & WASM Sandbox Test Harness (`validate` / `test`)
+- **Type:** Developer / Owner Ergonomics (`P2`)
+- **Status:** `Under Review`
+- **Problem:** Forum owners customizing themes, plugins, or config—especially with AI assistance—need fast deterministic feedback to catch broken MiniJinja templates, missing `data-bw-*` hooks, accidental external CDN URLs, or WASM capability violations before deploying to a live forum.
+- **Proposed Scope:**
+  - Add `boardwright theme validate <dir>`: checks `theme.toml`, compiles every overridden MiniJinja template for syntax errors, warns if required `data-bw-*` progressive-enhancement hooks are missing, and flags external CDN `<script>`/`<link>`/`@import` URLs.
+  - Add `boardwright plugin test <dir|bwp>`: runs the plugin inside the real `extism` 6-boundary sandbox against synthetic posts, topics, and hook events, reporting stdout/errors, execution time, `ammonia` output sanitization, and capability violations.
+  - Add `boardwright config validate <boardwright.toml>`: validates TOML syntax, paths, proxy CIDRs, and secret/keyring settings cleanly without starting the server.
+
+### `IDEA-019` — Owner-Facing Extension Cookbooks, Embedded Starter `AGENTS.md` & Machine-Readable Schemas
+- **Type:** Documentation / AI-Friendliness (`P2`)
+- **Status:** `Under Review`
+- **Problem:** Current specs under `docs/specs/` are deep internal architecture docs rather than concise, copy-pasteable cookbooks for forum owners and AI coding tools customizing an installed Boardwright instance.
+- **Proposed Scope:**
+  - Add concise owner-facing guides: `docs/THEME_AUTHORING.md` (documenting theme inheritance, stable `--bw-*` CSS custom properties, and required `data-bw-*` hooks), `docs/PLUGIN_SDK.md` (exact `plugin.toml` format, host ABI, all 11 UI slot names, `plg_kv_store`, and Hello World examples), and `docs/WEBHOOKS.md` (payload catalog & HMAC-SHA256 verification).
+  - Automatically generate a tailored, self-contained `AGENTS.md` (with exact rules, contracts, and `validate`/`test` commands) inside folders created by `boardwright plugin init` and `boardwright theme init`.
+  - Add `boardwright schema [config|plugin|theme|features]` to output authoritative JSON Schemas (including the `bw-core::features` catalog) so editors and AI tools never guess key names.
+
+### `IDEA-020` — Declarative Forum Configuration (`boardwright config export` / `apply --dry-run`)
+- **Type:** Ops / Admin Automation (`P3`)
+- **Status:** `Under Review`
+- **Problem:** Configuring categories, boards, permission profiles, topic prefixes, and `/admin/features` packs across a new or replicated community currently requires manual clicks through HTML admin forms.
+- **Proposed Scope:**
+  - Add `boardwright config export` to dump non-secret forum structure (categories, boards, permission profiles, topic prefixes, site settings, and feature flags/packs) to clean declarative YAML/TOML.
+  - Add `boardwright config apply <file> [--dry-run]` to compute and display a clean diff before applying changes idempotently in a transaction with full `audit_log` recording (never exporting or overwriting user passwords, sessions, or TOTP secrets).
+
+### `IDEA-021` — Privacy-First Default: Enable `site.hide_stats_from_guests` by Default
+- **Type:** Privacy / Defaults (`P2`)
+- **Status:** `Under Review`
+- **Problem:** `SiteSettings::default()` in `crates/bw-db/src/settings.rs` currently defaults `hide_stats_from_guests` to `false`, exposing member counts, newest member names, Who's Online lists, and `/plugins/activity` statistics to unauthenticated guests/scrapers out of the box on new forums.
+- **Proposed Scope:**
+  - Change the default of `site.hide_stats_from_guests` from `false` to `true` in `crates/bw-db/src/settings.rs` (`SiteSettings::default()`), align `bw-core::features` metadata/pack defaults and `docs/specs/DATABASE_SCHEMA.md`, and keep explicit saved database overrides (`settings` row `false`) respected on existing installations.
+  - Update affected integration tests that relied on the old `false` default (explicitly configuring `site.hide_stats_from_guests = false` where testing public guest stats, and adding a regression assertion verifying fresh instances hide stats from guests by default).
 
 ---
 
