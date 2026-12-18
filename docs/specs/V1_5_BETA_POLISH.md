@@ -380,7 +380,135 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ## Ideas / Under Review (Not Committed Yet)
 
-*(None currently — all triaged items have been promoted into `v1.5.5` and `v1.5.6` above.)*
+### `IDEA-001` — Visual "New Posts" Divider, Unread Post Accent & `:target` Arrival Highlight
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Under Review`
+- **Problem:** `topic_view_get` already computes `is_new` from the viewer's pre-visit read cutoff before advancing `topic_read_state`, but `topic_view.html` only renders a small `New` badge in the desktop post header—with no divider between read and unread posts, no post-card highlight, no `New` badge in `.bw-post-mobile-bar`, and no arrival highlight on `#post-{id}`.
+- **Proposed Scope:**
+  - Render a horizontal **`New posts since your last visit`** divider rule directly above the first `is_new` post on the page (when older read posts appear above it), with a matching ASCII rule in `retro-bbs` and optional page unread count (*"3 new posts below"*).
+  - Add `is-new` to `<article class="bw-post">` for a subtle 3px left accent bar and faint header tint (consistent with `BP-013` unread row bars), and surface the `New` pill inside `.bw-post-mobile-bar`.
+  - Add a brief CSS `:target` arrival highlight on `.bw-post:target` when landing via `/topics/{id}/unread`, post permalinks, or **Jump to Solution**.
+  - Surface a **Jump to First Unread** toolbar button when opening an earlier page of a topic with unread replies on a later page, plus a subtle *"More unread posts on Page N →"* cue when unread posts continue past the current page.
+
+### `IDEA-002` — "Mark Unread From Here" Post Action
+- **Type:** Feature / UX (`P3`)
+- **Status:** `Under Review`
+- **Problem:** Because viewing a topic page immediately advances `topic_read_state`, readers who skim part of a thread and want to pick back up at a specific post later have no way to roll their read pointer back.
+- **Proposed Scope:**
+  - Add an explicit post-menu action (**Mark unread from here**) that updates `topic_read_state.last_read_post_id` to the immediately preceding post ID (explicitly bypassing monotonic `GREATEST` only for this deliberate user-initiated action, while clamping against `users.read_cutoff_post_id` / `board_read_state` or explaining when a global/board cutoff is newer).
+
+### `IDEA-003` — Fix Existing SSE Alert Mismatch, Live Nav Badges & Proxy/Visibility Hardening
+- **Type:** Confirmed Bug + Hardening (`P2`)
+- **Status:** `Under Review`
+- **Problem:**
+  - `crates/bw-web/src/wave2_handlers.rs` emits SSE event `"alert_update"`, whereas `themes/default/assets/app.js` listens for `"user_alert"`, silently preventing live notification badge updates.
+  - `#bw-live-reply-banner` in `topic_view.html` is pinned only at the top of the page (invisible while scrolled down reading or composing) and links to `topic.base_url` (Page 1) rather than `/topics/{id}/unread` or the current page.
+  - `GET /events/stream` does not yet emit `X-Accel-Buffering: no` / `Cache-Control: no-cache, no-transform`, does not suppress self-echo (`author_id`), and stays open on hidden background tabs.
+- **Proposed Scope:**
+  - Align the SSE alert event contract and stream live increments to all three header badges (`#bw-nav-notifs`, `#bw-nav-pms`, `#bw-nav-unread`) plus an optional browser tab title counter (e.g., `(3) Topic Title`).
+  - Include `author_id` on `LiveEvent::TopicReply` to suppress self-echo in the posting user's tab, add anti-buffering headers (`X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`), and pause/reconnect `EventSource` cleanly on `visibilitychange` (with a lightweight catch-up check on return).
+  - Add an admin kill switch (`live_updates.enabled`) for ultra-low-resource hosts.
+
+### `IDEA-004` — Sticky Bottom Live Reply Pill, Pre-Submit Reply Collision Warning & Click-to-Append In Place
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Under Review`
+- **Problem:** On active threads, reloading the whole page loses scroll context and interrupts Quick Reply composition, and users composing a reply aren't warned when someone else has already answered.
+- **Proposed Scope:**
+  - Show a non-intrusive floating bottom pill (*"2 new replies (latest by Alice) — Load"*) visible while reading or typing.
+  - Show a classic SMF-style inline warning above **Post Reply** if new replies arrive while composing in Quick Reply (*"1 new reply was posted while you were typing — Load to review"*).
+  - When on the **last page** with capacity remaining (`< posts_per_page`), clicking **Load** fetches a server-rendered HTML fragment (`GET /topics/{id}/posts/after/{last_post_id}`) and appends the new `<article class="bw-post is-new">` cards above Quick Reply with the **"New posts"** divider automatically placed above them—preserving unsaved Quick Reply text and advancing `topic_read_state` cleanly. When replies roll onto `page + 1`, switch the button to *"New replies on Page N+1 →"* to preserve numbered pagination (`NON_GOALS.md` #5).
+
+### `IDEA-005` — Live Board / Unread / Recent Activity Bar, Live PM Threads & Live Reaction/Poll Counts
+- **Type:** Feature / UX (`P3`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Broadcast strictly RBAC-filtered board/topic activity events so `/`, `/boards/{id}`, `/unread`, and `/recent` display a calm *"3 updated topics — Refresh list"* bar (never shifting rows out from under a user's cursor automatically).
+  - Stream incoming messages on `/messages/{id}` (click-to-load or optional append) and lightweight live updates for reaction pill counts and poll vote totals on the open topic.
+
+### `IDEA-006` — Opt-In "Live Thread" Auto-Append Mode & User Pause/Resume Controls
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - **User preference (`/settings/preferences`):** Add a persistent `Live updates` setting with three modes: **`Off`** (no `EventSource` connection), **`Notify Banners` (default)**, and **`Auto-Load New Replies`** (opt-in live thread mode on the last page).
+  - **One-click inline Pause / Resume toggle:** Add a subtle `Live ●` / `Paused ⏸` toggle right on the live toast/toolbar (persisted for the session or locally) so any user can pause live updates immediately while reading, quoting, or taking screenshots—then resume and catch up cleanly without losing events.
+  - **Smart automatic pause (no scroll hijacking):** Even when `Auto-Load` is enabled, automatically pause DOM insertion whenever the user is scrolled away from the bottom reading earlier posts, actively editing an inline Quick-Edit form, or on a hidden tab—falling back gracefully to the non-intrusive *"N new replies — Load"* pill.
+
+### `IDEA-007` — Dynamic "Who's Online" & "Users Viewing" Presence Refresh
+- **Type:** Feature / UX (`P3`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - **Live `/who` table partial:** Quietly refresh the summary counts and active-users table (`GET /who?partial=1&filter=...`) every 30–45s when the tab is visible, paired with the shared **Pause / Resume (`Live ●` / `Paused ⏸`)** toggle, a manual **Refresh** button, and an *"Updated just now"* timestamp.
+  - **Board Index & Scope Viewers:** Softly swap the Board Index **Who's Online** panel and the **"Users viewing this board / topic"** strips (`board_view.html`, `topic_view.html`) on a calm 45–60s cadence (or on tab refocus) without layout shift or noisy per-click SSE churn.
+  - **Presence accuracy & privacy guardrails:**
+    - Exclude presence partial endpoints from `auth_middleware.rs` `is_trackable_nav` so an idle open `/who` tab does not keep extending the viewer's own `last_seen_at` forever.
+    - Preserve strict `hide_online`, `show_guests`, and RBAC `allowed_boards` filtering so restricted board/topic titles and hidden members never leak.
+    - Honor the user's global `Live updates: Off` preference, inline Pause toggle, and `visibilityState === "hidden"`.
+  - **Note on "is typing…" indicators:** Deliberately avoid chat-style typing indicators by default (they can feel intrusive on classic forums); prefer the calm pre-submit reply collision warning (`IDEA-004`).
+
+### `IDEA-008` — Cross-Tab Read-State & Badge Sync (`BroadcastChannel`)
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Use the browser-native same-origin `BroadcastChannel` API (zero server load, zero dependencies) so reading a topic, marking a board/topic read, or clearing an alert in one tab immediately dims that topic row as read and updates `#bw-nav-unread`, `#bw-nav-notifs`, and `#bw-nav-pms` across all other open tabs.
+
+### `IDEA-009` — Per-Topic Unread Post Count (`+N`) & Quick "Mark Read" on `/unread` Rows
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Display a compact unread post count (e.g., `+3`, capped at `99+`) alongside the `New` / `Jump Unread` badge on `board_view.html` and `unread.html` (batched SQL query, zero N+1) so readers can tell a 1-reply check from a 40-post catch-up at a glance.
+  - Add a subtle 1-click cutoff-safe **"Mark read"** action per topic row on `/unread` so users can dismiss threads they want to skip without opening them.
+
+### `IDEA-010` — Header Alerts & PMs Quick-Peek Popover
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Enhance the header **Alerts** (and optionally **PMs**) button with a lightweight HTMX/fetch popover showing the latest 5–8 unread items plus a **"Mark all read"** action—letting members inspect new live alerts without navigating away from the thread or losing scroll/composer state (clean no-JS fallback to `/notifications` and `/messages`).
+
+### `IDEA-011` — Live Open-Thread State Awareness (Topic Locked, Post Edited, Post Soft-Deleted)
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Broadcast topic lock/unlock, post edit, and post soft-delete events on the active topic SSE stream.
+  - If a topic is locked while a user is composing in Quick Reply, show an inline notice (*"This topic was just locked"*) while preserving their draft text so work isn't lost on submit.
+  - If a currently displayed post is edited or soft-deleted, surface a calm *"Edited just now — refresh post"* chip (or *"This post was removed"* stub) rather than silently mutating text mid-read.
+
+### `IDEA-012` — Live Relative Timestamps (`Just now` → `3m ago`)
+- **Type:** UX / Polish (`P3`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Add lightweight progressive-enhancement JS that refreshes `<time datetime="...">` relative labels every ~60s on visible pages while preserving the exact full timestamp in `title="..."`, keeping freshly appended replies and existing posts visually consistent.
+
+### `IDEA-013` — SSE Sleep/Wake & Connection-Drop Reconnect Catch-Up
+- **Type:** Reliability / UX (`P2`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Detect genuine SSE disconnects (laptop sleep, Wi-Fi blips) cleanly—suppressing noisy flicker on normal tab switches, showing a subtle *"Reconnecting…"* status only during sustained drops, and executing one lightweight catch-up sync for missed replies and header badge counts upon reconnect.
+
+### `IDEA-014` — Live Staff Moderation Queue Badge
+- **Type:** Feature / Moderation (`P3`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Surface a live-updating badge on the **Mod** nav link for staff/moderators whenever a new post report is submitted or a probation post enters `/mod/approval`, gated strictly by staff RBAC.
+
+### `IDEA-015` — Strictly Opt-In Browser Desktop Notifications (PMs, `@mentions`, Quotes)
+- **Type:** Feature / UX (`P3`)
+- **Status:** `Under Review`
+- **Proposed Scope:**
+  - Add an explicitly opt-in toggle inside `/settings/preferences` (strictly **off** by default, **never** prompting for browser notification permission on page load per `NON_GOALS.md` #8) using the native browser Notifications API while a tab is open in the background for high-signal personal events only (PMs, `@mentions`, quotes)—zero external push servers.
+
+### `IDEA-016` — Composable "Feature Packs" + Searchable "Individual Features" Admin Manager (`/admin/features`)
+- **Type:** Architecture / Admin UX (`P2`)
+- **Status:** `Under Review`
+- **Problem:** As Boardwright's feature set grows to serve diverse self-hosted communities, a single flat settings page becomes overwhelming—yet rigid one-shot "templates" don't let owners combine capabilities cleanly or inspect what changed.
+- **Proposed Scope:**
+  - **VS-Installer-inspired two-tab + summary layout (`/admin/features`, also offered during initial setup):**
+    - **Tab 1 — Feature Packs (composable capability cards):** Checkbox cards admins can mix and match cleanly (e.g., *Live & Dynamic Experience*, *Rich Media & Visual Authoring*, *Community Engagement*, *Long-Form & Q&A Knowledge Base*, *Private & High-Security Community*, *Federation & External Integrations*). Checking a pack enables its curated bundle of default features while exposing optional sub-features cleanly in the summary pane.
+    - **Tab 2 — Individual Features (searchable catalog):** Instant filter/search input (`Search features...`) over coarse-grained grouped toggles (*Live & Presence*, *Composer & Media*, *Community & Social*, *Knowledge & Navigation*, *Security & Privacy*, *Integrations*), showing whether each feature is included via a pack or toggled individually.
+    - **Right Sidebar — Active Configuration Summary:** Collapsible tree showing **Core Forum** (always on), each active **Feature Pack** (with expandable included/optional items), **Individual Overrides**, and a clear **impact/conflict callout** before saving (e.g., noting outbound network fetches or flagging that *ActivityPub Federation* is blocked while *Private Forum Mode* is enabled).
+  - **Non-destructive toggles & clean 3-tier precedence:**
+    - Backed by the existing `settings` JSONB store + first-party plugin switches (`bw-embeds`, `bw-bookmarks`, `bw-activity`, `bw-reactions`). Disabling a feature hides its UI and gates its routes cleanly **without deleting existing database data**.
+    - Enforce **Admin Feature Policy → Board Override (where applicable) → User Preference** (automatically hiding user preferences for disabled features).
+    - Keep baseline UX polish (such as the *"New posts"* divider, `:target` highlight, and cross-tab sync) always on as part of **Core Forum** so the catalog stays focused and avoids 200-checkbox sprawl.
 
 ---
 
