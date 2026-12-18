@@ -1,6 +1,7 @@
 mod config_ops;
 mod ext_tools;
 mod schema_cmd;
+mod storage_ops;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -119,6 +120,11 @@ enum Command {
         #[command(subcommand)]
         action: ArchiveCommand,
     },
+    /// Migrate and verify attachments/blobs across local disk and S3/R2 backends
+    Storage {
+        #[command(subcommand)]
+        action: StorageCommand,
+    },
     /// Audit a source forum database prior to migration
     Audit {
         #[command(subcommand)]
@@ -146,9 +152,46 @@ enum ArchiveCommand {
         /// Target output directory for the static HTML archive
         #[arg(long, default_value = "./archive-export")]
         out_dir: PathBuf,
+        /// Optional boardwright.toml to use configured BlobStore (local or S3/R2)
+        #[arg(long)]
+        config: Option<PathBuf>,
         /// Local BlobStore data directory to copy referenced attachments from (optional)
         #[arg(long)]
         data_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum StorageCommand {
+    /// Migrate all DB-referenced blobs between local disk and S3/R2 storage backends
+    Migrate {
+        /// Source backend: local | s3
+        #[arg(long)]
+        from: String,
+        /// Destination backend: local | s3
+        #[arg(long)]
+        to: String,
+        /// Path to boardwright.toml defining local_dir and S3 credentials
+        #[arg(short, long, default_value = "boardwright.toml")]
+        config: PathBuf,
+        /// PostgreSQL connection URL (overrides config database.url if set)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: Option<String>,
+        /// Report what would be copied without writing to destination
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+        /// Read back copied blobs and verify SHA-256 checksums
+        #[arg(long, default_value_t = false)]
+        verify: bool,
+    },
+    /// Verify every DB-referenced blob exists in the configured BlobStore and matches SHA-256
+    Verify {
+        /// Path to boardwright.toml defining active storage backend
+        #[arg(short, long, default_value = "boardwright.toml")]
+        config: PathBuf,
+        /// PostgreSQL connection URL (overrides config database.url if set)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: Option<String>,
     },
 }
 
@@ -258,7 +301,10 @@ enum ImportCommand {
         /// Override SMF custom uploaded avatars directory (`custom_avatar_dir`)
         #[arg(long)]
         custom_avatar_dir: Option<PathBuf>,
-        /// Boardwright local attachment/blob storage directory
+        /// Optional boardwright.toml to write blobs to configured storage backend (local or S3/R2)
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Boardwright local attachment/blob storage directory (fallback when --config is omitted)
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
         /// Validate, check collisions, and count records without modifying PostgreSQL or BlobStore
@@ -285,7 +331,10 @@ enum ImportCommand {
         /// PostgreSQL connection URL (or env DATABASE_URL)
         #[arg(long, env = "DATABASE_URL")]
         database_url: String,
-        /// Boardwright local attachment/blob storage directory
+        /// Optional boardwright.toml to write blobs to configured storage backend (local or S3/R2)
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Boardwright local attachment/blob storage directory (fallback when --config is omitted)
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
     },
@@ -303,7 +352,10 @@ enum ImportCommand {
         /// Optional path to phpBB `files/` attachment folder
         #[arg(long)]
         files_dir: Option<PathBuf>,
-        /// Boardwright local attachment/blob storage directory
+        /// Optional boardwright.toml to write blobs to configured storage backend (local or S3/R2)
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Boardwright local attachment/blob storage directory (fallback when --config is omitted)
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
         /// Validate, check collisions, and count records without modifying PostgreSQL
@@ -324,7 +376,10 @@ enum ImportCommand {
         /// Optional path to MyBB `uploads/` attachment folder
         #[arg(long)]
         uploads_dir: Option<PathBuf>,
-        /// Boardwright local attachment/blob storage directory
+        /// Optional boardwright.toml to write blobs to configured storage backend (local or S3/R2)
+        #[arg(long)]
+        config: Option<PathBuf>,
+        /// Boardwright local attachment/blob storage directory (fallback when --config is omitted)
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
         /// Validate, check collisions, and count records without modifying PostgreSQL
@@ -337,6 +392,8 @@ enum ImportCommand {
         source_pg_url: String,
         #[arg(long, env = "DATABASE_URL")]
         database_url: String,
+        #[arg(long)]
+        config: Option<PathBuf>,
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
         #[arg(long, default_value_t = false)]
@@ -350,6 +407,8 @@ enum ImportCommand {
         database_url: String,
         #[arg(long, default_value = "xf_")]
         prefix: String,
+        #[arg(long)]
+        config: Option<PathBuf>,
         #[arg(long, default_value = "./data")]
         data_dir: PathBuf,
         #[arg(long, default_value_t = false)]
@@ -389,6 +448,8 @@ enum MaintainCommand {
     BackfillEmbeds {
         #[arg(long, env = "DATABASE_URL")]
         database_url: String,
+        #[arg(long)]
+        config: Option<PathBuf>,
         #[arg(long, default_value_t = 500)]
         limit: i64,
         #[arg(long, default_value_t = false)]
@@ -815,16 +876,32 @@ async fn run(cli: Cli) -> Result<(), RunError> {
             action:
                 MaintainCommand::BackfillEmbeds {
                     database_url,
+                    config,
                     limit,
                     fetch_metadata,
                     x_fallback,
                 },
         }) => {
             let pool = connect_pool(&database_url, 4).await?;
+            let blob_store = if let Some(ref cfg_path) = config {
+                Some(
+                    storage_ops::build_blob_store(Some(cfg_path), std::path::Path::new("./data"))
+                        .map_err(|e| RunError::Config(e.to_string()))?
+                        .0,
+                )
+            } else {
+                None
+            };
             let opts = bw_plugins::embeds::EmbedOptions {
+                mode: if fetch_metadata {
+                    bw_plugins::embeds::EmbedMode::CachedThumbnails
+                } else {
+                    bw_plugins::embeds::EmbedMode::Offline
+                },
                 fetch_metadata,
                 x_fallback_enabled: x_fallback,
-                x_fallback_base_url: None,
+                blob_store,
+                ..bw_plugins::embeds::EmbedOptions::default()
             };
             let s = bw_plugins::embeds::backfill_post_embeds(&pool, &opts, limit).await?;
             println!(
@@ -855,10 +932,74 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                 ArchiveCommand::Export {
                     database_url,
                     out_dir,
+                    config,
                     data_dir,
                 },
         }) => {
-            export_static_archive(&database_url, &out_dir, data_dir.as_deref()).await?;
+            let blob_store = if let Some(ref cfg_path) = config {
+                Some(
+                    storage_ops::build_blob_store(Some(cfg_path), std::path::Path::new("./data"))
+                        .map_err(|e| RunError::Config(e.to_string()))?
+                        .0,
+                )
+            } else {
+                data_dir.as_deref().map(|d| {
+                    std::sync::Arc::new(LocalBlobStore::new(d.to_path_buf()))
+                        as std::sync::Arc<dyn bw_core::blob::BlobStore>
+                })
+            };
+            export_static_archive(&database_url, &out_dir, blob_store.as_deref()).await?;
+        }
+        Some(Command::Storage {
+            action:
+                StorageCommand::Migrate {
+                    from,
+                    to,
+                    config,
+                    database_url,
+                    dry_run,
+                    verify,
+                },
+        }) => {
+            let cfg =
+                AppConfig::load(Some(&config)).map_err(|e| RunError::Config(e.to_string()))?;
+            let db_url = database_url.as_deref().unwrap_or(&cfg.database.url);
+            let pool = connect_pool(db_url, 4).await?;
+            let report = storage_ops::run_storage_migrate(&pool, &from, &to, &cfg, dry_run, verify)
+                .await
+                .map_err(RunError::Runtime)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(anyhow::Error::from)?
+            );
+            if report.checksum_mismatches > 0 || report.missing_in_source > 0 {
+                return Err(RunError::Blocked(report.errors.join("; ")));
+            }
+        }
+        Some(Command::Storage {
+            action:
+                StorageCommand::Verify {
+                    config,
+                    database_url,
+                },
+        }) => {
+            let cfg =
+                AppConfig::load(Some(&config)).map_err(|e| RunError::Config(e.to_string()))?;
+            let db_url = database_url.as_deref().unwrap_or(&cfg.database.url);
+            let pool = connect_pool(db_url, 4).await?;
+            let report = storage_ops::run_storage_verify(&pool, &cfg)
+                .await
+                .map_err(RunError::Runtime)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(anyhow::Error::from)?
+            );
+            if !report.passed {
+                return Err(RunError::Blocked(format!(
+                    "{} missing, {} checksum mismatches",
+                    report.missing, report.checksum_mismatches
+                )));
+            }
         }
         Some(Command::Audit {
             source:
@@ -983,6 +1124,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     database_url,
                     prefix,
                     files_dir,
+                    config,
                     data_dir,
                     dry_run,
                 },
@@ -992,9 +1134,9 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                 run_migrations(&pg_pool).await?;
                 let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
                 run_plugin_migrations(&pg_pool, &plugin_reg).await?;
-                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
             }
-            let blob_store = LocalBlobStore::new(data_dir);
+            let (blob_store, _) = storage_ops::build_blob_store(config.as_deref(), &data_dir)
+                .map_err(|e| RunError::Config(e.to_string()))?;
             let summary = import_phpbb(
                 &ImportPhpbbConfig {
                     mysql_url,
@@ -1003,7 +1145,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     dry_run,
                 },
                 &pg_pool,
-                &blob_store,
+                blob_store.as_ref(),
             )
             .await
             .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
@@ -1061,6 +1203,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     database_url,
                     prefix,
                     uploads_dir,
+                    config,
                     data_dir,
                     dry_run,
                 },
@@ -1070,9 +1213,9 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                 run_migrations(&pg_pool).await?;
                 let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
                 run_plugin_migrations(&pg_pool, &plugin_reg).await?;
-                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
             }
-            let blob_store = LocalBlobStore::new(data_dir);
+            let (blob_store, _) = storage_ops::build_blob_store(config.as_deref(), &data_dir)
+                .map_err(|e| RunError::Config(e.to_string()))?;
             let summary = import_mybb(
                 &ImportMybbConfig {
                     mysql_url,
@@ -1081,7 +1224,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     dry_run,
                 },
                 &pg_pool,
-                &blob_store,
+                blob_store.as_ref(),
             )
             .await
             .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
@@ -1125,6 +1268,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                 ImportCommand::Discourse {
                     source_pg_url,
                     database_url,
+                    config,
                     data_dir,
                     dry_run,
                 },
@@ -1134,16 +1278,16 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                 run_migrations(&pg_pool).await?;
                 let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
                 run_plugin_migrations(&pg_pool, &plugin_reg).await?;
-                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
             }
-            let blob_store = LocalBlobStore::new(data_dir);
+            let (blob_store, _) = storage_ops::build_blob_store(config.as_deref(), &data_dir)
+                .map_err(|e| RunError::Config(e.to_string()))?;
             let summary = import_discourse(
                 &ImportDiscourseConfig {
                     source_pg_url,
                     dry_run,
                 },
                 &pg_pool,
-                &blob_store,
+                blob_store.as_ref(),
             )
             .await
             .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
@@ -1189,6 +1333,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     mysql_url,
                     database_url,
                     prefix,
+                    config,
                     data_dir,
                     dry_run,
                 },
@@ -1198,9 +1343,9 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                 run_migrations(&pg_pool).await?;
                 let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
                 run_plugin_migrations(&pg_pool, &plugin_reg).await?;
-                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
             }
-            let blob_store = LocalBlobStore::new(data_dir);
+            let (blob_store, _) = storage_ops::build_blob_store(config.as_deref(), &data_dir)
+                .map_err(|e| RunError::Config(e.to_string()))?;
             let summary = import_xenforo(
                 &ImportXenforoConfig {
                     mysql_url,
@@ -1208,7 +1353,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     dry_run,
                 },
                 &pg_pool,
-                &blob_store,
+                blob_store.as_ref(),
             )
             .await
             .map_err(|e| RunError::Runtime(anyhow::Error::from(e)))?;
@@ -1225,6 +1370,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     prefix,
                     attachments_dir,
                     custom_avatar_dir,
+                    config,
                     data_dir,
                     dry_run,
                     delta,
@@ -1262,9 +1408,9 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                 run_migrations(&pg_pool).await?;
                 let plugin_reg = bw_plugins::build_first_party_registry(pg_pool.clone());
                 run_plugin_migrations(&pg_pool, &plugin_reg).await?;
-                std::fs::create_dir_all(&data_dir).map_err(anyhow::Error::from)?;
             }
-            let blob_store = LocalBlobStore::new(data_dir);
+            let (blob_store, _) = storage_ops::build_blob_store(config.as_deref(), &data_dir)
+                .map_err(|e| RunError::Config(e.to_string()))?;
             eprintln!(
                 "Importing SMF database at {} (dry_run={dry_run}, delta={delta})...",
                 mask_dsn_password(&mysql_url)
@@ -1284,7 +1430,7 @@ async fn run(cli: Cli) -> Result<(), RunError> {
                     base_path: String::new(),
                 },
                 &pg_pool,
-                &blob_store,
+                blob_store.as_ref(),
             ))
             .await
             .map_err(map_smf_err)?;
@@ -1305,12 +1451,14 @@ async fn run(cli: Cli) -> Result<(), RunError> {
             target:
                 ImportCommand::Verify {
                     database_url,
+                    config,
                     data_dir,
                 },
         }) => {
             let pg_pool = connect_pool(&database_url, 8).await?;
-            let blob_store = LocalBlobStore::new(data_dir);
-            let report = verify_import(&pg_pool, &blob_store, None, 10_000)
+            let (blob_store, _) = storage_ops::build_blob_store(config.as_deref(), &data_dir)
+                .map_err(|e| RunError::Config(e.to_string()))?;
+            let report = verify_import(&pg_pool, blob_store.as_ref(), None, 10_000)
                 .await
                 .map_err(anyhow::Error::from)?;
             println!(
@@ -1882,7 +2030,7 @@ fn html_esc(s: &str) -> String {
 async fn export_static_archive(
     database_url: &str,
     out_dir: &std::path::Path,
-    data_dir: Option<&std::path::Path>,
+    blob_store: Option<&dyn bw_core::blob::BlobStore>,
 ) -> Result<(), RunError> {
     let pool = connect_pool(database_url, 4).await?;
     let settings = SettingsRepo::load_all(&pool).await?;
@@ -2034,13 +2182,11 @@ a{color:#1d4ed8;text-decoration:none}a:hover{text-decoration:underline}
                                 })
                                 .collect();
                             let rel_media = format!("media/{}_{}", a.id, safe_name);
-                            if let Some(ddir) = data_dir {
-                                let src = ddir.join(&a.storage_key);
-                                if src.is_file()
-                                    && std::fs::copy(&src, out_dir.join(&rel_media)).is_ok()
-                                {
-                                    exported_files += 1;
-                                }
+                            if let Some(store) = blob_store
+                                && let Ok(Some(bytes)) = store.get(&a.storage_key).await
+                                && std::fs::write(out_dir.join(&rel_media), &bytes).is_ok()
+                            {
+                                exported_files += 1;
                             }
                             topic_html.push_str(&format!(
                                 "<a href=\"../{rel_media}\">{}</a> ",

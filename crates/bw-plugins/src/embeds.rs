@@ -1,15 +1,25 @@
-//! First-party `bw-embeds` plugin: SSRF-safe OpenGraph fetcher, privacy-enhanced YouTube/Vimeo
-//! click-to-load cards, theme-native X/Twitter fallback cards, PostgreSQL cache, and historical
-//! post embed backfill.
+//! First-party `bw-embeds` plugin (v3.0.0 — Privacy-First Rich Embeds, `BP-053` & `BP-054`):
+//! - Zero third-party browser requests on page load (strict two-click facades + local cached thumbnails)
+//! - 3-mode global policy: `cached_thumbnails` (default), `text_only`, `offline`
+//! - SSRF-pinned metadata & thumbnail fetching with EXIF stripping and `BlobStore` storage
+//! - Expanded media & audio providers: YouTube (real titles + `?t=` + canonical `watch?v=` links),
+//!   Vimeo, Twitch, Streamable, PeerTube, Odysee, Rumble, Dailymotion, SoundCloud, Spotify, Bandcamp
+//! - Native theme-matched cached social cards: Bluesky, Reddit, Mastodon/Fediverse, X/Twitter
+//! - Branded link cards (plus opt-in two-click iframes) for Instagram, TikTok, Facebook, Threads
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use bw_bbcode::render::extract_timestamp_seconds;
 use bw_bbcode::sanitize::sanitize_html;
+use bw_core::blob::{BlobStore, embed_thumbnail_storage_key};
+use bw_core::media::{detect_mirrorable_image_mime, strip_image_metadata};
 use bw_core::plugin::{BoardwrightPlugin, PluginMetadata, PluginMigration};
 use bw_core::ssrf::is_publicly_routable_ip;
 use bw_db::error::DbError;
+use bytes::Bytes;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
@@ -20,6 +30,7 @@ use thiserror::Error;
 use url::Url;
 
 const MAX_FETCH_BYTES: usize = 512 * 1024;
+const MAX_THUMB_BYTES: usize = 512 * 1024;
 const MAX_REDIRECT_HOPS: usize = 3;
 const MAX_EMBEDS_PER_POST: usize = 5;
 const DEFAULT_X_FALLBACK_BASE: &str = "https://api.fxtwitter.com";
@@ -38,14 +49,77 @@ pub enum EmbedError {
     ResponseTooLarge,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EmbedMode {
+    #[default]
+    CachedThumbnails,
+    TextOnly,
+    Offline,
+}
+
+impl EmbedMode {
+    #[must_use]
+    pub fn from_setting(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "text_only" | "text-only" => Self::TextOnly,
+            "offline" | "off" => Self::Offline,
+            _ => Self::CachedThumbnails,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct EmbedOptions {
+    pub mode: EmbedMode,
     pub fetch_metadata: bool,
     pub x_fallback_enabled: bool,
     pub x_fallback_base_url: Option<String>,
+    pub enabled_providers: Vec<String>,
+    pub allow_social_iframes: bool,
+    pub base_path: String,
+    pub blob_store: Option<Arc<dyn BlobStore>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+impl std::fmt::Debug for EmbedOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmbedOptions")
+            .field("mode", &self.mode)
+            .field("fetch_metadata", &self.fetch_metadata)
+            .field("x_fallback_enabled", &self.x_fallback_enabled)
+            .field("allow_social_iframes", &self.allow_social_iframes)
+            .field("enabled_providers", &self.enabled_providers)
+            .finish()
+    }
+}
+
+impl EmbedOptions {
+    #[must_use]
+    pub fn is_provider_enabled(&self, provider: &str) -> bool {
+        if self.enabled_providers.is_empty() {
+            return true;
+        }
+        self.enabled_providers
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(provider))
+    }
+
+    #[must_use]
+    pub fn allow_network_fetch(&self) -> bool {
+        self.mode != EmbedMode::Offline && self.fetch_metadata
+    }
+
+    #[must_use]
+    pub fn allow_thumbnail_cache(&self) -> bool {
+        self.mode == EmbedMode::CachedThumbnails && self.fetch_metadata && self.blob_store.is_some()
+    }
+
+    fn local_thumb_url(&self, hash_hex: &str) -> String {
+        let base = self.base_path.trim_end_matches('/');
+        format!("{base}/media/embeds/{hash_hex}")
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct EmbedCardData {
     pub canonical_url: String,
     pub provider: String,
@@ -62,6 +136,16 @@ pub struct EmbedCardData {
     pub quote_text: String,
     #[serde(default)]
     pub video_id: String,
+    #[serde(default)]
+    pub start_seconds: Option<u32>,
+    #[serde(default)]
+    pub embed_url: String,
+    #[serde(default)]
+    pub embed_host: String,
+    #[serde(default)]
+    pub embed_kind: String,
+    #[serde(default)]
+    pub local_thumbnail_url: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -72,11 +156,13 @@ pub struct BackfillEmbedsSummary {
 
 #[derive(Debug, Clone, FromRow)]
 struct EmbedCacheRow {
+    url_hash: Vec<u8>,
     canonical_url: String,
     provider: String,
     title: String,
     description: String,
     author_name: String,
+    thumbnail_key: Option<String>,
     card_json: Value,
     status: String,
     expires_at: DateTime<Utc>,
@@ -98,9 +184,9 @@ impl BoardwrightPlugin for EmbedsPlugin {
     fn metadata(&self) -> PluginMetadata {
         PluginMetadata {
             id: "embeds",
-            name: "Rich Media & Link Cards",
-            version: "2.0.0",
-            description: "SSRF-safe OpenGraph cards, theme-native X/Twitter fallback cards, and privacy-enhanced YouTube/Vimeo click-to-load embeds.",
+            name: "Privacy-First Rich Embeds",
+            version: "3.0.0",
+            description: "Zero third-party page-load tracking: two-click media/audio facades, locally cached thumbnails, and native theme-matched social cards.",
             default_enabled: true,
         }
     }
@@ -109,17 +195,20 @@ impl BoardwrightPlugin for EmbedsPlugin {
         vec![PluginMigration {
             version: 1,
             sql: "CREATE TABLE IF NOT EXISTS plg_embeds_cache (
-                url_hash      BYTEA PRIMARY KEY,
-                canonical_url TEXT NOT NULL,
-                provider      TEXT NOT NULL,
-                title         TEXT NOT NULL DEFAULT '',
-                description   TEXT NOT NULL DEFAULT '',
-                author_name   TEXT NOT NULL DEFAULT '',
-                thumbnail_key TEXT,
-                card_json     JSONB NOT NULL DEFAULT '{}'::jsonb,
-                status        TEXT NOT NULL CHECK (status IN ('ok', 'failed', 'blocked')),
-                fetched_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                expires_at    TIMESTAMPTZ NOT NULL
+                url_hash               BYTEA PRIMARY KEY,
+                canonical_url          TEXT NOT NULL,
+                provider               TEXT NOT NULL,
+                title                  TEXT NOT NULL DEFAULT '',
+                description            TEXT NOT NULL DEFAULT '',
+                author_name            TEXT NOT NULL DEFAULT '',
+                thumbnail_key          TEXT,
+                thumbnail_byte_size    BIGINT NOT NULL DEFAULT 0,
+                thumbnail_content_type TEXT NOT NULL DEFAULT '',
+                last_accessed_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                card_json              JSONB NOT NULL DEFAULT '{}'::jsonb,
+                status                 TEXT NOT NULL CHECK (status IN ('ok', 'failed', 'blocked')),
+                fetched_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                expires_at             TIMESTAMPTZ NOT NULL
             )",
         }]
     }
@@ -127,7 +216,10 @@ impl BoardwrightPlugin for EmbedsPlugin {
 
 /// Validates URL scheme/credentials, resolves DNS, enforces globally routable IPs,
 /// connects directly to the pinned IP, and follows up to 3 SSRF-validated redirects.
-pub async fn validate_and_fetch_safe_url(raw_url: &str) -> Result<(String, String), EmbedError> {
+pub async fn validate_and_fetch_safe_bytes(
+    raw_url: &str,
+    max_bytes: usize,
+) -> Result<(String, Vec<u8>), EmbedError> {
     let mut current = Url::parse(raw_url).map_err(|e| EmbedError::InvalidUrl(e.to_string()))?;
 
     for _hop in 0..=MAX_REDIRECT_HOPS {
@@ -147,7 +239,6 @@ pub async fn validate_and_fetch_safe_url(raw_url: &str) -> Result<(String, Strin
             .to_string();
         let port = current.port_or_known_default().unwrap_or(443);
 
-        // If host is an IP literal, validate immediately without relying solely on DNS.
         if let Ok(ip) = host
             .trim_matches(|c| c == '[' || c == ']')
             .parse::<std::net::IpAddr>()
@@ -175,9 +266,9 @@ pub async fn validate_and_fetch_safe_url(raw_url: &str) -> Result<(String, Strin
         let client = reqwest::Client::builder()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(5))
             .resolve(&host, pinned_addr)
-            .user_agent("Boardwright-Embeds/2.0")
+            .user_agent("Boardwright-Embeds/3.0")
             .build()
             .map_err(|e| EmbedError::Fetch(e.to_string()))?;
 
@@ -209,17 +300,25 @@ pub async fn validate_and_fetch_safe_url(raw_url: &str) -> Result<(String, Strin
             .await
             .map_err(|e| EmbedError::Fetch(e.to_string()))?
         {
-            if buf.len().saturating_add(chunk.len()) > MAX_FETCH_BYTES {
+            if buf.len().saturating_add(chunk.len()) > max_bytes {
                 return Err(EmbedError::ResponseTooLarge);
             }
             buf.extend_from_slice(&chunk);
         }
-        let body = String::from_utf8_lossy(&buf).into_owned();
-        return Ok((current.to_string(), body));
+        return Ok((current.to_string(), buf));
     }
 
     Err(EmbedError::TooManyRedirects)
 }
+
+pub async fn validate_and_fetch_safe_url(raw_url: &str) -> Result<(String, String), EmbedError> {
+    let (final_url, buf) = validate_and_fetch_safe_bytes(raw_url, MAX_FETCH_BYTES).await?;
+    Ok((final_url, String::from_utf8_lossy(&buf).into_owned()))
+}
+
+// ---------------------------------------------------------------------------
+// Provider URL Extractors (BP-053)
+// ---------------------------------------------------------------------------
 
 #[must_use]
 pub fn extract_youtube_id(raw_url: &str) -> Option<String> {
@@ -227,11 +326,10 @@ pub fn extract_youtube_id(raw_url: &str) -> Option<String> {
     let host = parsed.host_str()?.to_ascii_lowercase();
     let id = if host == "youtu.be" {
         parsed.path_segments()?.next().map(ToOwned::to_owned)
-    } else if host == "youtube.com"
-        || host == "www.youtube.com"
-        || host == "m.youtube.com"
-        || host == "www.youtube-nocookie.com"
-    {
+    } else if matches!(
+        host.as_str(),
+        "youtube.com" | "www.youtube.com" | "m.youtube.com" | "www.youtube-nocookie.com"
+    ) {
         if parsed.path() == "/watch" {
             parsed
                 .query_pairs()
@@ -289,6 +387,340 @@ pub fn extract_vimeo_id(raw_url: &str) -> Option<String> {
     }
 }
 
+/// Extracts `(embed_url, embed_host, label, canonical_url)` for Twitch clips/VODs/channels.
+#[must_use]
+pub fn extract_twitch_embed(raw_url: &str) -> Option<(String, String, String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if host == "clips.twitch.tv" {
+        let slug = segs.first().copied()?;
+        if is_safe_token(slug, 4, 80) {
+            return Some((
+                format!("https://clips.twitch.tv/embed?clip={slug}"),
+                "clips.twitch.tv".to_string(),
+                format!("Twitch Clip: {slug}"),
+                format!("https://clips.twitch.tv/{slug}"),
+            ));
+        }
+    }
+    if matches!(host.as_str(), "twitch.tv" | "www.twitch.tv" | "m.twitch.tv") {
+        if segs.len() >= 3 && segs[1] == "clip" && is_safe_token(segs[2], 4, 80) {
+            let slug = segs[2];
+            return Some((
+                format!("https://clips.twitch.tv/embed?clip={slug}"),
+                "clips.twitch.tv".to_string(),
+                format!("Twitch Clip ({})", segs[0]),
+                format!("https://www.twitch.tv/{}/clip/{slug}", segs[0]),
+            ));
+        }
+        if segs.len() >= 2 && segs[0] == "videos" && segs[1].bytes().all(|b| b.is_ascii_digit()) {
+            let vid = segs[1];
+            return Some((
+                format!("https://player.twitch.tv/?video={vid}&autoplay=false"),
+                "player.twitch.tv".to_string(),
+                format!("Twitch VOD #{vid}"),
+                format!("https://www.twitch.tv/videos/{vid}"),
+            ));
+        }
+        if segs.len() == 1
+            && is_safe_token(segs[0], 2, 32)
+            && !matches!(segs[0], "directory" | "downloads" | "settings" | "login")
+        {
+            let ch = segs[0];
+            return Some((
+                format!("https://player.twitch.tv/?channel={ch}&autoplay=false"),
+                "player.twitch.tv".to_string(),
+                format!("Twitch Channel: {ch}"),
+                format!("https://www.twitch.tv/{ch}"),
+            ));
+        }
+    }
+    None
+}
+
+#[must_use]
+pub fn extract_streamable_id(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "streamable.com" && host != "www.streamable.com" {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let code = if segs.first() == Some(&"e") {
+        segs.get(1).copied()?
+    } else {
+        segs.first().copied()?
+    };
+    if (4..=16).contains(&code.len()) && code.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Some(code.to_string())
+    } else {
+        None
+    }
+}
+
+/// Extracts `(host, video_id, canonical_url)` for PeerTube `/w/{id}` or `/videos/watch/{uuid}` URLs.
+#[must_use]
+pub fn extract_peertube(raw_url: &str) -> Option<(String, String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let vid = if segs.len() == 2 && segs[0] == "w" && is_safe_token(segs[1], 12, 64) {
+        segs[1]
+    } else if segs.len() == 3
+        && segs[0] == "videos"
+        && segs[1] == "watch"
+        && is_safe_token(segs[2], 12, 64)
+    {
+        segs[2]
+    } else {
+        return None;
+    };
+    Some((
+        host.clone(),
+        vid.to_string(),
+        format!("https://{host}/w/{vid}"),
+    ))
+}
+
+#[must_use]
+pub fn extract_dailymotion_id(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    let id = if host == "dai.ly" {
+        segs.first().copied()?
+    } else if (host == "dailymotion.com" || host == "www.dailymotion.com")
+        && segs.len() >= 2
+        && segs[0] == "video"
+    {
+        segs[1]
+    } else {
+        return None;
+    };
+    if (5..=20).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn extract_rumble_embed(raw_url: &str) -> Option<(String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "rumble.com" && host != "www.rumble.com" {
+        return None;
+    }
+    let seg = parsed.path_segments()?.find(|s| !s.is_empty())?;
+    if seg.starts_with('v') {
+        let id = seg.split('-').next().unwrap_or("");
+        if (5..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Some((
+                format!("https://rumble.com/embed/{id}/"),
+                parsed.to_string(),
+            ));
+        }
+    }
+    None
+}
+
+#[must_use]
+pub fn extract_odysee_embed(raw_url: &str) -> Option<(String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "odysee.com" && host != "www.odysee.com" {
+        return None;
+    }
+    let path = parsed.path().trim_start_matches('/');
+    if path.starts_with('@') && path.contains('/') && path.len() <= 200 {
+        return Some((
+            format!("https://odysee.com/$/embed/{path}"),
+            format!("https://odysee.com/{path}"),
+        ));
+    }
+    None
+}
+
+#[must_use]
+pub fn extract_spotify_embed(raw_url: &str) -> Option<(String, String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "open.spotify.com" {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 2
+        && matches!(segs[0], "track" | "album" | "playlist" | "episode" | "show")
+        && is_safe_token(segs[1], 16, 32)
+    {
+        let kind = segs[0];
+        let id = segs[1];
+        return Some((
+            format!("https://open.spotify.com/embed/{kind}/{id}"),
+            format!("Spotify {}", capitalize(kind)),
+            format!("https://open.spotify.com/{kind}/{id}"),
+        ));
+    }
+    None
+}
+
+#[must_use]
+pub fn extract_soundcloud_url(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if !matches!(
+        host.as_str(),
+        "soundcloud.com" | "www.soundcloud.com" | "m.soundcloud.com"
+    ) {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 2 {
+        Some(format!("https://soundcloud.com/{}/{}", segs[0], segs[1]))
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn extract_bandcamp_url(raw_url: &str) -> Option<String> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if !host.ends_with(".bandcamp.com") {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 2 && matches!(segs[0], "track" | "album") {
+        Some(format!("https://{host}/{}/{}", segs[0], segs[1]))
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn extract_bluesky_post(raw_url: &str) -> Option<(String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host != "bsky.app" && host != "www.bsky.app" {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 4 && segs[0] == "profile" && segs[2] == "post" {
+        Some((segs[1].to_string(), segs[3].to_string()))
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn extract_reddit_post(raw_url: &str) -> Option<(String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if !matches!(
+        host.as_str(),
+        "reddit.com" | "www.reddit.com" | "old.reddit.com" | "np.reddit.com"
+    ) {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() >= 4 && segs[0] == "r" && segs[2] == "comments" {
+        Some((segs[1].to_string(), parsed.to_string()))
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn extract_mastodon_post(raw_url: &str) -> Option<(String, String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if matches!(
+        host.as_str(),
+        "youtube.com"
+            | "www.youtube.com"
+            | "tiktok.com"
+            | "www.tiktok.com"
+            | "threads.net"
+            | "www.threads.net"
+            | "medium.com"
+            | "odysee.com"
+    ) {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if segs.len() == 2
+        && segs[0].starts_with('@')
+        && segs[0].len() >= 2
+        && (6..=24).contains(&segs[1].len())
+        && segs[1].bytes().all(|b| b.is_ascii_digit())
+    {
+        Some((
+            host,
+            segs[0].trim_start_matches('@').to_string(),
+            segs[1].to_string(),
+        ))
+    } else {
+        None
+    }
+}
+
+/// Tracking-heavy social platforms: branded link card by default, opt-in two-click iframe only when enabled.
+#[must_use]
+pub fn extract_tracking_social(
+    raw_url: &str,
+) -> Option<(&'static str, &'static str, String, String)> {
+    let parsed = Url::parse(raw_url).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    if matches!(host.as_str(), "instagram.com" | "www.instagram.com")
+        && segs.len() >= 2
+        && matches!(segs[0], "p" | "reel" | "tv")
+        && is_safe_token(segs[1], 5, 40)
+    {
+        let canonical = format!("https://www.instagram.com/{}/{}/", segs[0], segs[1]);
+        let embed = format!("https://www.instagram.com/{}/{}/embed", segs[0], segs[1]);
+        return Some(("instagram", "www.instagram.com", embed, canonical));
+    }
+    if matches!(host.as_str(), "tiktok.com" | "www.tiktok.com")
+        && segs.len() >= 3
+        && segs[1] == "video"
+        && segs[2].bytes().all(|b| b.is_ascii_digit())
+    {
+        let canonical = format!("https://www.tiktok.com/{}/video/{}", segs[0], segs[2]);
+        let embed = format!("https://www.tiktok.com/embed/v2/{}", segs[2]);
+        return Some(("tiktok", "www.tiktok.com", embed, canonical));
+    }
+    if matches!(
+        host.as_str(),
+        "facebook.com" | "www.facebook.com" | "m.facebook.com"
+    ) && !segs.is_empty()
+    {
+        let canonical = parsed.to_string();
+        let embed = format!(
+            "https://www.facebook.com/plugins/post.php?href={}",
+            url::form_urlencoded::byte_serialize(canonical.as_bytes()).collect::<String>()
+        );
+        return Some(("facebook", "www.facebook.com", embed, canonical));
+    }
+    if matches!(host.as_str(), "threads.net" | "www.threads.net")
+        && segs.len() >= 3
+        && segs[1] == "post"
+        && is_safe_token(segs[2], 5, 40)
+    {
+        let canonical = format!("https://www.threads.net/{}/post/{}", segs[0], segs[2]);
+        let embed = format!("{canonical}/embed");
+        return Some(("threads", "www.threads.net", embed, canonical));
+    }
+    None
+}
+
 /// Extracts `(handle, status_id)` from `x.com` / `twitter.com` status URLs.
 #[must_use]
 pub fn extract_x_status(raw_url: &str) -> Option<(String, String)> {
@@ -333,13 +765,36 @@ pub fn extract_x_status(raw_url: &str) -> Option<(String, String)> {
     }
 }
 
-/// Parses an FxTwitter-compatible JSON status payload into an `EmbedCardData`.
+fn is_safe_token(s: &str, min_len: usize, max_len: usize) -> bool {
+    (min_len..=max_len).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn capitalize(s: &str) -> String {
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(c) => format!("{}{}", c.to_ascii_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
+}
+
+/// Parses an FxTwitter-compatible JSON status payload into an `EmbedCardData` + optional thumb URL.
 #[must_use]
 pub fn parse_x_fallback_json(
     handle: &str,
     status_id: &str,
     raw_json: &str,
 ) -> Option<EmbedCardData> {
+    parse_x_fallback_json_with_thumb(handle, status_id, raw_json).map(|(c, _)| c)
+}
+
+#[must_use]
+pub fn parse_x_fallback_json_with_thumb(
+    handle: &str,
+    status_id: &str,
+    raw_json: &str,
+) -> Option<(EmbedCardData, Option<String>)> {
     let parsed: Value = serde_json::from_str(raw_json).ok()?;
     let tweet = parsed.get("tweet")?;
 
@@ -385,26 +840,48 @@ pub fn parse_x_fallback_json(
         })
         .unwrap_or_default();
 
+    let thumb_url = tweet
+        .pointer("/media/photos/0/url")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            tweet
+                .pointer("/media/videos/0/thumbnail_url")
+                .and_then(Value::as_str)
+        })
+        .filter(|u| u.starts_with("https://"))
+        .map(ToOwned::to_owned);
+
     let canonical_url = format!("https://x.com/{author_handle}/status/{status_id}");
-    Some(EmbedCardData {
-        canonical_url,
-        provider: "x".to_string(),
-        title: format!("{author_name} (@{author_handle})"),
-        description: text.chars().take(600).collect(),
-        status: "ok".to_string(),
-        author_name: author_name.chars().take(80).collect(),
-        author_handle: author_handle.chars().take(40).collect(),
-        created_label: created_label.chars().take(64).collect(),
-        quote_text,
-        video_id: String::new(),
-    })
+    Some((
+        EmbedCardData {
+            canonical_url,
+            provider: "x".to_string(),
+            title: format!("{author_name} (@{author_handle})"),
+            description: text.chars().take(600).collect(),
+            status: "ok".to_string(),
+            author_name: author_name.chars().take(80).collect(),
+            author_handle: author_handle.chars().take(40).collect(),
+            created_label: created_label.chars().take(64).collect(),
+            quote_text,
+            embed_kind: "social".to_string(),
+            ..EmbedCardData::default()
+        },
+        thumb_url,
+    ))
 }
 
 #[must_use]
 pub fn parse_opengraph_metadata(html: &str) -> (String, String, String) {
+    let (t, d, s, _) = parse_opengraph_metadata_with_image(html);
+    (t, d, s)
+}
+
+#[must_use]
+pub fn parse_opengraph_metadata_with_image(html: &str) -> (String, String, String, Option<String>) {
     let mut title = String::new();
     let mut description = String::new();
     let mut site_name = String::new();
+    let mut og_image: Option<String> = None;
 
     for meta_slice in html.split("<meta ").skip(1).take(64) {
         let Some((attrs, _)) = meta_slice.split_once('>') else {
@@ -422,6 +899,12 @@ pub fn parse_opengraph_metadata(html: &str) -> (String, String, String) {
                 }
             } else if lower.contains("property=\"og:site_name\"") {
                 site_name = content;
+            } else if (lower.contains("property=\"og:image\"")
+                || lower.contains("name=\"twitter:image\""))
+                && og_image.is_none()
+                && content.starts_with("https://")
+            {
+                og_image = Some(content);
             }
         }
     }
@@ -436,7 +919,36 @@ pub fn parse_opengraph_metadata(html: &str) -> (String, String, String) {
         title.chars().take(180).collect(),
         description.chars().take(280).collect(),
         site_name.chars().take(80).collect(),
+        og_image,
     )
+}
+
+fn parse_oembed_json(raw_json: &str) -> (String, String, Option<String>) {
+    let Ok(val) = serde_json::from_str::<Value>(raw_json) else {
+        return (String::new(), String::new(), None);
+    };
+    let title = val
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(180)
+        .collect();
+    let author = val
+        .get("author_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .take(80)
+        .collect();
+    let thumb = val
+        .get("thumbnail_url")
+        .and_then(Value::as_str)
+        .filter(|u| u.starts_with("https://"))
+        .map(ToOwned::to_owned);
+    (title, author, thumb)
 }
 
 fn extract_attr(attrs: &str, name: &str) -> Option<String> {
@@ -462,6 +974,14 @@ fn html_esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+fn sha256_url(url: &str) -> (Vec<u8>, String) {
+    let mut hasher = Sha256::new();
+    hasher.update(url.as_bytes());
+    let raw = hasher.finalize().to_vec();
+    let hex_str = hex::encode(&raw);
+    (raw, hex_str)
+}
+
 pub struct EmbedsRepo;
 
 impl EmbedsRepo {
@@ -474,9 +994,14 @@ impl EmbedsRepo {
             pool,
             raw_url,
             &EmbedOptions {
+                mode: if fetch_metadata {
+                    EmbedMode::CachedThumbnails
+                } else {
+                    EmbedMode::Offline
+                },
                 fetch_metadata,
                 x_fallback_enabled: fetch_metadata,
-                x_fallback_base_url: None,
+                ..EmbedOptions::default()
             },
         )
         .await
@@ -487,59 +1012,367 @@ impl EmbedsRepo {
         raw_url: &str,
         opts: &EmbedOptions,
     ) -> Result<Option<EmbedCardData>, DbError> {
+        // 1. YouTube (with canonical watch?v= link, ?t= start timestamp, real oEmbed title & local thumb)
         if let Some(yt_id) = extract_youtube_id(raw_url) {
-            return Ok(Some(EmbedCardData {
-                canonical_url: format!("https://www.youtube-nocookie.com/embed/{yt_id}"),
+            if !opts.is_provider_enabled("youtube") {
+                return Ok(None);
+            }
+            let start = extract_timestamp_seconds(raw_url).filter(|&s| s > 0);
+            let canonical = match start {
+                Some(s) => format!("https://www.youtube.com/watch?v={yt_id}&t={s}s"),
+                None => format!("https://www.youtube.com/watch?v={yt_id}"),
+            };
+            let oembed_url = format!(
+                "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={yt_id}&format=json"
+            );
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
                 provider: "youtube".to_string(),
-                title: "YouTube Video (Privacy-Enhanced Click to Load)".to_string(),
-                description: format!("Video ID: {yt_id}"),
+                title: "YouTube Video".to_string(),
+                description: String::new(),
                 status: "ok".to_string(),
                 author_name: "YouTube".to_string(),
-                author_handle: String::new(),
-                created_label: String::new(),
-                quote_text: String::new(),
-                video_id: yt_id,
-            }));
+                video_id: yt_id.clone(),
+                start_seconds: start,
+                embed_url: match start {
+                    Some(s) => {
+                        format!(
+                            "https://www.youtube-nocookie.com/embed/{yt_id}?autoplay=1&start={s}"
+                        )
+                    }
+                    None => format!("https://www.youtube-nocookie.com/embed/{yt_id}?autoplay=1"),
+                },
+                embed_host: "youtube-nocookie.com".to_string(),
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(
+                pool,
+                &format!("https://www.youtube.com/watch?v={yt_id}"),
+                &oembed_url,
+                &mut card,
+                opts,
+            )
+            .await?;
+            return Ok(Some(card));
         }
 
+        // 2. Vimeo
         if let Some(vimeo_id) = extract_vimeo_id(raw_url) {
-            return Ok(Some(EmbedCardData {
-                canonical_url: format!("https://vimeo.com/{vimeo_id}"),
+            if !opts.is_provider_enabled("vimeo") {
+                return Ok(None);
+            }
+            let start = extract_timestamp_seconds(raw_url).filter(|&s| s > 0);
+            let canonical = match start {
+                Some(s) => format!("https://vimeo.com/{vimeo_id}#t={s}s"),
+                None => format!("https://vimeo.com/{vimeo_id}"),
+            };
+            let oembed_url =
+                format!("https://vimeo.com/api/oembed.json?url=https://vimeo.com/{vimeo_id}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical,
                 provider: "vimeo".to_string(),
-                title: "Vimeo Video (Click to Load)".to_string(),
-                description: format!("Video ID: {vimeo_id}"),
+                title: "Vimeo Video".to_string(),
                 status: "ok".to_string(),
                 author_name: "Vimeo".to_string(),
-                author_handle: String::new(),
-                created_label: String::new(),
-                quote_text: String::new(),
-                video_id: vimeo_id,
+                video_id: vimeo_id.clone(),
+                start_seconds: start,
+                embed_url: match start {
+                    Some(s) => format!("https://player.vimeo.com/video/{vimeo_id}?dnt=1#t={s}s"),
+                    None => format!("https://player.vimeo.com/video/{vimeo_id}?dnt=1"),
+                },
+                embed_host: "player.vimeo.com".to_string(),
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(
+                pool,
+                &format!("https://vimeo.com/{vimeo_id}"),
+                &oembed_url,
+                &mut card,
+                opts,
+            )
+            .await?;
+            return Ok(Some(card));
+        }
+
+        // 3. Twitch
+        if let Some((embed_url, host, title, canonical)) = extract_twitch_embed(raw_url) {
+            if !opts.is_provider_enabled("twitch") {
+                return Ok(None);
+            }
+            return Ok(Some(EmbedCardData {
+                canonical_url: canonical,
+                provider: "twitch".to_string(),
+                title,
+                status: "ok".to_string(),
+                author_name: "Twitch".to_string(),
+                embed_url,
+                embed_host: host,
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
             }));
         }
 
+        // 4. Streamable
+        if let Some(code) = extract_streamable_id(raw_url) {
+            if !opts.is_provider_enabled("streamable") {
+                return Ok(None);
+            }
+            let canonical = format!("https://streamable.com/{code}");
+            let oembed_url = format!("https://api.streamable.com/oembed.json?url={canonical}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
+                provider: "streamable".to_string(),
+                title: "Streamable Video".to_string(),
+                status: "ok".to_string(),
+                author_name: "Streamable".to_string(),
+                embed_url: format!("https://streamable.com/e/{code}"),
+                embed_host: "streamable.com".to_string(),
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(pool, &canonical, &oembed_url, &mut card, opts).await?;
+            return Ok(Some(card));
+        }
+
+        // 5. PeerTube
+        if let Some((host, vid, canonical)) = extract_peertube(raw_url) {
+            if !opts.is_provider_enabled("peertube") {
+                return Ok(None);
+            }
+            let oembed_url = format!("https://{host}/services/oembed?url={canonical}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
+                provider: "peertube".to_string(),
+                title: format!("PeerTube Video ({host})"),
+                status: "ok".to_string(),
+                author_name: host.clone(),
+                embed_url: format!("https://{host}/videos/embed/{vid}"),
+                embed_host: host,
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(pool, &canonical, &oembed_url, &mut card, opts).await?;
+            return Ok(Some(card));
+        }
+
+        // 6. Dailymotion
+        if let Some(id) = extract_dailymotion_id(raw_url) {
+            if !opts.is_provider_enabled("dailymotion") {
+                return Ok(None);
+            }
+            return Ok(Some(EmbedCardData {
+                canonical_url: format!("https://www.dailymotion.com/video/{id}"),
+                provider: "dailymotion".to_string(),
+                title: "Dailymotion Video".to_string(),
+                status: "ok".to_string(),
+                author_name: "Dailymotion".to_string(),
+                embed_url: format!("https://geo.dailymotion.com/player.html?video={id}"),
+                embed_host: "geo.dailymotion.com".to_string(),
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
+            }));
+        }
+
+        // 7. Rumble & Odysee
+        if let Some((embed_url, canonical)) = extract_rumble_embed(raw_url) {
+            if !opts.is_provider_enabled("rumble") {
+                return Ok(None);
+            }
+            return Ok(Some(EmbedCardData {
+                canonical_url: canonical,
+                provider: "rumble".to_string(),
+                title: "Rumble Video".to_string(),
+                status: "ok".to_string(),
+                author_name: "Rumble".to_string(),
+                embed_url,
+                embed_host: "rumble.com".to_string(),
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
+            }));
+        }
+        if let Some((embed_url, canonical)) = extract_odysee_embed(raw_url) {
+            if !opts.is_provider_enabled("odysee") {
+                return Ok(None);
+            }
+            return Ok(Some(EmbedCardData {
+                canonical_url: canonical,
+                provider: "odysee".to_string(),
+                title: "Odysee Video".to_string(),
+                status: "ok".to_string(),
+                author_name: "Odysee".to_string(),
+                embed_url,
+                embed_host: "odysee.com".to_string(),
+                embed_kind: "video".to_string(),
+                ..EmbedCardData::default()
+            }));
+        }
+
+        // 8. Audio providers: Spotify, SoundCloud, Bandcamp
+        if let Some((embed_url, title, canonical)) = extract_spotify_embed(raw_url) {
+            if !opts.is_provider_enabled("spotify") {
+                return Ok(None);
+            }
+            let oembed_url = format!("https://open.spotify.com/oembed?url={canonical}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
+                provider: "spotify".to_string(),
+                title,
+                status: "ok".to_string(),
+                author_name: "Spotify".to_string(),
+                embed_url,
+                embed_host: "open.spotify.com".to_string(),
+                embed_kind: "audio".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(pool, &canonical, &oembed_url, &mut card, opts).await?;
+            return Ok(Some(card));
+        }
+        if let Some(canonical) = extract_soundcloud_url(raw_url) {
+            if !opts.is_provider_enabled("soundcloud") {
+                return Ok(None);
+            }
+            let encoded: String =
+                url::form_urlencoded::byte_serialize(canonical.as_bytes()).collect();
+            let oembed_url = format!("https://soundcloud.com/oembed?format=json&url={encoded}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
+                provider: "soundcloud".to_string(),
+                title: "SoundCloud Audio".to_string(),
+                status: "ok".to_string(),
+                author_name: "SoundCloud".to_string(),
+                embed_url: format!("https://w.soundcloud.com/player/?url={encoded}&visual=false"),
+                embed_host: "w.soundcloud.com".to_string(),
+                embed_kind: "audio".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(pool, &canonical, &oembed_url, &mut card, opts).await?;
+            return Ok(Some(card));
+        }
+        if let Some(canonical) = extract_bandcamp_url(raw_url) {
+            if !opts.is_provider_enabled("bandcamp") {
+                return Ok(None);
+            }
+            return Ok(Some(EmbedCardData {
+                canonical_url: canonical,
+                provider: "bandcamp".to_string(),
+                title: "Bandcamp Release".to_string(),
+                status: "ok".to_string(),
+                author_name: "Bandcamp".to_string(),
+                embed_kind: "card".to_string(),
+                ..EmbedCardData::default()
+            }));
+        }
+
+        // 9. Native cached social cards: Bluesky, Reddit, Mastodon, X/Twitter
+        if let Some((handle, rkey)) = extract_bluesky_post(raw_url) {
+            if !opts.is_provider_enabled("bluesky") {
+                return Ok(None);
+            }
+            let canonical = format!("https://bsky.app/profile/{handle}/post/{rkey}");
+            let oembed_url = format!("https://embed.bsky.app/oembed?url={canonical}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
+                provider: "bluesky".to_string(),
+                title: format!("@{handle} on Bluesky"),
+                author_name: handle.clone(),
+                author_handle: handle,
+                status: "ok".to_string(),
+                embed_kind: "social".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(pool, &canonical, &oembed_url, &mut card, opts).await?;
+            return Ok(Some(card));
+        }
+        if let Some((sub, canonical)) = extract_reddit_post(raw_url) {
+            if !opts.is_provider_enabled("reddit") {
+                return Ok(None);
+            }
+            let encoded: String =
+                url::form_urlencoded::byte_serialize(canonical.as_bytes()).collect();
+            let oembed_url = format!("https://www.reddit.com/oembed?url={encoded}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
+                provider: "reddit".to_string(),
+                title: format!("r/{sub} Discussion"),
+                author_name: format!("r/{sub}"),
+                status: "ok".to_string(),
+                embed_kind: "social".to_string(),
+                ..EmbedCardData::default()
+            };
+            Self::enrich_via_oembed_cache(pool, &canonical, &oembed_url, &mut card, opts).await?;
+            return Ok(Some(card));
+        }
+        if let Some((host, user, status_id)) = extract_mastodon_post(raw_url) {
+            if !opts.is_provider_enabled("mastodon") {
+                return Ok(None);
+            }
+            let canonical = format!("https://{host}/@{user}/{status_id}");
+            let mut card = EmbedCardData {
+                canonical_url: canonical.clone(),
+                provider: "mastodon".to_string(),
+                title: format!("@{user}@{host}"),
+                author_name: user.clone(),
+                author_handle: format!("{user}@{host}"),
+                status: "ok".to_string(),
+                embed_kind: "social".to_string(),
+                ..EmbedCardData::default()
+            };
+            if opts.allow_network_fetch() {
+                Self::enrich_via_opengraph_cache(pool, &canonical, &mut card, opts).await?;
+            }
+            return Ok(Some(card));
+        }
         if let Some((handle, status_id)) = extract_x_status(raw_url) {
+            if !opts.is_provider_enabled("x") {
+                return Ok(None);
+            }
             return Self::resolve_x_status(pool, &handle, &status_id, opts).await;
         }
 
-        if !opts.fetch_metadata {
-            return Ok(None);
+        // 10. Tracking-heavy social platforms: branded link card by default, opt-in two-click iframe
+        if let Some((prov, host, embed_url, canonical)) = extract_tracking_social(raw_url) {
+            if !opts.is_provider_enabled(prov) {
+                return Ok(None);
+            }
+            let label = capitalize(prov);
+            let mut card = EmbedCardData {
+                canonical_url: canonical,
+                provider: prov.to_string(),
+                title: format!("{label} Post"),
+                author_name: label,
+                status: "ok".to_string(),
+                embed_kind: if opts.allow_social_iframes {
+                    "social".to_string()
+                } else {
+                    "card".to_string()
+                },
+                ..EmbedCardData::default()
+            };
+            if opts.allow_social_iframes {
+                card.embed_url = embed_url;
+                card.embed_host = host.to_string();
+            }
+            return Ok(Some(card));
         }
 
-        let mut hasher = Sha256::new();
-        hasher.update(raw_url.as_bytes());
-        let hash = hasher.finalize().to_vec();
-
+        // 11. Generic OpenGraph link card (only when network metadata fetching is enabled)
+        if !opts.allow_network_fetch() {
+            return Ok(None);
+        }
+        let (hash, hash_hex) = sha256_url(raw_url);
         if let Some(row) = Self::load_cached(pool, &hash).await? {
             if row.status == "ok" {
-                return Ok(Some(card_from_cache_row(row)));
+                return Ok(Some(card_from_cache_row(row, opts)));
             }
             return Ok(None);
         }
 
-        let (status, canonical, provider, title, description, ttl_mins) =
+        let (status, canonical, provider, title, description, og_image, ttl_mins) =
             match validate_and_fetch_safe_url(raw_url).await {
                 Ok((final_url, body)) => {
-                    let (t, d, site) = parse_opengraph_metadata(&body);
+                    let (t, d, site, img) = parse_opengraph_metadata_with_image(&body);
                     let prov = if site.is_empty() {
                         Url::parse(&final_url)
                             .ok()
@@ -549,7 +1382,7 @@ impl EmbedsRepo {
                         site
                     };
                     let final_title = if t.is_empty() { final_url.clone() } else { t };
-                    ("ok", final_url, prov, final_title, d, 24 * 60)
+                    ("ok", final_url, prov, final_title, d, img, 24 * 60)
                 }
                 Err(EmbedError::SsrfBlocked | EmbedError::InvalidUrl(_)) => (
                     "blocked",
@@ -557,6 +1390,7 @@ impl EmbedsRepo {
                     "blocked".to_string(),
                     String::new(),
                     String::new(),
+                    None,
                     24 * 60,
                 ),
                 Err(_) => (
@@ -565,9 +1399,16 @@ impl EmbedsRepo {
                     "failed".to_string(),
                     String::new(),
                     String::new(),
+                    None,
                     15,
                 ),
             };
+
+        let thumb_saved = if status == "ok" {
+            Self::maybe_cache_thumbnail(og_image.as_deref(), &hash_hex, opts).await
+        } else {
+            None
+        };
 
         Self::store_cache(
             pool,
@@ -577,6 +1418,9 @@ impl EmbedsRepo {
             &title,
             &description,
             "",
+            thumb_saved.as_ref().map(|(k, _, _)| k.as_str()),
+            thumb_saved.as_ref().map_or(0, |(_, sz, _)| *sz),
+            thumb_saved.as_ref().map_or("", |(_, _, ct)| ct.as_str()),
             Value::Object(Default::default()),
             status,
             ttl_mins,
@@ -590,15 +1434,172 @@ impl EmbedsRepo {
                 title,
                 description,
                 status: status.to_string(),
-                author_name: String::new(),
-                author_handle: String::new(),
-                created_label: String::new(),
-                quote_text: String::new(),
-                video_id: String::new(),
+                embed_kind: "card".to_string(),
+                local_thumbnail_url: if thumb_saved.is_some() {
+                    opts.local_thumb_url(&hash_hex)
+                } else {
+                    String::new()
+                },
+                ..EmbedCardData::default()
             }))
         } else {
             Ok(None)
         }
+    }
+
+    async fn enrich_via_oembed_cache(
+        pool: &PgPool,
+        cache_key_url: &str,
+        oembed_url: &str,
+        card: &mut EmbedCardData,
+        opts: &EmbedOptions,
+    ) -> Result<(), DbError> {
+        let (hash, hash_hex) = sha256_url(cache_key_url);
+        if let Some(row) = Self::load_cached(pool, &hash).await? {
+            if row.status == "ok" {
+                if !row.title.is_empty() {
+                    card.title = row.title;
+                }
+                if !row.author_name.is_empty() {
+                    card.author_name = row.author_name;
+                }
+                if !row.description.is_empty() {
+                    card.description = row.description;
+                }
+                if row.thumbnail_key.is_some() && opts.mode == EmbedMode::CachedThumbnails {
+                    card.local_thumbnail_url = opts.local_thumb_url(&hash_hex);
+                }
+            }
+            return Ok(());
+        }
+        if !opts.allow_network_fetch() {
+            return Ok(());
+        }
+        match validate_and_fetch_safe_url(oembed_url).await {
+            Ok((_, body)) => {
+                let (title, author, thumb_url) = parse_oembed_json(&body);
+                if !title.is_empty() {
+                    card.title = title;
+                }
+                if !author.is_empty() {
+                    card.author_name = author;
+                }
+                let thumb_saved =
+                    Self::maybe_cache_thumbnail(thumb_url.as_deref(), &hash_hex, opts).await;
+                if thumb_saved.is_some() {
+                    card.local_thumbnail_url = opts.local_thumb_url(&hash_hex);
+                }
+                Self::store_cache(
+                    pool,
+                    &hash,
+                    &card.canonical_url,
+                    &card.provider,
+                    &card.title,
+                    &card.description,
+                    &card.author_name,
+                    thumb_saved.as_ref().map(|(k, _, _)| k.as_str()),
+                    thumb_saved.as_ref().map_or(0, |(_, sz, _)| *sz),
+                    thumb_saved.as_ref().map_or("", |(_, _, ct)| ct.as_str()),
+                    Value::Object(Default::default()),
+                    "ok",
+                    24 * 60,
+                )
+                .await?;
+            }
+            Err(_) => {
+                Self::store_cache(
+                    pool,
+                    &hash,
+                    &card.canonical_url,
+                    &card.provider,
+                    &card.title,
+                    "",
+                    &card.author_name,
+                    None,
+                    0,
+                    "",
+                    Value::Object(Default::default()),
+                    "failed",
+                    15,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn enrich_via_opengraph_cache(
+        pool: &PgPool,
+        canonical: &str,
+        card: &mut EmbedCardData,
+        opts: &EmbedOptions,
+    ) -> Result<(), DbError> {
+        let (hash, hash_hex) = sha256_url(canonical);
+        if let Some(row) = Self::load_cached(pool, &hash).await? {
+            if row.status == "ok" {
+                if !row.title.is_empty() {
+                    card.title = row.title;
+                }
+                if !row.description.is_empty() {
+                    card.description = row.description;
+                }
+                if row.thumbnail_key.is_some() && opts.mode == EmbedMode::CachedThumbnails {
+                    card.local_thumbnail_url = opts.local_thumb_url(&hash_hex);
+                }
+            }
+            return Ok(());
+        }
+        if let Ok((_, body)) = validate_and_fetch_safe_url(canonical).await {
+            let (t, d, _, img) = parse_opengraph_metadata_with_image(&body);
+            if !t.is_empty() {
+                card.title = t;
+            }
+            if !d.is_empty() {
+                card.description = d;
+            }
+            let thumb_saved = Self::maybe_cache_thumbnail(img.as_deref(), &hash_hex, opts).await;
+            if thumb_saved.is_some() {
+                card.local_thumbnail_url = opts.local_thumb_url(&hash_hex);
+            }
+            Self::store_cache(
+                pool,
+                &hash,
+                canonical,
+                &card.provider,
+                &card.title,
+                &card.description,
+                &card.author_name,
+                thumb_saved.as_ref().map(|(k, _, _)| k.as_str()),
+                thumb_saved.as_ref().map_or(0, |(_, sz, _)| *sz),
+                thumb_saved.as_ref().map_or("", |(_, _, ct)| ct.as_str()),
+                Value::Object(Default::default()),
+                "ok",
+                24 * 60,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn maybe_cache_thumbnail(
+        thumb_url: Option<&str>,
+        hash_hex: &str,
+        opts: &EmbedOptions,
+    ) -> Option<(String, i64, String)> {
+        if !opts.allow_thumbnail_cache() {
+            return None;
+        }
+        let store = opts.blob_store.as_ref()?;
+        let url = thumb_url?;
+        let (_, raw_bytes) = validate_and_fetch_safe_bytes(url, MAX_THUMB_BYTES)
+            .await
+            .ok()?;
+        let (mime, ext) = detect_mirrorable_image_mime(&raw_bytes)?;
+        let stripped = strip_image_metadata(mime, &raw_bytes);
+        let key = embed_thumbnail_storage_key(hash_hex, ext);
+        let size = i64::try_from(stripped.len()).unwrap_or(0);
+        store.put(&key, Bytes::from(stripped)).await.ok()?;
+        Some((key, size, mime.to_string()))
     }
 
     async fn resolve_x_status(
@@ -612,26 +1613,21 @@ impl EmbedsRepo {
             canonical_url: canonical.clone(),
             provider: "x".to_string(),
             title: format!("@{handle} on X"),
-            description: String::new(),
             status: "ok".to_string(),
             author_name: handle.to_string(),
             author_handle: handle.to_string(),
-            created_label: String::new(),
-            quote_text: String::new(),
-            video_id: String::new(),
+            embed_kind: "social".to_string(),
+            ..EmbedCardData::default()
         };
 
-        if !opts.x_fallback_enabled && !opts.fetch_metadata {
+        if opts.mode == EmbedMode::Offline || (!opts.x_fallback_enabled && !opts.fetch_metadata) {
             return Ok(Some(fallback_card));
         }
 
-        let mut hasher = Sha256::new();
-        hasher.update(canonical.as_bytes());
-        let hash = hasher.finalize().to_vec();
-
+        let (hash, hash_hex) = sha256_url(&canonical);
         if let Some(row) = Self::load_cached(pool, &hash).await? {
             if row.status == "ok" {
-                return Ok(Some(card_from_cache_row(row)));
+                return Ok(Some(card_from_cache_row(row, opts)));
             }
             return Ok(Some(fallback_card));
         }
@@ -645,7 +1641,14 @@ impl EmbedsRepo {
 
         match validate_and_fetch_safe_url(&api_url).await {
             Ok((_, body)) => {
-                if let Some(card) = parse_x_fallback_json(handle, status_id, &body) {
+                if let Some((mut card, thumb_url)) =
+                    parse_x_fallback_json_with_thumb(handle, status_id, &body)
+                {
+                    let thumb_saved =
+                        Self::maybe_cache_thumbnail(thumb_url.as_deref(), &hash_hex, opts).await;
+                    if thumb_saved.is_some() {
+                        card.local_thumbnail_url = opts.local_thumb_url(&hash_hex);
+                    }
                     let card_json = serde_json::json!({
                         "author_handle": card.author_handle,
                         "created_label": card.created_label,
@@ -659,6 +1662,9 @@ impl EmbedsRepo {
                         &card.title,
                         &card.description,
                         &card.author_name,
+                        thumb_saved.as_ref().map(|(k, _, _)| k.as_str()),
+                        thumb_saved.as_ref().map_or(0, |(_, sz, _)| *sz),
+                        thumb_saved.as_ref().map_or("", |(_, _, ct)| ct.as_str()),
                         card_json,
                         "ok",
                         24 * 60,
@@ -674,6 +1680,9 @@ impl EmbedsRepo {
                     &fallback_card.title,
                     "",
                     handle,
+                    None,
+                    0,
+                    "",
                     Value::Object(Default::default()),
                     "failed",
                     15,
@@ -690,6 +1699,9 @@ impl EmbedsRepo {
                     &fallback_card.title,
                     "",
                     handle,
+                    None,
+                    0,
+                    "",
                     Value::Object(Default::default()),
                     "failed",
                     15,
@@ -702,7 +1714,8 @@ impl EmbedsRepo {
 
     async fn load_cached(pool: &PgPool, hash: &[u8]) -> Result<Option<EmbedCacheRow>, DbError> {
         let cached: Option<EmbedCacheRow> = sqlx::query_as(
-            "SELECT canonical_url, provider, title, description, author_name, card_json, status, expires_at
+            "SELECT url_hash, canonical_url, provider, title, description, author_name,
+                    thumbnail_key, card_json, status, expires_at
              FROM plg_embeds_cache
              WHERE url_hash = $1",
         )
@@ -721,6 +1734,9 @@ impl EmbedsRepo {
         title: &str,
         description: &str,
         author_name: &str,
+        thumbnail_key: Option<&str>,
+        thumbnail_byte_size: i64,
+        thumbnail_content_type: &str,
         card_json: Value,
         status: &str,
         ttl_mins: i64,
@@ -728,15 +1744,21 @@ impl EmbedsRepo {
         let expires_at = Utc::now() + ChronoDuration::minutes(ttl_mins);
         sqlx::query(
             "INSERT INTO plg_embeds_cache (
-                url_hash, canonical_url, provider, title, description, author_name, card_json, status, fetched_at, expires_at
+                url_hash, canonical_url, provider, title, description, author_name,
+                thumbnail_key, thumbnail_byte_size, thumbnail_content_type, last_accessed_at,
+                card_json, status, fetched_at, expires_at
              )
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW(), $10, $11, NOW(), $12)
              ON CONFLICT (url_hash) DO UPDATE
              SET canonical_url = EXCLUDED.canonical_url,
                  provider = EXCLUDED.provider,
                  title = EXCLUDED.title,
                  description = EXCLUDED.description,
                  author_name = EXCLUDED.author_name,
+                 thumbnail_key = COALESCE(EXCLUDED.thumbnail_key, plg_embeds_cache.thumbnail_key),
+                 thumbnail_byte_size = CASE WHEN EXCLUDED.thumbnail_key IS NOT NULL THEN EXCLUDED.thumbnail_byte_size ELSE plg_embeds_cache.thumbnail_byte_size END,
+                 thumbnail_content_type = CASE WHEN EXCLUDED.thumbnail_key IS NOT NULL THEN EXCLUDED.thumbnail_content_type ELSE plg_embeds_cache.thumbnail_content_type END,
+                 last_accessed_at = NOW(),
                  card_json = EXCLUDED.card_json,
                  status = EXCLUDED.status,
                  fetched_at = NOW(),
@@ -748,6 +1770,9 @@ impl EmbedsRepo {
         .bind(title)
         .bind(description)
         .bind(author_name)
+        .bind(thumbnail_key)
+        .bind(thumbnail_byte_size)
+        .bind(thumbnail_content_type)
         .bind(card_json)
         .bind(status)
         .bind(expires_at)
@@ -757,7 +1782,7 @@ impl EmbedsRepo {
     }
 }
 
-fn card_from_cache_row(row: EmbedCacheRow) -> EmbedCardData {
+fn card_from_cache_row(row: EmbedCacheRow, opts: &EmbedOptions) -> EmbedCardData {
     let author_handle = row
         .card_json
         .get("author_handle")
@@ -776,6 +1801,12 @@ fn card_from_cache_row(row: EmbedCacheRow) -> EmbedCardData {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let local_thumbnail_url =
+        if row.thumbnail_key.is_some() && opts.mode == EmbedMode::CachedThumbnails {
+            opts.local_thumb_url(&hex::encode(&row.url_hash))
+        } else {
+            String::new()
+        };
     EmbedCardData {
         canonical_url: row.canonical_url,
         provider: row.provider,
@@ -786,34 +1817,118 @@ fn card_from_cache_row(row: EmbedCacheRow) -> EmbedCardData {
         author_handle,
         created_label,
         quote_text,
-        video_id: String::new(),
+        local_thumbnail_url,
+        ..EmbedCardData::default()
     }
 }
 
 #[must_use]
 pub fn render_embed_card_html(card: &EmbedCardData) -> String {
+    // Strictly local thumbnail only (never external URLs on page load!)
+    let thumb_html = if card.local_thumbnail_url.starts_with('/') {
+        format!(
+            "<div class=\"bw-embed-thumb\"><img class=\"bw-embed-thumb-img\" src=\"{}\" alt=\"{}\" loading=\"lazy\"></div>",
+            html_esc(&card.local_thumbnail_url),
+            html_esc(&card.title),
+        )
+    } else {
+        String::new()
+    };
+
     match card.provider.as_str() {
-        "youtube" if !card.video_id.is_empty() => format!(
-            "<div class=\"bw-embed-card bw-embed-yt\" data-bw-embed=\"youtube\" data-bw-yt-id=\"{}\">\
-             <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">YouTube</span><span class=\"bw-embed-author\">{}</span></div>\
-             <div class=\"bw-embed-play\">&#9654; Click to load privacy-enhanced YouTube player</div>\
-             <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">Watch on YouTube</a></div>\
-             </div>",
-            html_esc(&card.video_id),
-            html_esc(&card.title),
-            html_esc(&card.canonical_url),
-        ),
-        "vimeo" if !card.video_id.is_empty() => format!(
-            "<div class=\"bw-embed-card bw-embed-vimeo\" data-bw-embed=\"vimeo\" data-bw-vimeo-id=\"{}\">\
-             <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">Vimeo</span><span class=\"bw-embed-author\">{}</span></div>\
-             <div class=\"bw-embed-play\">&#9654; Click to load Vimeo player</div>\
-             <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">Watch on Vimeo</a></div>\
-             </div>",
-            html_esc(&card.video_id),
-            html_esc(&card.title),
-            html_esc(&card.canonical_url),
-        ),
-        "x" => {
+        "youtube" if !card.video_id.is_empty() => {
+            let start_attr = card
+                .start_seconds
+                .filter(|&s| s > 0)
+                .map(|s| format!(" data-bw-start=\"{s}\""))
+                .unwrap_or_default();
+            let author_sub = if !card.author_name.is_empty() && card.author_name != "YouTube" {
+                format!(
+                    "<span class=\"bw-embed-time\">{}</span>",
+                    html_esc(&card.author_name)
+                )
+            } else {
+                String::new()
+            };
+            format!(
+                "<div class=\"bw-embed-card bw-embed-yt bw-embed-video\" data-bw-embed=\"youtube\" data-bw-yt-id=\"{}\"{start_attr} data-bw-embed-host=\"youtube-nocookie.com\" data-bw-embed-kind=\"video\">\
+                 <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">YouTube</span><span class=\"bw-embed-author\">{}</span>{author_sub}</div>\
+                 {thumb_html}\
+                 <div class=\"bw-embed-play\" role=\"button\" tabindex=\"0\">&#9654; Click to load player from youtube-nocookie.com</div>\
+                 <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">Watch on YouTube</a></div>\
+                 </div>",
+                html_esc(&card.video_id),
+                html_esc(&card.title),
+                html_esc(&card.canonical_url),
+            )
+        }
+        "vimeo" if !card.video_id.is_empty() => {
+            let start_attr = card
+                .start_seconds
+                .filter(|&s| s > 0)
+                .map(|s| format!(" data-bw-start=\"{s}\""))
+                .unwrap_or_default();
+            format!(
+                "<div class=\"bw-embed-card bw-embed-vimeo bw-embed-video\" data-bw-embed=\"vimeo\" data-bw-vimeo-id=\"{}\"{start_attr} data-bw-embed-host=\"player.vimeo.com\" data-bw-embed-kind=\"video\">\
+                 <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">Vimeo</span><span class=\"bw-embed-author\">{}</span></div>\
+                 {thumb_html}\
+                 <div class=\"bw-embed-play\" role=\"button\" tabindex=\"0\">&#9654; Click to load player from player.vimeo.com</div>\
+                 <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">Watch on Vimeo</a></div>\
+                 </div>",
+                html_esc(&card.video_id),
+                html_esc(&card.title),
+                html_esc(&card.canonical_url),
+            )
+        }
+        _ if !card.embed_url.is_empty() && !card.embed_host.is_empty() => {
+            let kind = if card.embed_kind.is_empty() {
+                "video"
+            } else {
+                card.embed_kind.as_str()
+            };
+            let kind_class = match kind {
+                "audio" => "bw-embed-audio",
+                "social" => "bw-embed-social",
+                _ => "bw-embed-video",
+            };
+            let badge = capitalize(&card.provider);
+            let play_label = if kind == "social" {
+                format!(
+                    "&#9654; Click to load external embed from {} (may set third-party cookies)",
+                    html_esc(&card.embed_host)
+                )
+            } else {
+                format!(
+                    "&#9654; Click to load player from {}",
+                    html_esc(&card.embed_host)
+                )
+            };
+            format!(
+                "<div class=\"bw-embed-card {kind_class}\" data-bw-embed=\"{}\" data-bw-embed-url=\"{}\" data-bw-embed-host=\"{}\" data-bw-embed-kind=\"{kind}\">\
+                 <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">{badge}</span><span class=\"bw-embed-author\">{}</span></div>\
+                 {thumb_html}\
+                 <div class=\"bw-embed-play\" role=\"button\" tabindex=\"0\">{play_label}</div>\
+                 <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">Open on {badge}</a></div>\
+                 </div>",
+                html_esc(&card.provider),
+                html_esc(&card.embed_url),
+                html_esc(&card.embed_host),
+                html_esc(&card.title),
+                html_esc(&card.canonical_url),
+            )
+        }
+        "x" | "bluesky" | "reddit" | "mastodon" => {
+            let badge = match card.provider.as_str() {
+                "x" => "X",
+                "bluesky" => "Bluesky",
+                "reddit" => "Reddit",
+                _ => "Fediverse",
+            };
+            let extra_cls = if card.provider == "x" {
+                "bw-embed-x bw-embed-social"
+            } else {
+                "bw-embed-social"
+            };
             let author = if card.author_name.is_empty() {
                 html_esc(&card.title)
             } else {
@@ -852,11 +1967,12 @@ pub fn render_embed_card_html(card: &EmbedCardData) -> String {
                 )
             };
             format!(
-                "<div class=\"bw-embed-card bw-embed-x\" data-bw-embed=\"x\">\
-                 <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">X</span><span class=\"bw-embed-author\">{author}</span>{handle_span}{time_span}</div>\
-                 {body_div}{quote_div}\
-                 <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">View post on X</a></div>\
+                "<div class=\"bw-embed-card {extra_cls}\" data-bw-embed=\"{}\">\
+                 <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">{badge}</span><span class=\"bw-embed-author\">{author}</span>{handle_span}{time_span}</div>\
+                 {thumb_html}{body_div}{quote_div}\
+                 <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">View post on {badge}</a></div>\
                  </div>",
+                html_esc(&card.provider),
                 html_esc(&card.canonical_url),
             )
         }
@@ -872,11 +1988,11 @@ pub fn render_embed_card_html(card: &EmbedCardData) -> String {
             format!(
                 "<div class=\"bw-embed-card\" data-bw-embed=\"{}\">\
                  <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">{}</span><span class=\"bw-embed-author\">{}</span></div>\
-                 {desc_div}\
+                 {thumb_html}{desc_div}\
                  <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"{}\" target=\"_blank\">{}</a></div>\
                  </div>",
                 html_esc(&card.provider),
-                html_esc(&card.provider),
+                html_esc(&capitalize(&card.provider)),
                 html_esc(&card.title),
                 html_esc(&card.canonical_url),
                 html_esc(&card.canonical_url),
@@ -893,9 +2009,14 @@ pub async fn transform_rendered_html(pool: &PgPool, html: &str, fetch_metadata: 
         pool,
         html,
         &EmbedOptions {
+            mode: if fetch_metadata {
+                EmbedMode::CachedThumbnails
+            } else {
+                EmbedMode::Offline
+            },
             fetch_metadata,
             x_fallback_enabled: fetch_metadata,
-            x_fallback_base_url: None,
+            ..EmbedOptions::default()
         },
     )
     .await
@@ -1024,32 +2145,53 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_youtube_vimeo_and_x_urls() {
+    fn extracts_youtube_vimeo_twitch_streamable_peertube_audio_and_social_urls() {
         assert_eq!(
             extract_youtube_id("https://youtu.be/dQw4w9WgXcQ?t=42"),
             Some("dQw4w9WgXcQ".to_string())
+        );
+        assert_eq!(
+            extract_timestamp_seconds("https://youtu.be/dQw4w9WgXcQ?t=1m30s"),
+            Some(90)
         );
         assert_eq!(
             extract_youtube_id("https://www.youtube.com/shorts/abcDEF12345"),
             Some("abcDEF12345".to_string())
         );
         assert_eq!(
-            extract_vimeo_id("https://vimeo.com/123456789"),
+            extract_vimeo_id("https://vimeo.com/123456789#t=45s"),
             Some("123456789".to_string())
         );
+        assert!(extract_twitch_embed("https://clips.twitch.tv/CoolClipSlug123").is_some());
+        assert!(extract_twitch_embed("https://www.twitch.tv/videos/1234567890").is_some());
         assert_eq!(
-            extract_vimeo_id("https://player.vimeo.com/video/987654321"),
-            Some("987654321".to_string())
+            extract_streamable_id("https://streamable.com/abc123"),
+            Some("abc123".to_string())
         );
+        assert!(extract_peertube("https://peertube.example.org/w/a1b2c3d4e5f6g7h8").is_some());
         assert_eq!(
-            extract_x_status("https://x.com/rustlang/status/1899123456789012345?s=20"),
-            Some(("rustlang".to_string(), "1899123456789012345".to_string()))
+            extract_dailymotion_id("https://dai.ly/x8abcde"),
+            Some("x8abcde".to_string())
         );
-        assert_eq!(
-            extract_x_status("https://mobile.twitter.com/alice_dev/statuses/1234567890"),
-            Some(("alice_dev".to_string(), "1234567890".to_string()))
+        assert!(
+            extract_spotify_embed("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT")
+                .is_some()
         );
-        assert_eq!(extract_x_status("https://x.com/home"), None);
+        assert!(extract_soundcloud_url("https://soundcloud.com/artist/track-name").is_some());
+        assert!(extract_bandcamp_url("https://artist.bandcamp.com/album/demo").is_some());
+        assert!(
+            extract_bluesky_post("https://bsky.app/profile/alice.bsky.social/post/3kabc123")
+                .is_some()
+        );
+        assert!(
+            extract_reddit_post("https://www.reddit.com/r/rust/comments/abc123/hello_world/")
+                .is_some()
+        );
+        assert!(extract_mastodon_post("https://mastodon.social/@alice/112233445566").is_some());
+        assert!(extract_tracking_social("https://www.instagram.com/p/Cx123456789/").is_some());
+        assert!(
+            extract_x_status("https://x.com/rustlang/status/1899123456789012345?s=20").is_some()
+        );
     }
 
     #[test]
@@ -1081,26 +2223,31 @@ mod tests {
     }
 
     #[test]
-    fn sanitized_youtube_card_preserves_safe_id_and_rejects_bad_id() {
+    fn sanitized_youtube_card_uses_watch_url_preserves_start_and_has_zero_iframes() {
         let good = EmbedCardData {
-            canonical_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ".to_string(),
+            canonical_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s".to_string(),
             provider: "youtube".to_string(),
             title: "Demo Video".to_string(),
-            description: String::new(),
             status: "ok".to_string(),
-            author_name: "YouTube".to_string(),
-            author_handle: String::new(),
-            created_label: String::new(),
-            quote_text: String::new(),
+            author_name: "Demo Channel".to_string(),
             video_id: "dQw4w9WgXcQ".to_string(),
+            start_seconds: Some(90),
+            embed_host: "youtube-nocookie.com".to_string(),
+            embed_kind: "video".to_string(),
+            local_thumbnail_url: "/media/embeds/abcdef0123456789".to_string(),
+            ..EmbedCardData::default()
         };
         let rendered = sanitize_html(&render_embed_card_html(&good));
         assert!(rendered.contains("data-bw-yt-id=\"dQw4w9WgXcQ\""));
+        assert!(rendered.contains("data-bw-start=\"90\""));
+        assert!(rendered.contains("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+        assert!(!rendered.contains("youtube-nocookie.com/embed/"));
+        assert!(rendered.contains("/media/embeds/abcdef0123456789"));
         assert!(!rendered.contains("<iframe"));
 
-        let hostile =
-            "<div class=\"bw-embed-card bw-embed-yt\" data-bw-yt-id=\"../../evil?x=1\"></div>";
+        let hostile = "<div class=\"bw-embed-card bw-embed-yt\" data-bw-yt-id=\"../../evil?x=1\" data-bw-embed-url=\"javascript:alert(1)\"></div>";
         let cleaned = sanitize_html(hostile);
         assert!(!cleaned.contains("data-bw-yt-id="));
+        assert!(!cleaned.contains("data-bw-embed-url="));
     }
 }

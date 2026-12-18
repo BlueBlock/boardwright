@@ -70,6 +70,29 @@ fn preprocess_markdown_compat_tags(input: &str, ctx: &RenderContext<'_>) -> (Str
                         let base = ctx.base_path.trim_end_matches('/');
                         if att.is_image {
                             let _ = write!(out, "![{}]({base}/attachments/{id})", att.filename);
+                        } else if att.is_video {
+                            let mut esc_name = String::new();
+                            push_html_escaped(&att.filename, &mut esc_name);
+                            let poster_attr = if att.has_thumbnail {
+                                format!(" poster=\"{base}/attachments/{id}?thumb=1\"")
+                            } else {
+                                String::new()
+                            };
+                            let html = format!(
+                                "<figure class=\"bw-inline-attach bw-inline-video\"><video controls playsinline preload=\"metadata\"{poster_attr} src=\"{base}/attachments/{id}\"></video><figcaption><a class=\"bw-attach-link\" href=\"{base}/attachments/{id}\">{esc_name}</a></figcaption></figure>"
+                            );
+                            let idx = spoilers.len();
+                            spoilers.push(html);
+                            let _ = write!(out, "\n\nBWSPOILERPLACEHOLDER{idx}END\n\n");
+                        } else if att.is_audio {
+                            let mut esc_name = String::new();
+                            push_html_escaped(&att.filename, &mut esc_name);
+                            let html = format!(
+                                "<figure class=\"bw-inline-attach bw-inline-audio\"><audio controls preload=\"metadata\" src=\"{base}/attachments/{id}\"></audio><figcaption><a class=\"bw-attach-link\" href=\"{base}/attachments/{id}\">{esc_name}</a></figcaption></figure>"
+                            );
+                            let idx = spoilers.len();
+                            spoilers.push(html);
+                            let _ = write!(out, "\n\nBWSPOILERPLACEHOLDER{idx}END\n\n");
                         } else {
                             let _ = write!(out, "[{}]({base}/attachments/{id})", att.filename);
                         }

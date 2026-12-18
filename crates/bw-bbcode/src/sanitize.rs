@@ -9,6 +9,7 @@ pub fn sanitize_html(raw_html: &str) -> String {
     let tags: HashSet<&'static str> = [
         "a",
         "abbr",
+        "audio",
         "b",
         "blockquote",
         "br",
@@ -34,6 +35,7 @@ pub fn sanitize_html(raw_html: &str) -> String {
         "p",
         "pre",
         "s",
+        "source",
         "span",
         "strong",
         "sub",
@@ -47,6 +49,7 @@ pub fn sanitize_html(raw_html: &str) -> String {
         "tr",
         "u",
         "ul",
+        "video",
     ]
     .into_iter()
     .collect();
@@ -65,14 +68,31 @@ pub fn sanitize_html(raw_html: &str) -> String {
         "div",
         [
             "dir",
+            "role",
+            "tabindex",
             "data-lang",
             "data-bw-embed",
             "data-bw-yt-id",
             "data-bw-vimeo-id",
+            "data-bw-start",
+            "data-bw-embed-url",
+            "data-bw-embed-host",
+            "data-bw-embed-kind",
         ]
         .into_iter()
         .collect(),
     );
+    tag_attrs.insert(
+        "video",
+        ["controls", "playsinline", "preload", "poster", "src"]
+            .into_iter()
+            .collect(),
+    );
+    tag_attrs.insert(
+        "audio",
+        ["controls", "preload", "src"].into_iter().collect(),
+    );
+    tag_attrs.insert("source", ["src", "type"].into_iter().collect());
     tag_attrs.insert("figure", ["data-bw-lightbox"].into_iter().collect());
     tag_attrs.insert(
         "img",
@@ -120,19 +140,27 @@ pub fn sanitize_html(raw_html: &str) -> String {
                 "bw-embed-yt",
                 "bw-embed-vimeo",
                 "bw-embed-x",
+                "bw-embed-video",
+                "bw-embed-audio",
+                "bw-embed-social",
                 "bw-embed-header",
                 "bw-embed-meta",
                 "bw-embed-body",
                 "bw-embed-quote",
                 "bw-embed-footer",
                 "bw-embed-play",
+                "bw-embed-thumb",
+                "bw-embed-host-note",
             ],
         )
         .add_allowed_classes("pre", &["bw-pre", "bw-code"])
         .add_allowed_classes("table", &["bw-table"])
         .add_allowed_classes("details", &["bw-spoiler"])
-        .add_allowed_classes("figure", &["bw-inline-attach"])
-        .add_allowed_classes("img", &["bw-smiley"])
+        .add_allowed_classes(
+            "figure",
+            &["bw-inline-attach", "bw-inline-video", "bw-inline-audio"],
+        )
+        .add_allowed_classes("img", &["bw-smiley", "bw-embed-thumb-img"])
         .add_allowed_classes(
             "a",
             &[
@@ -156,7 +184,50 @@ pub fn sanitize_html(raw_html: &str) -> String {
             if attribute == "style" {
                 return filter_safe_style(element, value).map(Cow::Owned);
             }
-            if (attribute == "href" || attribute == "src") && value.starts_with("//") {
+            if (attribute == "href" || attribute == "src" || attribute == "poster")
+                && value.starts_with("//")
+            {
+                return None;
+            }
+            // Strict privacy guarantee (`BP-052`): inline <video>/<audio>/<source> MUST only load
+            // local Boardwright paths (`/attachments/...`), never third-party URLs on page load.
+            if matches!(element, "video" | "audio" | "source")
+                && matches!(attribute, "src" | "poster")
+                && !value.starts_with('/')
+            {
+                return None;
+            }
+            if matches!(element, "video" | "audio")
+                && attribute == "preload"
+                && !matches!(value, "none" | "metadata")
+            {
+                return Some(Cow::Borrowed("metadata"));
+            }
+            if attribute == "role" && value != "button" {
+                return None;
+            }
+            if attribute == "tabindex" && value != "0" {
+                return None;
+            }
+            if attribute == "data-bw-start"
+                && !((1..=8).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit()))
+            {
+                return None;
+            }
+            if attribute == "data-bw-embed-kind"
+                && !matches!(value, "video" | "audio" | "social" | "card")
+            {
+                return None;
+            }
+            if attribute == "data-bw-embed-url" && !is_safe_embed_iframe_url(value) {
+                return None;
+            }
+            if attribute == "data-bw-embed-host"
+                && !((3..=128).contains(&value.len())
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':')))
+            {
                 return None;
             }
             if attribute == "data-bw-yt-id"
@@ -259,4 +330,47 @@ pub(crate) fn is_safe_list_style(val: &str) -> bool {
             | "circle"
             | "square"
     )
+}
+
+fn is_safe_embed_iframe_url(val: &str) -> bool {
+    let trimmed = val.trim();
+    if !trimmed.starts_with("https://")
+        || trimmed.len() > 512
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+    {
+        return false;
+    }
+    let after_scheme = &trimmed["https://".len()..];
+    let host = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host.is_empty() || host.contains('@') || host == "localhost" || host.starts_with("127.") {
+        return false;
+    }
+    // Allowlisted media/audio/opt-in social embed hosts plus PeerTube `/videos/embed/` paths.
+    let known_host = matches!(
+        host.as_str(),
+        "www.youtube-nocookie.com"
+            | "player.vimeo.com"
+            | "player.twitch.tv"
+            | "clips.twitch.tv"
+            | "streamable.com"
+            | "odysee.com"
+            | "rumble.com"
+            | "geo.dailymotion.com"
+            | "www.dailymotion.com"
+            | "w.soundcloud.com"
+            | "open.spotify.com"
+            | "bandcamp.com"
+            | "www.instagram.com"
+            | "www.tiktok.com"
+            | "www.facebook.com"
+            | "www.threads.net"
+    );
+    let peertube_embed = after_scheme.contains("/videos/embed/");
+    known_host || peertube_embed
 }

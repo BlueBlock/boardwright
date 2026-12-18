@@ -282,6 +282,7 @@ pub async fn topic_posts_after_get(
                             "mime_type": a.mime_type,
                             "size_label": human_size(a.size_bytes),
                             "url": state.urls.url_for(&format!("/attachments/{}/{}", a.id, slugify(&a.filename))),
+                            "poster_url": a.thumbnail_key.as_ref().map(|_| state.urls.url_for(&format!("/attachments/{}?thumb=1", a.id))),
                             "is_image": crate::composer_handlers::is_safe_raster_mime(&a.mime_type),
                             "is_audio": crate::composer_handlers::is_safe_audio_mime(&a.mime_type),
                             "is_video": crate::composer_handlers::is_safe_video_mime(&a.mime_type),

@@ -79,6 +79,23 @@ pub async fn external_image_get(
         .filter(|m| is_safe_raster_mime(m))
         .ok_or_else(|| WebError::NotFound("Unsupported cached media type".to_string()))?;
 
+    let _ = ExternalImageCacheRepo::touch_accessed(&state.pool, &clean_hash).await;
+
+    if let Ok(Some(presigned)) = state
+        .blob_store
+        .presign_get(&blob_key, Duration::from_secs(300), None)
+        .await
+    {
+        return Ok((
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, presigned),
+                (header::CACHE_CONTROL, "private, no-store".to_string()),
+            ],
+        )
+            .into_response());
+    }
+
     let Some(bytes) = state
         .blob_store
         .get(&blob_key)
@@ -89,8 +106,6 @@ pub async fn external_image_get(
             "External image blob missing".to_string(),
         ));
     };
-
-    let _ = ExternalImageCacheRepo::touch_accessed(&state.pool, &clean_hash).await;
 
     let mut headers = HeaderMap::new();
     if let Ok(hv) = HeaderValue::from_str(content_type) {
@@ -114,6 +129,97 @@ pub async fn external_image_get(
         headers.insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+    }
+
+    Ok((StatusCode::OK, headers, bytes).into_response())
+}
+
+/// Serves locally cached Embeds v3 thumbnails from `BlobStore` (`BP-053`).
+/// Never allowlisted for Private Forum Mode guests.
+pub async fn embed_thumbnail_get(
+    State(state): State<AppState>,
+    Path(url_hash_hex): Path<String>,
+) -> Result<Response, WebError> {
+    let clean_hex = url_hash_hex.trim().to_ascii_lowercase();
+    if clean_hex.len() != 64 || !clean_hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(WebError::NotFound("Embed thumbnail not found".to_string()));
+    }
+    let raw_hash =
+        hex::decode(&clean_hex).map_err(|_| WebError::NotFound("Invalid hash".to_string()))?;
+
+    let row: Option<(Option<String>, String)> = sqlx::query_as(
+        "SELECT thumbnail_key, thumbnail_content_type
+         FROM plg_embeds_cache
+         WHERE url_hash = $1 AND status = 'ok' AND thumbnail_key IS NOT NULL",
+    )
+    .bind(&raw_hash)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+
+    let Some((Some(blob_key), raw_ct)) = row else {
+        return Err(WebError::NotFound("Embed thumbnail not found".to_string()));
+    };
+    let content_type = if is_safe_raster_mime(&raw_ct) {
+        raw_ct
+    } else {
+        "image/jpeg".to_string()
+    };
+
+    let _ = sqlx::query("UPDATE plg_embeds_cache SET last_accessed_at = NOW() WHERE url_hash = $1")
+        .bind(&raw_hash)
+        .execute(&state.pool)
+        .await;
+
+    if let Ok(Some(presigned)) = state
+        .blob_store
+        .presign_get(&blob_key, Duration::from_secs(300), None)
+        .await
+    {
+        return Ok((
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, presigned),
+                (header::CACHE_CONTROL, "private, no-store".to_string()),
+            ],
+        )
+            .into_response());
+    }
+
+    let Some(bytes) = state
+        .blob_store
+        .get(&blob_key)
+        .await
+        .map_err(|_| WebError::NotFound("Embed thumbnail blob missing".to_string()))?
+    else {
+        return Err(WebError::NotFound(
+            "Embed thumbnail blob missing".to_string(),
+        ));
+    };
+
+    let mut headers = HeaderMap::new();
+    if let Ok(hv) = HeaderValue::from_str(&content_type) {
+        headers.insert(header::CONTENT_TYPE, hv);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    if !state.allow_guest_access.load(Ordering::Relaxed) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+    } else {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=86400"),
         );
     }
 

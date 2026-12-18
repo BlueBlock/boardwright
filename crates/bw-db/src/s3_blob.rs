@@ -250,6 +250,10 @@ impl BlobStore for S3BlobStore {
     }
 
     async fn exists(&self, key: &str) -> Result<bool, BlobError> {
+        Ok(self.size(key).await?.is_some())
+    }
+
+    async fn size(&self, key: &str) -> Result<Option<u64>, BlobError> {
         validate_storage_key(key)?;
         let (url, amz_date, payload_hash, auth) = self.sign_request("HEAD", key, &[])?;
         let resp = self
@@ -262,9 +266,71 @@ impl BlobStore for S3BlobStore {
             .await
             .map_err(|e| BlobError::Io(e.to_string()))?;
         if resp.status() == StatusCode::NOT_FOUND {
-            return Ok(false);
+            return Ok(None);
         }
-        Ok(resp.status().is_success())
+        if !resp.status().is_success() {
+            return Ok(None);
+        }
+        let len = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        Ok(Some(len))
+    }
+
+    async fn get_range(
+        &self,
+        key: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Option<(Bytes, u64)>, BlobError> {
+        validate_storage_key(key)?;
+        let (url, amz_date, payload_hash, auth) = self.sign_request("GET", key, &[])?;
+        let range_val = format!("bytes={start}-{end_inclusive}");
+        let resp = self
+            .client
+            .get(url)
+            .header("x-amz-date", amz_date)
+            .header("x-amz-content-sha256", payload_hash)
+            .header("authorization", auth)
+            .header(reqwest::header::RANGE, range_val)
+            .send()
+            .await
+            .map_err(|e| BlobError::Io(e.to_string()))?;
+        if resp.status() == StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            return Err(BlobError::Io(format!(
+                "S3 ranged GET failed: HTTP {}",
+                resp.status()
+            )));
+        }
+        let total = resp
+            .headers()
+            .get(reqwest::header::CONTENT_RANGE)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.rsplit('/').next())
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| {
+                resp.headers()
+                    .get(reqwest::header::CONTENT_LENGTH)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.parse::<u64>().ok())
+            })
+            .unwrap_or(0);
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| BlobError::Io(e.to_string()))?;
+        let final_total = if total == 0 {
+            bytes.len() as u64
+        } else {
+            total
+        };
+        Ok(Some((bytes, final_total)))
     }
 
     async fn presign_get(

@@ -8,11 +8,14 @@ use chrono::{DateTime, Utc};
 use crate::parser::Node;
 use crate::sanitize::{is_safe_color, is_safe_font_family, is_safe_font_size, is_safe_list_style};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AttachmentRef {
     pub id: i64,
     pub filename: String,
     pub is_image: bool,
+    pub is_video: bool,
+    pub is_audio: bool,
+    pub mime_type: String,
     pub has_thumbnail: bool,
 }
 
@@ -331,6 +334,8 @@ fn render_element(
         }
         "member" => render_member(default_attr, children, ctx, out, inside_link),
         "youtube" => render_youtube(default_attr, children, out),
+        "vimeo" => render_vimeo(default_attr, children, out),
+        "media" => render_media_tag(default_attr, children, out),
         "video" => render_media_link("Video", default_attr, children, out),
         "pdf" => render_media_link("PDF", default_attr, children, out),
         "abbr" | "acronym" => {
@@ -440,17 +445,40 @@ fn render_youtube(default_attr: Option<&str>, children: &[Node], out: &mut Strin
         .unwrap_or(inner_trimmed);
 
     if let Some(video_id) = extract_youtube_id(source) {
-        let canonical = format!("https://www.youtube.com/watch?v={video_id}");
+        let start = extract_timestamp_seconds(source);
+        let canonical = match start {
+            Some(s) if s > 0 => format!("https://www.youtube.com/watch?v={video_id}&t={s}s"),
+            _ => format!("https://www.youtube.com/watch?v={video_id}"),
+        };
         let label = if default_attr.is_some() && !inner_trimmed.is_empty() {
             inner_trimmed
         } else {
-            canonical.as_str()
+            "YouTube Video"
         };
-        out.push_str("<div class=\"bw-embed-card\" data-bw-embed=\"youtube\"><a class=\"bw-embed-link\" href=\"");
-        push_html_escaped(&canonical, out);
-        out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer ugc\">YouTube: ");
+        out.push_str(
+            "<div class=\"bw-embed-card bw-embed-yt bw-embed-video\" data-bw-embed=\"youtube\" data-bw-yt-id=\"",
+        );
+        push_html_escaped(&video_id, out);
+        out.push('"');
+        if let Some(s) = start
+            && s > 0
+        {
+            let _ = write!(out, " data-bw-start=\"{s}\"");
+        }
+        out.push_str(
+            " data-bw-embed-host=\"youtube-nocookie.com\" data-bw-embed-kind=\"video\">\
+             <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">YouTube</span><span class=\"bw-embed-author\">",
+        );
         push_html_escaped(label, out);
-        out.push_str("</a></div>");
+        out.push_str(
+            "</span></div>\
+             <div class=\"bw-embed-play\" role=\"button\" tabindex=\"0\">&#9654; Click to load player from youtube-nocookie.com</div>\
+             <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"",
+        );
+        push_html_escaped(&canonical, out);
+        out.push_str(
+            "\" target=\"_blank\" rel=\"noopener noreferrer ugc\">Watch on YouTube</a></div></div>",
+        );
     } else if let Some(safe_url) = sanitize_href(source)
         && (safe_url.starts_with("https://") || safe_url.starts_with("http://"))
     {
@@ -466,6 +494,195 @@ fn render_youtube(default_attr: Option<&str>, children: &[Node], out: &mut Strin
         out.push_str("]</a>");
     } else {
         push_html_escaped(source, out);
+    }
+}
+
+fn render_vimeo(default_attr: Option<&str>, children: &[Node], out: &mut String) {
+    let inner = collect_raw_text(children);
+    let inner_trimmed = inner.trim();
+    let source = default_attr
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(inner_trimmed);
+
+    if let Some(vimeo_id) = extract_vimeo_id(source) {
+        let start = extract_timestamp_seconds(source);
+        let canonical = match start {
+            Some(s) if s > 0 => format!("https://vimeo.com/{vimeo_id}#t={s}s"),
+            _ => format!("https://vimeo.com/{vimeo_id}"),
+        };
+        let label = if default_attr.is_some() && !inner_trimmed.is_empty() {
+            inner_trimmed
+        } else {
+            "Vimeo Video"
+        };
+        out.push_str(
+            "<div class=\"bw-embed-card bw-embed-vimeo bw-embed-video\" data-bw-embed=\"vimeo\" data-bw-vimeo-id=\"",
+        );
+        push_html_escaped(&vimeo_id, out);
+        out.push('"');
+        if let Some(s) = start
+            && s > 0
+        {
+            let _ = write!(out, " data-bw-start=\"{s}\"");
+        }
+        out.push_str(
+            " data-bw-embed-host=\"player.vimeo.com\" data-bw-embed-kind=\"video\">\
+             <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">Vimeo</span><span class=\"bw-embed-author\">",
+        );
+        push_html_escaped(label, out);
+        out.push_str(
+            "</span></div>\
+             <div class=\"bw-embed-play\" role=\"button\" tabindex=\"0\">&#9654; Click to load player from player.vimeo.com</div>\
+             <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"",
+        );
+        push_html_escaped(&canonical, out);
+        out.push_str(
+            "\" target=\"_blank\" rel=\"noopener noreferrer ugc\">Watch on Vimeo</a></div></div>",
+        );
+    } else {
+        render_media_link("Vimeo", default_attr, children, out);
+    }
+}
+
+fn render_media_tag(default_attr: Option<&str>, children: &[Node], out: &mut String) {
+    let inner = collect_raw_text(children);
+    let inner_trimmed = inner.trim();
+    let provider_hint = default_attr
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if provider_hint == "youtube"
+        || provider_hint == "yt"
+        || extract_youtube_id(inner_trimmed).is_some()
+    {
+        render_youtube(None, children, out);
+        return;
+    }
+    if provider_hint == "vimeo" || extract_vimeo_id(inner_trimmed).is_some() {
+        render_vimeo(None, children, out);
+        return;
+    }
+    if provider_hint == "streamable"
+        && (4..=16).contains(&inner_trimmed.len())
+        && inner_trimmed.bytes().all(|b| b.is_ascii_alphanumeric())
+    {
+        let canonical = format!("https://streamable.com/{inner_trimmed}");
+        let embed_url = format!("https://streamable.com/e/{inner_trimmed}");
+        out.push_str(
+            "<div class=\"bw-embed-card bw-embed-video\" data-bw-embed=\"streamable\" data-bw-embed-url=\"",
+        );
+        push_html_escaped(&embed_url, out);
+        out.push_str(
+            "\" data-bw-embed-host=\"streamable.com\" data-bw-embed-kind=\"video\">\
+             <div class=\"bw-embed-header\"><span class=\"bw-embed-badge\">Streamable</span><span class=\"bw-embed-author\">Streamable Video</span></div>\
+             <div class=\"bw-embed-play\" role=\"button\" tabindex=\"0\">&#9654; Click to load player from streamable.com</div>\
+             <div class=\"bw-embed-footer\"><a class=\"bw-embed-link\" href=\"",
+        );
+        push_html_escaped(&canonical, out);
+        out.push_str(
+            "\" target=\"_blank\" rel=\"noopener noreferrer ugc\">Watch on Streamable</a></div></div>",
+        );
+        return;
+    }
+    if let Some(safe_url) = sanitize_href(inner_trimmed)
+        && (safe_url.starts_with("https://") || safe_url.starts_with("http://"))
+    {
+        let label = if provider_hint.is_empty() {
+            "Media".to_string()
+        } else {
+            provider_hint
+        };
+        out.push_str("<p><a class=\"bw-embed-link\" href=\"");
+        push_html_escaped(&safe_url, out);
+        out.push_str("\" target=\"_blank\" rel=\"noopener noreferrer ugc\">");
+        push_html_escaped(&safe_url, out);
+        let _ = write!(out, "</a></p><!-- bw-media:{label} -->");
+    } else {
+        push_html_escaped(inner_trimmed, out);
+    }
+}
+
+fn extract_vimeo_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if (4..=16).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(trimmed.to_string());
+    }
+    let without_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .unwrap_or(trimmed);
+    let without_www = without_scheme
+        .strip_prefix("www.")
+        .unwrap_or(without_scheme);
+    let rest = without_www
+        .strip_prefix("vimeo.com/")
+        .or_else(|| without_www.strip_prefix("player.vimeo.com/video/"))?;
+    let rest = rest.strip_prefix("video/").unwrap_or(rest);
+    let id = rest.split(['?', '&', '/', '#']).next().unwrap_or("");
+    if (4..=16).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit()) {
+        Some(id.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn extract_timestamp_seconds(raw: &str) -> Option<u32> {
+    let query_or_frag = raw
+        .split_once('?')
+        .map(|(_, q)| q)
+        .or_else(|| raw.split_once('#').map(|(_, f)| f))?;
+    for part in query_or_frag.split(['&', '#']) {
+        if let Some(val) = part
+            .strip_prefix("t=")
+            .or_else(|| part.strip_prefix("start="))
+            && let Some(secs) = parse_hms_duration(val)
+        {
+            return Some(secs);
+        }
+    }
+    None
+}
+
+fn parse_hms_duration(raw: &str) -> Option<u32> {
+    let s = raw.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(n) = s.parse::<u32>() {
+        return Some(n);
+    }
+    let mut total: u32 = 0;
+    let mut cur: u32 = 0;
+    let mut any_unit = false;
+    for ch in s.chars() {
+        if let Some(d) = ch.to_digit(10) {
+            cur = cur.saturating_mul(10).saturating_add(d);
+        } else {
+            match ch {
+                'h' => {
+                    total = total.saturating_add(cur.saturating_mul(3600));
+                    cur = 0;
+                    any_unit = true;
+                }
+                'm' => {
+                    total = total.saturating_add(cur.saturating_mul(60));
+                    cur = 0;
+                    any_unit = true;
+                }
+                's' => {
+                    total = total.saturating_add(cur);
+                    cur = 0;
+                    any_unit = true;
+                }
+                _ => return None,
+            }
+        }
+    }
+    if any_unit {
+        Some(total.saturating_add(cur))
+    } else {
+        None
     }
 }
 
@@ -632,6 +849,28 @@ fn render_attach(
         out.push_str("\" alt=\"");
         push_html_escaped(&att.filename, out);
         out.push_str("\" loading=\"lazy\"></figure>");
+    } else if att.is_video && attach_type != "file" {
+        out.push_str("<figure class=\"bw-inline-attach bw-inline-video\"><video controls playsinline preload=\"metadata\"");
+        if att.has_thumbnail {
+            out.push_str(" poster=\"");
+            push_html_escaped(&format!("{base}/attachments/{attach_id}?thumb=1"), out);
+            out.push('"');
+        }
+        out.push_str(" src=\"");
+        push_html_escaped(&format!("{base}/attachments/{attach_id}"), out);
+        out.push_str("\"></video><figcaption><a class=\"bw-attach-link\" href=\"");
+        push_html_escaped(&format!("{base}/attachments/{attach_id}"), out);
+        out.push_str("\">");
+        push_html_escaped(&att.filename, out);
+        out.push_str("</a></figcaption></figure>");
+    } else if att.is_audio && attach_type != "file" {
+        out.push_str("<figure class=\"bw-inline-attach bw-inline-audio\"><audio controls preload=\"metadata\" src=\"");
+        push_html_escaped(&format!("{base}/attachments/{attach_id}"), out);
+        out.push_str("\"></audio><figcaption><a class=\"bw-attach-link\" href=\"");
+        push_html_escaped(&format!("{base}/attachments/{attach_id}"), out);
+        out.push_str("\">");
+        push_html_escaped(&att.filename, out);
+        out.push_str("</a></figcaption></figure>");
     } else {
         out.push_str("<div class=\"bw-attach-card\"><a class=\"bw-attach-link\" href=\"");
         push_html_escaped(&format!("{base}/attachments/{attach_id}"), out);

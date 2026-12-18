@@ -121,6 +121,20 @@ impl MediaRepo {
         Ok(rec)
     }
 
+    /// Sets `thumbnail_key` on an attachment (e.g. client-captured video frame poster).
+    pub async fn set_attachment_thumbnail_key(
+        pool: &PgPool,
+        attachment_id: AttachmentId,
+        thumbnail_key: &str,
+    ) -> Result<(), DbError> {
+        sqlx::query("UPDATE attachments SET thumbnail_key = $2 WHERE id = $1")
+            .bind(attachment_id.0)
+            .bind(thumbnail_key)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
     /// Binds owned unattached draft attachments to `post_id` (prevents cross-user draft IDOR).
     pub async fn attach_drafts_to_post(
         pool: &PgPool,

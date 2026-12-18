@@ -47,7 +47,16 @@ fn walk_nodes(nodes: &[Node], seen: &mut HashSet<String>, ordered: &mut Vec<Stri
             Node::Element { name, children, .. } => {
                 if matches!(
                     name.as_str(),
-                    "quote" | "url" | "iurl" | "email" | "img" | "youtube" | "video" | "pdf"
+                    "quote"
+                        | "url"
+                        | "iurl"
+                        | "email"
+                        | "img"
+                        | "youtube"
+                        | "vimeo"
+                        | "media"
+                        | "video"
+                        | "pdf"
                 ) {
                     continue;
                 }

@@ -69,7 +69,7 @@
             </button>
             {% elif a.is_video and a.can_view_inline -%}
             <figure class="bw-attach-media">
-              <video controls preload="metadata" src="{{ a.url }}"></video>
+              <video controls playsinline preload="metadata"{% if a.poster_url %} poster="{{ a.poster_url }}"{% endif %} src="{{ a.url }}"></video>
               <figcaption>
                 <a href="{{ a.url }}">{{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})</a>
               </figcaption>

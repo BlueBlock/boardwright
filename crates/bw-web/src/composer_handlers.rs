@@ -118,6 +118,11 @@ pub struct DraftQuery {
     topic_id: Option<i64>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AttachmentDownloadQuery {
+    pub thumb: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct UploadedAttachmentJson {
     pub id: i64,
@@ -127,6 +132,9 @@ pub struct UploadedAttachmentJson {
     pub size_label: String,
     pub url: String,
     pub is_image: bool,
+    pub is_video: bool,
+    pub is_audio: bool,
+    pub poster_url: Option<String>,
 }
 
 pub async fn new_topic_get(
@@ -1229,6 +1237,9 @@ async fn render_html_with_site_context(
                     id: a.id,
                     filename: a.filename.clone(),
                     is_image: is_safe_raster_mime(&a.mime_type),
+                    is_video: is_safe_video_mime(&a.mime_type),
+                    is_audio: is_safe_audio_mime(&a.mime_type),
+                    mime_type: a.mime_type.clone(),
                     has_thumbnail: a.thumbnail_key.is_some(),
                 },
             )
@@ -1274,13 +1285,21 @@ async fn finalize_post_html(
 }
 
 pub(crate) async fn load_embed_options(state: &AppState) -> bw_plugins::embeds::EmbedOptions {
+    let settings = bw_db::settings::SettingsRepo::load_all(&state.pool)
+        .await
+        .ok();
+    let mode_raw = settings
+        .as_ref()
+        .map(|s| s.embeds_mode.as_str())
+        .unwrap_or("cached_thumbnails");
+    let mode = bw_plugins::embeds::EmbedMode::from_setting(mode_raw);
     let fetch_meta =
         bw_db::settings::SettingsRepo::get_raw(&state.pool, "plugin.embeds.fetch_metadata")
             .await
             .ok()
             .flatten()
             .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+            .unwrap_or(mode != bw_plugins::embeds::EmbedMode::Offline);
     let x_fallback =
         bw_db::settings::SettingsRepo::get_raw(&state.pool, "plugin.embeds.x_fallback_enabled")
             .await
@@ -1288,10 +1307,28 @@ pub(crate) async fn load_embed_options(state: &AppState) -> bw_plugins::embeds::
             .flatten()
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+    let enabled_providers = settings
+        .as_ref()
+        .map(|s| {
+            s.embeds_allowed_providers
+                .split([',', ' ', ';'])
+                .map(|p| p.trim().to_ascii_lowercase())
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    let allow_social_iframes = settings
+        .as_ref()
+        .is_some_and(|s| s.embeds_allow_social_iframes);
     bw_plugins::embeds::EmbedOptions {
+        mode,
         fetch_metadata: fetch_meta,
         x_fallback_enabled: x_fallback,
         x_fallback_base_url: None,
+        enabled_providers,
+        allow_social_iframes,
+        base_path: state.urls.base_path.clone(),
+        blob_store: Some(state.blob_store.clone()),
     }
 }
 
@@ -1375,12 +1412,13 @@ pub async fn attachment_upload_post(
     }
 
     let mut uploaded: Option<(String, bytes::Bytes)> = None;
+    let mut poster_bytes: Option<bytes::Bytes> = None;
     while let Some(field) = multipart
         .next_field()
         .await
         .map_err(|e| WebError::BadRequest(e.to_string()))?
     {
-        if field.name() == Some("file") {
+        if field.name() == Some("file") && uploaded.is_none() {
             let filename = field
                 .file_name()
                 .map_or_else(|| "upload.bin".to_string(), sanitize_filename);
@@ -1392,7 +1430,19 @@ pub async fn attachment_upload_post(
                 return Err(WebError::BadRequest("Empty attachment upload".to_string()));
             }
             uploaded = Some((filename, bytes));
-            break;
+        } else if field.name() == Some("poster") && poster_bytes.is_none() {
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| WebError::BadRequest(e.to_string()))?;
+            if !bytes.is_empty() {
+                if bytes.len() > 256 * 1024 {
+                    return Err(WebError::BadRequest(
+                        "Video poster image exceeds 256 KB limit.".to_string(),
+                    ));
+                }
+                poster_bytes = Some(bytes);
+            }
         }
     }
 
@@ -1477,12 +1527,44 @@ pub async fn attachment_upload_post(
         .await
         .map_err(|e| WebError::Internal(e.to_string()))?;
 
+    // Optional client-captured raw video frame poster (`BP-052`, zero FFmpeg):
+    // validate raster magic bytes, strip EXIF, enforce <= 256 KB, store under thumbnail_key.
+    let mut poster_url: Option<String> = None;
+    if is_safe_video_mime(&rec.mime_type)
+        && let Some(raw_poster) = poster_bytes
+    {
+        let poster_mime = detect_mime_from_magic("poster.jpg", &raw_poster);
+        if is_safe_raster_mime(&poster_mime) {
+            let clean_poster = bytes::Bytes::from(strip_image_metadata(&poster_mime, &raw_poster));
+            if clean_poster.len() <= 256 * 1024 {
+                let mut psha = Sha256::new();
+                psha.update(&clean_poster);
+                let phex = hex::encode(psha.finalize());
+                let tkey = bw_core::blob::thumbnail_storage_key(AttachmentId(rec.id), &phex);
+                state
+                    .blob_store
+                    .put(&tkey, clean_poster)
+                    .await
+                    .map_err(|e| WebError::Internal(e.to_string()))?;
+                MediaRepo::set_attachment_thumbnail_key(&state.pool, AttachmentId(rec.id), &tkey)
+                    .await?;
+                poster_url = Some(
+                    state
+                        .urls
+                        .url_for(&format!("/attachments/{}?thumb=1", rec.id)),
+                );
+            }
+        }
+    }
+
     let url = state.urls.url_for(&format!(
         "/attachments/{}/{}",
         rec.id,
         slugify(&rec.filename)
     ));
     let is_image = is_safe_raster_mime(&rec.mime_type);
+    let is_video_out = is_safe_video_mime(&rec.mime_type);
+    let is_audio_out = is_safe_audio_mime(&rec.mime_type);
     let size_label = human_size(rec.size_bytes);
     Ok((
         StatusCode::CREATED,
@@ -1494,6 +1576,9 @@ pub async fn attachment_upload_post(
             size_label,
             url,
             is_image,
+            is_video: is_video_out,
+            is_audio: is_audio_out,
+            poster_url,
         }),
     )
         .into_response())
@@ -1504,8 +1589,16 @@ pub async fn attachment_download_by_id_get(
     auth: Extension<AuthContext>,
     req_headers: HeaderMap,
     Path(id): Path<i64>,
+    Query(q): Query<AttachmentDownloadQuery>,
 ) -> Result<Response, WebError> {
-    serve_attachment(state, auth, req_headers, id).await
+    serve_attachment(
+        state,
+        auth,
+        req_headers,
+        id,
+        q.thumb.as_deref() == Some("1"),
+    )
+    .await
 }
 
 pub async fn attachment_download_with_name_get(
@@ -1513,8 +1606,16 @@ pub async fn attachment_download_with_name_get(
     auth: Extension<AuthContext>,
     req_headers: HeaderMap,
     Path((id, _filename)): Path<(i64, String)>,
+    Query(q): Query<AttachmentDownloadQuery>,
 ) -> Result<Response, WebError> {
-    serve_attachment(state, auth, req_headers, id).await
+    serve_attachment(
+        state,
+        auth,
+        req_headers,
+        id,
+        q.thumb.as_deref() == Some("1"),
+    )
+    .await
 }
 
 async fn serve_attachment(
@@ -1522,6 +1623,7 @@ async fn serve_attachment(
     Extension(auth): Extension<AuthContext>,
     req_headers: HeaderMap,
     attachment_id: i64,
+    want_thumb: bool,
 ) -> Result<Response, WebError> {
     let Some(att) =
         MediaRepo::get_attachment_with_board(&state.pool, AttachmentId(attachment_id)).await?
@@ -1556,6 +1658,50 @@ async fn serve_attachment(
         let is_owner = viewer.is_some_and(|v| Some(v.id.0) == att.uploader_id);
         if !is_owner {
             return Err(WebError::NotFound("Attachment not found".to_string()));
+        }
+    }
+
+    // Serve thumbnail/poster when `?thumb=1` is requested and `thumbnail_key` exists (`BP-052`).
+    if want_thumb && let Some(ref thumb_key) = att.thumbnail_key {
+        let mut t_headers = HeaderMap::new();
+        t_headers.insert(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        );
+        if !state.allow_guest_access.load(Ordering::Relaxed) {
+            t_headers.insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            );
+            t_headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+        }
+        if let Ok(Some(presigned)) = state
+            .blob_store
+            .presign_get(thumb_key, std::time::Duration::from_secs(300), None)
+            .await
+        {
+            return Ok((
+                StatusCode::FOUND,
+                [
+                    (header::LOCATION, presigned),
+                    (header::CACHE_CONTROL, "private, no-store".to_string()),
+                ],
+            )
+                .into_response());
+        }
+        if let Some(tbytes) = state
+            .blob_store
+            .get(thumb_key)
+            .await
+            .map_err(|e| WebError::Internal(e.to_string()))?
+        {
+            let tmime = detect_mime_from_magic("thumb.webp", &tbytes);
+            if is_safe_raster_mime(&tmime)
+                && let Ok(hv) = HeaderValue::from_str(&tmime)
+            {
+                t_headers.insert(header::CONTENT_TYPE, hv);
+            }
+            return Ok((StatusCode::OK, t_headers, tbytes).into_response());
         }
     }
 
@@ -1632,20 +1778,34 @@ async fn serve_attachment(
             .into_response());
     }
 
-    let Some(bytes) = state
-        .blob_store
-        .get(&att.storage_key)
-        .await
-        .map_err(|e| WebError::Internal(e.to_string()))?
-    else {
-        return Err(WebError::NotFound("Attachment file missing".to_string()));
-    };
-
+    // Zero-full-RAM chunked byte-range streaming (`BP-052`) via `BlobStore::size` + `get_range`.
     if let Some(range_hdr) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
-        let total = bytes.len();
+        let Some(total_u64) = state
+            .blob_store
+            .size(&att.storage_key)
+            .await
+            .map_err(|e| WebError::Internal(e.to_string()))?
+        else {
+            return Err(WebError::NotFound("Attachment file missing".to_string()));
+        };
+        let total = usize::try_from(total_u64).unwrap_or(usize::MAX);
         if let Some((start, end)) = parse_single_byte_range(range_hdr, total) {
-            let slice = bytes.slice(start..=end);
-            if let Ok(hv) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
+            // Cap single streamed range window to 4 MiB so open-ended `bytes=0-` video seeks never
+            // buffer a huge MP4 into RAM all at once.
+            const MAX_STREAM_CHUNK: usize = 4 * 1024 * 1024;
+            let capped_end = end.min(start.saturating_add(MAX_STREAM_CHUNK - 1));
+            let Some((slice, actual_total)) = state
+                .blob_store
+                .get_range(&att.storage_key, start as u64, capped_end as u64)
+                .await
+                .map_err(|e| WebError::Internal(e.to_string()))?
+            else {
+                return Err(WebError::NotFound("Attachment file missing".to_string()));
+            };
+            let actual_end = start.saturating_add(slice.len().saturating_sub(1));
+            if let Ok(hv) =
+                HeaderValue::from_str(&format!("bytes {start}-{actual_end}/{actual_total}"))
+            {
                 headers.insert(header::CONTENT_RANGE, hv);
             }
             if let Ok(hv) = HeaderValue::from_str(&slice.len().to_string()) {
@@ -1653,7 +1813,7 @@ async fn serve_attachment(
             }
             return Ok((StatusCode::PARTIAL_CONTENT, headers, slice).into_response());
         }
-        if let Ok(hv) = HeaderValue::from_str(&format!("bytes */{total}")) {
+        if let Ok(hv) = HeaderValue::from_str(&format!("bytes */{total_u64}")) {
             headers.insert(header::CONTENT_RANGE, hv);
         }
         return Ok((
@@ -1663,6 +1823,15 @@ async fn serve_attachment(
         )
             .into_response());
     }
+
+    let Some(bytes) = state
+        .blob_store
+        .get(&att.storage_key)
+        .await
+        .map_err(|e| WebError::Internal(e.to_string()))?
+    else {
+        return Err(WebError::NotFound("Attachment file missing".to_string()));
+    };
 
     Ok((StatusCode::OK, headers, bytes).into_response())
 }
@@ -1679,6 +1848,20 @@ pub async fn avatar_get(
             "Disallowed avatar MIME type".to_string(),
         ));
     }
+    if let Ok(Some(presigned)) = state
+        .blob_store
+        .presign_get(&att.storage_key, std::time::Duration::from_secs(300), None)
+        .await
+    {
+        return Ok((
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, presigned),
+                (header::CACHE_CONTROL, "private, no-store".to_string()),
+            ],
+        )
+            .into_response());
+    }
     let Some(bytes) = state
         .blob_store
         .get(&att.storage_key)
@@ -1693,6 +1876,13 @@ pub async fn avatar_get(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    if !state.allow_guest_access.load(Ordering::Relaxed) {
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        headers.insert(header::VARY, HeaderValue::from_static("Cookie"));
+    }
     if let Ok(hv) = HeaderValue::from_str(&att.mime_type) {
         headers.insert(header::CONTENT_TYPE, hv);
     }
@@ -1734,7 +1924,14 @@ pub(crate) fn is_safe_raster_mime(mime: &str) -> bool {
 pub(crate) fn is_safe_audio_mime(mime: &str) -> bool {
     matches!(
         mime.trim().to_ascii_lowercase().as_str(),
-        "audio/mpeg" | "audio/ogg" | "audio/wav" | "audio/mp4" | "audio/webm"
+        "audio/mpeg"
+            | "audio/ogg"
+            | "audio/wav"
+            | "audio/mp4"
+            | "audio/webm"
+            | "audio/flac"
+            | "audio/x-flac"
+            | "audio/aac"
     )
 }
 

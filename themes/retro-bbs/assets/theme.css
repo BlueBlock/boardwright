@@ -352,3 +352,18 @@ html[data-theme-id="retro-bbs"] .bw-popover-panel {
 html[data-theme-id="retro-bbs"] .bw-popover-item.is-unread a {
   border-left: 3px solid var(--bw-accent);
 }
+
+/* v1.5.9 Embeds v3 & Inline Media parity for Retro BBS */
+.bw-embed-thumb {
+  border: 1px solid var(--bw-border);
+  border-radius: 0;
+}
+.bw-embed-play {
+  border-radius: 0;
+  font-family: var(--bw-font-mono);
+}
+.bw-inline-video video,
+.bw-inline-audio audio {
+  border: 1px solid var(--bw-border);
+  border-radius: 0;
+}

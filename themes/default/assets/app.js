@@ -392,12 +392,73 @@
 
   function formatAttachmentInsertion(form, att) {
     const fmt = getActiveComposerFormat(form);
-    if (fmt === "smf_bbcode") {
+    if (fmt === "smf_bbcode" || att.is_video || att.is_audio) {
       return `\n[attach=${att.id}]\n`;
     }
     const url = att.url || `/attachments/${att.id}`;
     const safeName = (att.filename || "attachment").replace(/[\[\]]/g, "");
     return att.is_image ? `\n![${safeName}](${url})\n` : `\n[${safeName}](${url})\n`;
+  }
+
+  // Zero-FFmpeg client-side raw video frame poster grab (`BP-052`):
+  // seeks to min(1.0s, duration * 0.1) and exports a compact <= 256 KB JPEG blob.
+  function captureVideoPoster(file) {
+    return new Promise((resolve) => {
+      if (!file || !file.type || !file.type.startsWith("video/") || typeof document === "undefined") {
+        resolve(null);
+        return;
+      }
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      const objUrl = URL.createObjectURL(file);
+      let settled = false;
+      const done = (blob) => {
+        if (settled) return;
+        settled = true;
+        URL.revokeObjectURL(objUrl);
+        resolve(blob);
+      };
+      const timer = setTimeout(() => done(null), 4000);
+      video.addEventListener("error", () => { clearTimeout(timer); done(null); }, { once: true });
+      video.addEventListener("loadedmetadata", () => {
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+        const target = dur > 0 ? Math.min(1.0, dur * 0.1) : 0;
+        try {
+          video.currentTime = target;
+        } catch (_) {
+          clearTimeout(timer);
+          done(null);
+        }
+      }, { once: true });
+      video.addEventListener("seeked", () => {
+        clearTimeout(timer);
+        try {
+          const vw = video.videoWidth || 0;
+          const vh = video.videoHeight || 0;
+          if (vw < 16 || vh < 16) { done(null); return; }
+          const maxW = 640;
+          const scale = vw > maxW ? maxW / vw : 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(vw * scale);
+          canvas.height = Math.round(vh * scale);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) { done(null); return; }
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          canvas.toBlob((blob) => {
+            if (blob && blob.size > 0 && blob.size <= 256 * 1024) {
+              done(blob);
+            } else {
+              done(null);
+            }
+          }, "image/jpeg", 0.78);
+        } catch (_) {
+          done(null);
+        }
+      }, { once: true });
+      video.src = objUrl;
+    });
   }
 
   function initAutoSaveAndPasteUpload() {
@@ -565,9 +626,15 @@
 
       async function uploadFile(file) {
         if (!uploadUrl || !file) return;
-        if (uploadStatus) uploadStatus.textContent = `Uploading ${file.name || "image"}...`;
+        if (uploadStatus) uploadStatus.textContent = `Uploading ${file.name || "file"}...`;
         const fd = new FormData();
         fd.append("file", file, file.name || "pasted-image.png");
+        if (file.type && file.type.startsWith("video/")) {
+          const poster = await captureVideoPoster(file);
+          if (poster) {
+            fd.append("poster", poster, "poster.jpg");
+          }
+        }
         try {
           const resp = await fetch(uploadUrl, {
             method: "POST",
@@ -586,13 +653,18 @@
             mime_type: data.mime_type,
             size_label: data.size_label || "",
             url: data.url || `/attachments/${data.id}`,
-            is_image: Boolean(data.is_image || (data.mime_type && data.mime_type.startsWith("image/")))
+            poster_url: data.poster_url || null,
+            is_image: Boolean(data.is_image || (data.mime_type && data.mime_type.startsWith("image/"))),
+            is_video: Boolean(data.is_video || (data.mime_type && data.mime_type.startsWith("video/"))),
+            is_audio: Boolean(data.is_audio || (data.mime_type && data.mime_type.startsWith("audio/")))
           };
           addDraftId(att.id);
           renderDraftChip(att);
           if (form._bwComposer && form._bwComposer.isVisual()) {
             if (att.is_image) {
               form._bwComposer.insertImage(att.url, att.filename);
+            } else if (att.is_video || att.is_audio) {
+              form._bwComposer.insertText(`\n[attach=${att.id}]\n`);
             } else {
               form._bwComposer.insertLink(att.url, att.filename);
             }
@@ -2097,7 +2169,18 @@
   }
 
   function initEmbedClickToLoad() {
-    document.querySelectorAll(".bw-embed-card[data-bw-yt-id], .bw-embed-card[data-bw-vimeo-id]").forEach((card) => {
+    // Auto-pause sibling inline <video>/<audio> players when another starts playing (`BP-052`).
+    document.addEventListener("play", (ev) => {
+      const target = ev.target;
+      if (!(target instanceof HTMLMediaElement)) return;
+      document.querySelectorAll("video, audio").forEach((el) => {
+        if (el !== target && !el.paused) {
+          try { el.pause(); } catch (_) {}
+        }
+      });
+    }, true);
+
+    document.querySelectorAll(".bw-embed-card[data-bw-yt-id], .bw-embed-card[data-bw-vimeo-id], .bw-embed-card[data-bw-embed-url]").forEach((card) => {
       const playBox = card.querySelector(".bw-embed-play");
       if (!playBox) return;
       playBox.setAttribute("role", "button");
@@ -2107,19 +2190,31 @@
         if (card.querySelector(".bw-embed-frame-wrap")) return;
         const ytId = card.getAttribute("data-bw-yt-id");
         const vimeoId = card.getAttribute("data-bw-vimeo-id");
+        const genericUrl = card.getAttribute("data-bw-embed-url");
+        const startRaw = card.getAttribute("data-bw-start") || "";
+        const startSecs = /^[0-9]{1,8}$/.test(startRaw) ? parseInt(startRaw, 10) : 0;
+        const kind = card.getAttribute("data-bw-embed-kind") || "video";
+        const provider = card.getAttribute("data-bw-embed") || "media";
         let src = "";
-        let title = "Embedded video player";
+        let title = "Embedded media player";
         if (ytId && /^[A-Za-z0-9_-]{6,32}$/.test(ytId)) {
-          src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0`;
+          src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0${startSecs > 0 ? `&start=${startSecs}` : ""}`;
           title = "YouTube video player";
         } else if (vimeoId && /^[0-9]{4,16}$/.test(vimeoId)) {
-          src = `https://player.vimeo.com/video/${encodeURIComponent(vimeoId)}?autoplay=1&dnt=1`;
+          src = `https://player.vimeo.com/video/${encodeURIComponent(vimeoId)}?autoplay=1&dnt=1${startSecs > 0 ? `#t=${startSecs}s` : ""}`;
           title = "Vimeo video player";
+        } else if (genericUrl && genericUrl.startsWith("https://")) {
+          src = genericUrl;
+          if (provider === "twitch" && !src.includes("parent=")) {
+            const sep = src.includes("?") ? "&" : "?";
+            src = `${src}${sep}parent=${encodeURIComponent(window.location.hostname || "localhost")}`;
+          }
+          title = `${provider} embedded player`;
         } else {
           return;
         }
         const wrap = document.createElement("div");
-        wrap.className = "bw-embed-frame-wrap";
+        wrap.className = kind === "audio" ? "bw-embed-frame-wrap bw-embed-frame-wrap--audio" : "bw-embed-frame-wrap";
         const iframe = document.createElement("iframe");
         iframe.src = src;
         iframe.title = title;
@@ -2128,6 +2223,8 @@
         iframe.referrerPolicy = "no-referrer";
         iframe.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
         wrap.appendChild(iframe);
+        const thumb = card.querySelector(".bw-embed-thumb");
+        if (thumb) thumb.remove();
         playBox.replaceWith(wrap);
       };
 

@@ -1,5 +1,6 @@
 //! Atomic local-filesystem implementation of `bw_core::blob::BlobStore`.
 
+use std::io::SeekFrom;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -8,7 +9,7 @@ use bw_core::blob::{BlobError, BlobStore, validate_storage_key};
 use bytes::Bytes;
 use rand::RngCore;
 use tokio::fs;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
 #[derive(Debug, Clone)]
 pub struct LocalBlobStore {
@@ -113,6 +114,49 @@ impl BlobStore for LocalBlobStore {
         fs::try_exists(&target)
             .await
             .map_err(|e| BlobError::Io(e.to_string()))
+    }
+
+    async fn size(&self, key: &str) -> Result<Option<u64>, BlobError> {
+        let target = self.resolve_path(key)?;
+        match fs::metadata(&target).await {
+            Ok(meta) => Ok(Some(meta.len())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) => Err(BlobError::Io(err.to_string())),
+        }
+    }
+
+    async fn get_range(
+        &self,
+        key: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Option<(Bytes, u64)>, BlobError> {
+        let target = self.resolve_path(key)?;
+        let mut file = match fs::File::open(&target).await {
+            Ok(f) => f,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(BlobError::Io(err.to_string())),
+        };
+        let total = file
+            .metadata()
+            .await
+            .map_err(|e| BlobError::Io(e.to_string()))?
+            .len();
+        if total == 0 || start >= total || end_inclusive < start {
+            return Ok(Some((Bytes::new(), total)));
+        }
+        let clamped_end = end_inclusive.min(total - 1);
+        let to_read = (clamped_end - start) + 1;
+        file.seek(SeekFrom::Start(start))
+            .await
+            .map_err(|e| BlobError::Io(e.to_string()))?;
+        let cap = usize::try_from(to_read).unwrap_or(0).min(16 * 1024 * 1024);
+        let mut buf = Vec::with_capacity(cap);
+        file.take(to_read)
+            .read_to_end(&mut buf)
+            .await
+            .map_err(|e| BlobError::Io(e.to_string()))?;
+        Ok(Some((Bytes::from(buf), total)))
     }
 
     async fn presign_get(

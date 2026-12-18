@@ -22,6 +22,31 @@ pub trait BlobStore: Send + Sync {
     async fn get(&self, key: &str) -> Result<Option<Bytes>, BlobError>;
     async fn delete(&self, key: &str) -> Result<(), BlobError>;
     async fn exists(&self, key: &str) -> Result<bool, BlobError>;
+    /// Returns the total byte length of the stored object without reading its body when supported.
+    async fn size(&self, key: &str) -> Result<Option<u64>, BlobError> {
+        Ok(self.get(key).await?.map(|b| b.len() as u64))
+    }
+    /// Reads an inclusive byte range `[start, end_inclusive]` from the stored object, returning
+    /// `(slice_bytes, total_object_size)`. Local disk stores seek directly without buffering the
+    /// full file into memory.
+    async fn get_range(
+        &self,
+        key: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> Result<Option<(Bytes, u64)>, BlobError> {
+        let Some(all) = self.get(key).await? else {
+            return Ok(None);
+        };
+        let total = all.len() as u64;
+        if total == 0 || start >= total || end_inclusive < start {
+            return Ok(Some((Bytes::new(), total)));
+        }
+        let clamped_end = end_inclusive.min(total - 1);
+        let s = usize::try_from(start).unwrap_or(0);
+        let e = usize::try_from(clamped_end).unwrap_or(all.len().saturating_sub(1));
+        Ok(Some((all.slice(s..=e), total)))
+    }
     /// Optional short-lived presigned URL for CDN/S3/R2 offloading (Phase 4).
     /// Returns `Ok(None)` for local disk storage.
     async fn presign_get(
@@ -78,6 +103,28 @@ pub fn avatar_storage_key(user_id: UserId, sha256_hex: &str) -> String {
         &prefix[2..4],
         user_id.0,
         &prefix[0..16]
+    )
+}
+
+#[must_use]
+pub fn embed_thumbnail_storage_key(url_hash_hex: &str, ext: &str) -> String {
+    let prefix = normalized_hex_prefix(url_hash_hex);
+    let clean_ext = match ext.to_ascii_lowercase().as_str() {
+        "png" => "png",
+        "webp" => "webp",
+        _ => "jpg",
+    };
+    format!(
+        "embed_thumbs/{}/{}/{}.{}",
+        &prefix[0..2],
+        &prefix[2..4],
+        url_hash_hex
+            .chars()
+            .filter(char::is_ascii_hexdigit)
+            .take(64)
+            .collect::<String>()
+            .to_ascii_lowercase(),
+        clean_ext
     )
 }
 

@@ -125,6 +125,7 @@ fn prevents_cross_post_attachment_idor_and_enforces_http_img_policy() {
             filename: "diagram.png".to_string(),
             is_image: true,
             has_thumbnail: true,
+            ..AttachmentRef::default()
         },
     );
     let ctx = RenderContext {

@@ -186,6 +186,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/avatars/{user_id}", get(avatar_get))
         .route("/media/external/{url_hash}", get(external_image_get))
+        .route(
+            "/media/embeds/{url_hash}",
+            get(crate::v156_handlers::embed_thumbnail_get),
+        )
         .route("/unread", get(unread_get))
         .route("/unread/replies", get(unread_replies_get))
         .route("/mark-read", post(mark_read_post))

@@ -130,6 +130,7 @@ pub async fn load_dataset(
                         filename: att.filename.clone(),
                         is_image: is_img,
                         has_thumbnail: att.thumbnail_payload.is_some(),
+                        ..AttachmentRef::default()
                     },
                 );
             }

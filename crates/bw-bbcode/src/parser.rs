@@ -350,6 +350,8 @@ fn is_known_paired_tag(name: &str) -> bool {
             | "hide"
             | "member"
             | "youtube"
+            | "vimeo"
+            | "media"
             | "video"
             | "pdf"
             | "abbr"

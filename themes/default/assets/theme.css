@@ -2127,6 +2127,37 @@ a:hover {
   border-left-color: var(--bw-danger);
 }
 
+.bw-embed-thumb {
+  margin: 8px 0;
+  border-radius: var(--bw-radius-sm);
+  overflow: hidden;
+  max-width: 560px;
+  border: 1px var(--bw-border-style) var(--bw-border-subtle);
+}
+
+.bw-embed-thumb-img {
+  display: block;
+  width: 100%;
+  max-height: 315px;
+  object-fit: cover;
+}
+
+.bw-embed-frame-wrap--audio {
+  padding-top: 0;
+  height: 166px;
+}
+
+.bw-inline-video video,
+.bw-inline-audio audio {
+  max-width: 100%;
+  border-radius: var(--bw-radius-sm);
+}
+
+.bw-inline-video video {
+  max-height: 480px;
+  background: #000;
+}
+
 /* Topic 1-5 Star Rating Bar & Board Rating Badge (BP-009) */
 .bw-rating-badge {
   display: inline-flex;
