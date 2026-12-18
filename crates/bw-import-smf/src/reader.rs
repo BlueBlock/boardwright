@@ -1,6 +1,6 @@
 //! Full SMF 2.0 & 2.1 MySQL reader + end-to-end PostgreSQL importer orchestrator (`import smf`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use bw_core::blob::BlobStore;
@@ -9,11 +9,13 @@ use bw_core::types::{AccountStatus, BodyFormat};
 use bw_import::ir::{
     AttachmentPayload, ImportAttachment, ImportAuditEvent, ImportBan, ImportBanRule, ImportBoard,
     ImportBoardModerator, ImportBoardModeratorGroup, ImportBoardPermission, ImportBoardReadState,
-    ImportBoardSubscription, ImportCategory, ImportCustomField, ImportCustomFieldValue,
-    ImportDataset, ImportDraft, ImportGlobalPermission, ImportGroup, ImportMergedTopicRedirect,
-    ImportPermissionProfile, ImportPoll, ImportPollChoice, ImportPollVote, ImportPost,
+    ImportBoardSubscription, ImportBookmark, ImportCategory, ImportCustomField,
+    ImportCustomFieldValue, ImportDataset, ImportDraft, ImportGlobalPermission, ImportGroup,
+    ImportMergedTopicRedirect, ImportMonthlyActivityPeak, ImportPermissionProfile, ImportPoll,
+    ImportPollChoice, ImportPollVote, ImportPost, ImportPostReaction, ImportReactionType,
     ImportReport, ImportReportComment, ImportSettings, ImportSmiley, ImportTopic,
-    ImportTopicReadState, ImportTopicSubscription, ImportUser, ImportWatermark,
+    ImportTopicRating, ImportTopicRatingSummary, ImportTopicReadState, ImportTopicSubscription,
+    ImportUser, ImportWatermark,
 };
 use bw_import::loader::{ImportOptions, ImportSummary, load_dataset};
 use bw_import::verify::{ExpectedCounts, ParityReport, verify_import};
@@ -38,6 +40,7 @@ pub struct ImportSmfConfig {
     pub dry_run: bool,
     pub delta: bool,
     pub users_only: bool,
+    pub activity_peaks_table: Option<String>,
     pub totp_key: Option<[u8; 32]>,
     pub ts_config: String,
     pub base_path: String,
@@ -195,6 +198,7 @@ async fn read_smf_dataset(
     )
     .await?;
     read_bans_read_state_mod(pool, schema, &mut ds).await?;
+    read_optional_mod_tables(pool, schema, cfg, &mut ds).await?;
 
     Ok(ds)
 }
@@ -927,7 +931,8 @@ async fn read_attachments(
         "SELECT CAST(id_attach AS SIGNED) AS id_attach, CAST(id_thumb AS SIGNED) AS id_thumb,
                 CAST(id_msg AS SIGNED) AS id_msg, CAST(id_member AS SIGNED) AS id_member,
                 CAST(id_folder AS SIGNED) AS id_folder, CAST(attachment_type AS SIGNED) AS attachment_type,
-                filename, file_hash, mime_type, CAST(width AS SIGNED) AS width, CAST(height AS SIGNED) AS height,
+                filename, file_hash, mime_type, CAST(size AS SIGNED) AS size,
+                CAST(width AS SIGNED) AS width, CAST(height AS SIGNED) AS height,
                 CAST(downloads AS SIGNED) AS downloads
          FROM `{att_tbl}` WHERE id_attach > ? {type_filter} ORDER BY id_attach ASC"
     )))
@@ -943,6 +948,7 @@ async fn read_attachments(
         att_type: i64,
         filename: String,
         mime: String,
+        expected_size: Option<i64>,
         width: Option<i32>,
         height: Option<i32>,
         downloads: i32,
@@ -980,6 +986,7 @@ async fn read_attachments(
         }
         let w = r.try_get::<i64, _>("width")?;
         let h = r.try_get::<i64, _>("height")?;
+        let sz = r.try_get::<i64, _>("size").unwrap_or(0);
         raw_list.push(RawAtt {
             id,
             id_thumb: r.try_get("id_thumb")?,
@@ -988,6 +995,7 @@ async fn read_attachments(
             att_type,
             filename,
             mime: r.try_get("mime_type")?,
+            expected_size: (sz > 0).then_some(sz),
             width: (w > 0).then(|| i32::try_from(w).unwrap_or(0)),
             height: (h > 0).then(|| i32::try_from(h).unwrap_or(0)),
             downloads: i32::try_from(r.try_get::<i64, _>("downloads")?.max(0)).unwrap_or(0),
@@ -1015,6 +1023,7 @@ async fn read_attachments(
             mime_hint: item.mime,
             width: item.width,
             height: item.height,
+            expected_size_bytes: item.expected_size,
             download_count: item.downloads,
             payload: item.disk_path.map(AttachmentPayload::FilePath),
             thumbnail_payload: thumb_payload,
@@ -1628,6 +1637,457 @@ async fn read_bans_read_state_mod(
         }
     }
 
+    Ok(())
+}
+
+async fn read_optional_mod_tables(
+    pool: &MySqlPool,
+    schema: &SmfSchemaInfo,
+    cfg: &ImportSmfConfig,
+    ds: &mut ImportDataset,
+) -> Result<(), SmfError> {
+    read_optional_smf_reactions(pool, schema, ds).await?;
+    read_optional_smf_bookmarks(pool, schema, ds).await?;
+    read_optional_smf_topic_ratings(pool, schema, ds).await?;
+    if let Some(ref peaks_tbl) = cfg.activity_peaks_table {
+        read_optional_activity_peaks(pool, schema, peaks_tbl, ds).await?;
+    }
+    Ok(())
+}
+
+async fn table_columns(
+    pool: &MySqlPool,
+    db: &str,
+    table: &str,
+) -> Result<HashSet<String>, SmfError> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT LOWER(COLUMN_NAME)
+         FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?",
+    )
+    .bind(db)
+    .bind(table)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().collect())
+}
+
+fn pick_col(cols: &HashSet<String>, candidates: &[&'static str]) -> Option<&'static str> {
+    candidates.iter().copied().find(|&c| cols.contains(c))
+}
+
+fn validate_sql_ident(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn default_reaction_emoji(label: &str) -> &'static str {
+    let lower = label.to_ascii_lowercase();
+    if lower.contains("like") || lower.contains("thumb") || lower.contains("agree") {
+        "\u{1F44D}"
+    } else if lower.contains("love") || lower.contains("heart") {
+        "\u{2764}\u{FE0F}"
+    } else if lower.contains("laugh") || lower.contains("funny") || lower.contains("haha") {
+        "\u{1F602}"
+    } else if lower.contains("thank") || lower.contains("pray") {
+        "\u{1F64F}"
+    } else if lower.contains("help") || lower.contains("useful") || lower.contains("info") {
+        "\u{1F4A1}"
+    } else if lower.contains("win") || lower.contains("celebrat") || lower.contains("star") {
+        "\u{1F389}"
+    } else if lower.contains("disagree") || lower.contains("dislike") || lower.contains("down") {
+        "\u{1F44E}"
+    } else if lower.contains("sad") || lower.contains("cry") {
+        "\u{1F622}"
+    } else if lower.contains("wow") || lower.contains("shock") {
+        "\u{1F62E}"
+    } else if lower.contains("fire") || lower.contains("hot") {
+        "\u{1F525}"
+    } else {
+        "\u{2B50}"
+    }
+}
+
+async fn read_optional_smf_reactions(
+    pool: &MySqlPool,
+    schema: &SmfSchemaInfo,
+    ds: &mut ImportDataset,
+) -> Result<(), SmfError> {
+    if !schema.has_prefixed_table("rates_types") || !schema.has_prefixed_table("rates") {
+        return Ok(());
+    }
+    let types_tbl = schema.tbl("rates_types");
+    let rates_tbl = schema.tbl("rates");
+    let tcols = table_columns(pool, &schema.database_name, &types_tbl).await?;
+    let rcols = table_columns(pool, &schema.database_name, &rates_tbl).await?;
+
+    let Some(t_id_col) = pick_col(&tcols, &["id_type", "id_rate_type", "id"]) else {
+        return Ok(());
+    };
+    let t_label_col = pick_col(&tcols, &["name", "title", "label", "description"]);
+    let t_emoji_col = pick_col(&tcols, &["emoji", "symbol", "unicode"]);
+    let t_order_col = pick_col(&tcols, &["sort_order", "position", "rate_order"]);
+
+    let label_expr = t_label_col.map_or_else(
+        || "'' AS rlabel".to_string(),
+        |c| format!("COALESCE(CAST(`{c}` AS CHAR), '') AS rlabel"),
+    );
+    let emoji_expr = t_emoji_col.map_or_else(
+        || "'' AS remoji".to_string(),
+        |c| format!("COALESCE(CAST(`{c}` AS CHAR), '') AS remoji"),
+    );
+    let order_expr = t_order_col.map_or_else(
+        || "0 AS rorder".to_string(),
+        |c| format!("CAST(COALESCE(`{c}`, 0) AS SIGNED) AS rorder"),
+    );
+
+    let t_rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT CAST(`{t_id_col}` AS SIGNED) AS rid, {label_expr}, {emoji_expr}, {order_expr}
+         FROM `{types_tbl}` ORDER BY rid ASC"
+    )))
+    .fetch_all(pool)
+    .await?;
+
+    let mut type_key_map: HashMap<i64, String> = HashMap::new();
+    for (idx, r) in t_rows.iter().enumerate() {
+        let rid: i64 = r.try_get("rid")?;
+        let raw_label: String = r.try_get("rlabel")?;
+        let label = {
+            let decoded = decode_smf_entities(raw_label.trim());
+            if decoded.is_empty() {
+                format!("Reaction {rid}")
+            } else {
+                decoded
+            }
+        };
+        let raw_emoji: String = r.try_get("remoji")?;
+        let emoji = if raw_emoji.trim().is_empty() {
+            default_reaction_emoji(&label).to_string()
+        } else {
+            raw_emoji.trim().chars().take(8).collect()
+        };
+        let order_raw: i64 = r.try_get("rorder")?;
+        let slug = slugify(&label);
+        let reaction_key = if slug.is_empty() {
+            format!("smf_rate_{rid}")
+        } else {
+            format!("smf_{slug}_{rid}")
+        };
+        type_key_map.insert(rid, reaction_key.clone());
+        ds.reaction_types.push(ImportReactionType {
+            reaction_key,
+            emoji,
+            label,
+            sort_order: i32::try_from(order_raw).unwrap_or(idx as i32 + 10),
+            is_enabled: true,
+        });
+    }
+
+    let Some(r_post_col) = pick_col(&rcols, &["id_msg", "id_post"]) else {
+        return Ok(());
+    };
+    let Some(r_user_col) = pick_col(&rcols, &["id_member", "id_user"]) else {
+        return Ok(());
+    };
+    let Some(r_type_col) = pick_col(&rcols, &["id_type", "id_rate_type", "rate_type", "type"])
+    else {
+        return Ok(());
+    };
+    let r_time_col = pick_col(&rcols, &["rate_time", "created_at", "time", "log_time"]);
+    let time_expr = r_time_col.map_or_else(
+        || "0 AS rtime".to_string(),
+        |c| format!("CAST(COALESCE(`{c}`, 0) AS SIGNED) AS rtime"),
+    );
+
+    const PAGE: i64 = 10_000;
+    let mut offset = 0i64;
+    loop {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(`{r_post_col}` AS SIGNED) AS pid,
+                    CAST(`{r_user_col}` AS SIGNED) AS uid,
+                    CAST(`{r_type_col}` AS SIGNED) AS tid,
+                    {time_expr}
+             FROM `{rates_tbl}`
+             LIMIT ? OFFSET ?"
+        )))
+        .bind(PAGE)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
+        if rows.is_empty() {
+            break;
+        }
+        let fetched = rows.len() as i64;
+        for r in rows {
+            let pid: i64 = r.try_get("pid")?;
+            let uid: i64 = r.try_get("uid")?;
+            let tid: i64 = r.try_get("tid")?;
+            let ts: i64 = r.try_get("rtime")?;
+            if pid <= 0 || uid <= 0 {
+                continue;
+            }
+            let key = type_key_map.entry(tid).or_insert_with(|| {
+                let fallback_key = format!("smf_rate_{tid}");
+                ds.reaction_types.push(ImportReactionType {
+                    reaction_key: fallback_key.clone(),
+                    emoji: "\u{2B50}".to_string(),
+                    label: format!("Reaction {tid}"),
+                    sort_order: 99,
+                    is_enabled: true,
+                });
+                fallback_key
+            });
+            ds.post_reactions.push(ImportPostReaction {
+                post_id: pid,
+                user_id: uid,
+                reaction_key: key.clone(),
+                created_at: if ts > 0 {
+                    DateTime::<Utc>::from_timestamp(ts, 0).unwrap_or_else(Utc::now)
+                } else {
+                    Utc::now()
+                },
+            });
+        }
+        offset += fetched;
+        if fetched < PAGE {
+            break;
+        }
+    }
+    Ok(())
+}
+
+async fn read_optional_smf_bookmarks(
+    pool: &MySqlPool,
+    schema: &SmfSchemaInfo,
+    ds: &mut ImportDataset,
+) -> Result<(), SmfError> {
+    if !schema.has_prefixed_table("message_bookmarks") {
+        return Ok(());
+    }
+    let bm_tbl = schema.tbl("message_bookmarks");
+    let cols = table_columns(pool, &schema.database_name, &bm_tbl).await?;
+    let Some(u_col) = pick_col(&cols, &["id_member", "id_user"]) else {
+        return Ok(());
+    };
+    let Some(p_col) = pick_col(&cols, &["id_msg", "id_post"]) else {
+        return Ok(());
+    };
+    let note_col = pick_col(&cols, &["note", "description", "comment"]);
+    let time_col = pick_col(&cols, &["created_at", "bookmark_time", "time", "log_time"]);
+
+    let note_expr = note_col.map_or_else(
+        || "'' AS bnote".to_string(),
+        |c| format!("COALESCE(CAST(`{c}` AS CHAR), '') AS bnote"),
+    );
+    let time_expr = time_col.map_or_else(
+        || "0 AS btime".to_string(),
+        |c| format!("CAST(COALESCE(`{c}`, 0) AS SIGNED) AS btime"),
+    );
+
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT CAST(`{u_col}` AS SIGNED) AS uid,
+                CAST(`{p_col}` AS SIGNED) AS pid,
+                {note_expr}, {time_expr}
+         FROM `{bm_tbl}`"
+    )))
+    .fetch_all(pool)
+    .await?;
+
+    for r in rows {
+        let uid: i64 = r.try_get("uid")?;
+        let pid: i64 = r.try_get("pid")?;
+        let note: String = r.try_get("bnote")?;
+        let ts: i64 = r.try_get("btime")?;
+        if uid > 0 && pid > 0 {
+            ds.bookmarks.push(ImportBookmark {
+                user_id: uid,
+                post_id: pid,
+                note: decode_smf_entities(note.trim()),
+                created_at: if ts > 0 {
+                    DateTime::<Utc>::from_timestamp(ts, 0).unwrap_or_else(Utc::now)
+                } else {
+                    Utc::now()
+                },
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn read_optional_smf_topic_ratings(
+    pool: &MySqlPool,
+    schema: &SmfSchemaInfo,
+    ds: &mut ImportDataset,
+) -> Result<(), SmfError> {
+    if !schema.has_prefixed_table("topic_ratings") {
+        return Ok(());
+    }
+    let tr_tbl = schema.tbl("topic_ratings");
+    let cols = table_columns(pool, &schema.database_name, &tr_tbl).await?;
+    let Some(t_col) = pick_col(&cols, &["id_topic", "topic_id", "id"]) else {
+        return Ok(());
+    };
+
+    if let (Some(u_col), Some(r_col)) = (
+        pick_col(&cols, &["id_member", "id_user"]),
+        pick_col(&cols, &["rating", "rate", "value", "score"]),
+    ) {
+        let time_col = pick_col(&cols, &["rate_time", "created_at", "time", "log_time"]);
+        let time_expr = time_col.map_or_else(
+            || "0 AS rtime".to_string(),
+            |c| format!("CAST(COALESCE(`{c}`, 0) AS SIGNED) AS rtime"),
+        );
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(`{t_col}` AS SIGNED) AS tid,
+                    CAST(`{u_col}` AS SIGNED) AS uid,
+                    CAST(`{r_col}` AS SIGNED) AS rval,
+                    {time_expr}
+             FROM `{tr_tbl}`"
+        )))
+        .fetch_all(pool)
+        .await?;
+        for r in rows {
+            let tid: i64 = r.try_get("tid")?;
+            let uid: i64 = r.try_get("uid")?;
+            let rval: i64 = r.try_get("rval")?;
+            let ts: i64 = r.try_get("rtime")?;
+            if tid > 0 && uid > 0 && (1..=5).contains(&rval) {
+                ds.topic_ratings.push(ImportTopicRating {
+                    topic_id: tid,
+                    user_id: uid,
+                    rating: rval as i16,
+                    created_at: if ts > 0 {
+                        DateTime::<Utc>::from_timestamp(ts, 0).unwrap_or_else(Utc::now)
+                    } else {
+                        Utc::now()
+                    },
+                });
+            }
+        }
+    } else if let (Some(votes_col), Some(val_col)) = (
+        pick_col(
+            &cols,
+            &["total_votes", "votes", "num_votes", "rating_count"],
+        ),
+        pick_col(&cols, &["total_value", "total_rating", "value"]),
+    ) {
+        // Classic aggregate SMF Topic Rating Bar schema: (id, total_votes, total_value)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(`{t_col}` AS SIGNED) AS tid,
+                    CAST(COALESCE(`{votes_col}`, 0) AS SIGNED) AS tvotes,
+                    CAST(COALESCE(`{val_col}`, 0) AS SIGNED) AS tval
+             FROM `{tr_tbl}`"
+        )))
+        .fetch_all(pool)
+        .await?;
+        for r in rows {
+            let tid: i64 = r.try_get("tid")?;
+            let votes: i64 = r.try_get("tvotes")?;
+            let val: i64 = r.try_get("tval")?;
+            if tid > 0 && votes > 0 && val > 0 {
+                let avg = (val as f32 / votes as f32).clamp(1.0, 5.0);
+                ds.topic_rating_summaries.push(ImportTopicRatingSummary {
+                    topic_id: tid,
+                    rating_avg: avg,
+                    rating_count: i32::try_from(votes).unwrap_or(i32::MAX),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn read_optional_activity_peaks(
+    pool: &MySqlPool,
+    schema: &SmfSchemaInfo,
+    raw_table: &str,
+    ds: &mut ImportDataset,
+) -> Result<(), SmfError> {
+    let trimmed = raw_table.trim();
+    if !validate_sql_ident(trimmed) {
+        return Err(SmfError::InvalidArgs(format!(
+            "invalid --import-activity-peaks-table name: '{trimmed}'"
+        )));
+    }
+    let resolved = if schema.table_names.contains(&trimmed.to_ascii_lowercase()) {
+        trimmed.to_string()
+    } else if schema.has_prefixed_table(trimmed) {
+        schema.tbl(trimmed)
+    } else {
+        return Ok(());
+    };
+
+    let cols = table_columns(pool, &schema.database_name, &resolved).await?;
+    let Some(peak_col) = pick_col(
+        &cols,
+        &[
+            "peak_members_online",
+            "max_online",
+            "peak_online",
+            "most_on",
+            "members_peak",
+        ],
+    ) else {
+        return Ok(());
+    };
+    let avg_col = pick_col(&cols, &["avg_members_online", "avg_online", "members_avg"]);
+    let board_col = pick_col(&cols, &["board_id", "id_board"]);
+
+    let avg_expr = avg_col.map_or_else(
+        || "0.0 AS avg_val".to_string(),
+        |c| format!("CAST(COALESCE(`{c}`, 0) AS DOUBLE) AS avg_val"),
+    );
+    let board_expr = board_col.map_or_else(
+        || "0 AS bid".to_string(),
+        |c| format!("CAST(COALESCE(`{c}`, 0) AS SIGNED) AS bid"),
+    );
+
+    if let Some(ym_col) = pick_col(&cols, &["year_month", "month_key", "ym"]) {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(`{ym_col}` AS CHAR) AS ym, {board_expr},
+                    CAST(COALESCE(`{peak_col}`, 0) AS SIGNED) AS peak_val, {avg_expr}
+             FROM `{resolved}`"
+        )))
+        .fetch_all(pool)
+        .await?;
+        for r in rows {
+            let ym: String = r.try_get("ym")?;
+            let bid: i64 = r.try_get("bid")?;
+            let peak: i64 = r.try_get("peak_val")?;
+            let avg: f64 = r.try_get("avg_val")?;
+            ds.monthly_activity_peaks.push(ImportMonthlyActivityPeak {
+                year_month: ym.trim().chars().take(7).collect(),
+                board_id: bid.max(0),
+                peak_members_online: i32::try_from(peak.max(0)).unwrap_or(0),
+                avg_members_online: avg.max(0.0) as f32,
+            });
+        }
+    } else if cols.contains("year") && cols.contains("month") {
+        let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT CAST(`year` AS SIGNED) AS yr, CAST(`month` AS SIGNED) AS mo, {board_expr},
+                    CAST(COALESCE(`{peak_col}`, 0) AS SIGNED) AS peak_val, {avg_expr}
+             FROM `{resolved}`"
+        )))
+        .fetch_all(pool)
+        .await?;
+        for r in rows {
+            let yr: i64 = r.try_get("yr")?;
+            let mo: i64 = r.try_get("mo")?;
+            if !(1970..=2200).contains(&yr) || !(1..=12).contains(&mo) {
+                continue;
+            }
+            let bid: i64 = r.try_get("bid")?;
+            let peak: i64 = r.try_get("peak_val")?;
+            let avg: f64 = r.try_get("avg_val")?;
+            ds.monthly_activity_peaks.push(ImportMonthlyActivityPeak {
+                year_month: format!("{yr:04}-{mo:02}"),
+                board_id: bid.max(0),
+                peak_members_online: i32::try_from(peak.max(0)).unwrap_or(0),
+                avg_members_online: avg.max(0.0) as f32,
+            });
+        }
+    }
     Ok(())
 }
 

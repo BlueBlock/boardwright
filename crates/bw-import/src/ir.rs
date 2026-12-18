@@ -190,6 +190,7 @@ pub struct ImportAttachment {
     pub mime_hint: String,
     pub width: Option<i32>,
     pub height: Option<i32>,
+    pub expected_size_bytes: Option<i64>,
     pub download_count: i32,
     pub payload: Option<AttachmentPayload>,
     pub thumbnail_payload: Option<AttachmentPayload>,
@@ -358,6 +359,54 @@ pub struct ImportAuditEvent {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ImportReactionType {
+    pub reaction_key: String,
+    pub emoji: String,
+    pub label: String,
+    pub sort_order: i32,
+    pub is_enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportPostReaction {
+    pub post_id: i64,
+    pub user_id: i64,
+    pub reaction_key: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportBookmark {
+    pub user_id: i64,
+    pub post_id: i64,
+    pub note: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportTopicRating {
+    pub topic_id: i64,
+    pub user_id: i64,
+    pub rating: i16,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportTopicRatingSummary {
+    pub topic_id: i64,
+    pub rating_avg: f32,
+    pub rating_count: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ImportMonthlyActivityPeak {
+    pub year_month: String,
+    pub board_id: i64,
+    pub peak_members_online: i32,
+    pub avg_members_online: f32,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ImportWatermark {
     pub max_user_id: i64,
@@ -405,5 +454,11 @@ pub struct ImportDataset {
     pub reports: Vec<ImportReport>,
     pub report_comments: Vec<ImportReportComment>,
     pub audit_events: Vec<ImportAuditEvent>,
+    pub reaction_types: Vec<ImportReactionType>,
+    pub post_reactions: Vec<ImportPostReaction>,
+    pub bookmarks: Vec<ImportBookmark>,
+    pub topic_ratings: Vec<ImportTopicRating>,
+    pub topic_rating_summaries: Vec<ImportTopicRatingSummary>,
+    pub monthly_activity_peaks: Vec<ImportMonthlyActivityPeak>,
     pub watermark: ImportWatermark,
 }

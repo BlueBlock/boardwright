@@ -651,6 +651,7 @@ pub async fn import_phpbb(
             mime_hint: mime,
             width: None,
             height: None,
+            expected_size_bytes: None,
             download_count: dl,
             payload,
             thumbnail_payload: None,

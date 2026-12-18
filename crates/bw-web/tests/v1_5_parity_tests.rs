@@ -731,3 +731,135 @@ async fn bp011_privacy_first_gif_picker_local_upload_and_external_parsers(pool: 
     assert_eq!(tenor_items[0]["source"], "tenor");
     assert_eq!(tenor_items[0]["title"], "Thumbs Up");
 }
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn full_composer_new_topic_renders_attachment_input_and_binds_draft_attachment(pool: PgPool) {
+    let tmp = TempDir::new().expect("tmp");
+    let cat = ForumRepo::create_category(&pool, "Media", "media", 1)
+        .await
+        .expect("cat");
+    let board = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        1,
+        "Announcements",
+        "announcements",
+        "Release notes",
+        1,
+        true,
+    )
+    .await
+    .expect("board");
+    let (_member, member_cookie, member_csrf) = seed_user(
+        &pool,
+        "attach_author",
+        "v15-pass-secret-123",
+        REGISTERED_GROUP_ID,
+    )
+    .await;
+
+    let state = AppState::build(make_cfg(tmp.path().to_path_buf()), pool.clone(), None, true)
+        .expect("state");
+    let app = build_router(state);
+
+    // 1. Full New Topic composer always exposes data-bw-composer-form and data-bw-attachment-ids
+    let get_comp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/boards/{}/new-topic", board.id))
+                .header(header::COOKIE, &member_cookie)
+                .body(Body::empty())
+                .expect("ok"),
+        )
+        .await
+        .expect("ok");
+    assert_eq!(get_comp.status(), StatusCode::OK);
+    let comp_html = body_text(get_comp).await;
+    assert!(comp_html.contains("data-bw-composer-form"));
+    assert!(comp_html.contains("data-bw-attachment-ids"));
+
+    // 2. Upload a draft image via /composer/attachments
+    let gif_1x1: &[u8] = &[
+        0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x80, 0x00, 0x00, 0xFF, 0xFF,
+        0xFF, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02,
+        0x02, 0x44, 0x01, 0x00, 0x3B,
+    ];
+    let boundary = "----BwComposerAttachBoundary";
+    let mut mp = Vec::new();
+    mp.extend_from_slice(
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\n{member_csrf}\r\n\
+             --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"banner.gif\"\r\nContent-Type: image/gif\r\n\r\n"
+        )
+        .as_bytes(),
+    );
+    mp.extend_from_slice(gif_1x1);
+    mp.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+    let up_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .header(header::ORIGIN, "https://community.example.com")
+                .uri("/composer/attachments")
+                .header(header::COOKIE, &member_cookie)
+                .header("x-csrf-token", &member_csrf)
+                .header(
+                    header::CONTENT_TYPE,
+                    format!("multipart/form-data; boundary={boundary}"),
+                )
+                .body(Body::from(mp))
+                .expect("ok"),
+        )
+        .await
+        .expect("ok");
+    assert_eq!(up_res.status(), StatusCode::CREATED);
+    let up_json: serde_json::Value = serde_json::from_str(&body_text(up_res).await).expect("json");
+    let att_id = up_json["id"].as_i64().expect("att id");
+
+    // 3. Submit New Topic with attachment_ids -> attachment binds to created post and serves 200 OK
+    let post_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .header(header::ORIGIN, "https://community.example.com")
+                .uri(format!("/boards/{}/new-topic", board.id))
+                .header(header::COOKIE, &member_cookie)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={member_csrf}&title=Release+Banner&body_raw=See+image+below&attachment_ids={att_id}"
+                )))
+                .expect("ok"),
+        )
+        .await
+        .expect("ok");
+    assert_eq!(post_res.status(), StatusCode::SEE_OTHER);
+
+    let bound_post_id: Option<i64> =
+        sqlx::query_scalar("SELECT post_id FROM attachments WHERE id = $1")
+            .bind(att_id)
+            .fetch_one(&pool)
+            .await
+            .expect("post_id");
+    assert!(
+        bound_post_id.is_some(),
+        "attachment must bind to new topic post"
+    );
+
+    let fetch_att = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/attachments/{att_id}"))
+                .header(header::COOKIE, &member_cookie)
+                .body(Body::empty())
+                .expect("ok"),
+        )
+        .await
+        .expect("ok");
+    assert_eq!(fetch_att.status(), StatusCode::OK);
+}

@@ -53,12 +53,19 @@ pub struct ImportSummary {
     pub posts: usize,
     pub attachments_present: usize,
     pub attachments_missing: usize,
+    pub attachments_size_mismatch: usize,
     pub polls: usize,
     pub poll_choices: usize,
     pub poll_votes: usize,
     pub pm_conversations: usize,
     pub pm_messages: usize,
     pub bans: usize,
+    pub reaction_types: usize,
+    pub post_reactions: usize,
+    pub bookmarks: usize,
+    pub topic_ratings: usize,
+    pub monthly_activity_peaks: usize,
+    pub warnings: Vec<String>,
     pub collisions: CollisionSummary,
     pub watermark: ImportWatermark,
 }
@@ -96,14 +103,24 @@ pub async fn load_dataset(
     let mut post_att_refs: HashMap<i64, HashMap<i64, AttachmentRef>> = HashMap::new();
     let mut present_attachments = 0usize;
     let mut missing_attachments = 0usize;
+    let mut size_mismatch_attachments = 0usize;
     for att in &dataset.attachments {
-        let has_payload = match &att.payload {
-            Some(AttachmentPayload::FilePath(p)) => p.is_file(),
-            Some(AttachmentPayload::Bytes(_)) => true,
-            None => false,
+        let actual_len = match &att.payload {
+            Some(AttachmentPayload::FilePath(p)) => std::fs::metadata(p)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len()),
+            Some(AttachmentPayload::Bytes(b)) => Some(b.len() as u64),
+            None => None,
         };
-        if has_payload {
+        if let Some(len) = actual_len {
             present_attachments += 1;
+            if let Some(exp) = att.expected_size_bytes
+                && exp > 0
+                && i64::try_from(len).unwrap_or(-1) != exp
+            {
+                size_mismatch_attachments += 1;
+            }
             if let Some(pid) = att.post_id {
                 let is_img = is_image_filename(&att.filename, &att.mime_hint);
                 post_att_refs.entry(pid).or_default().insert(
@@ -141,17 +158,25 @@ pub async fn load_dataset(
         posts: dataset.posts.len(),
         attachments_present: present_attachments,
         attachments_missing: missing_attachments,
+        attachments_size_mismatch: size_mismatch_attachments,
         polls: dataset.polls.len(),
         poll_choices: dataset.poll_choices.len(),
         poll_votes: dataset.poll_votes.len(),
         pm_conversations: dataset.pm_conversations.len(),
         pm_messages: dataset.pm_messages.len(),
         bans: dataset.bans.len(),
+        reaction_types: dataset.reaction_types.len(),
+        post_reactions: dataset.post_reactions.len(),
+        bookmarks: dataset.bookmarks.len(),
+        topic_ratings: dataset.topic_ratings.len() + dataset.topic_rating_summaries.len(),
+        monthly_activity_peaks: dataset.monthly_activity_peaks.len(),
+        warnings: Vec::new(),
         collisions,
         watermark: dataset.watermark.clone(),
     };
 
     if opts.dry_run {
+        append_attachment_warnings(&mut summary);
         return Ok(summary);
     }
 
@@ -163,19 +188,43 @@ pub async fn load_dataset(
     load_polls(pool, &dataset).await?;
     load_topics_and_redirects(pool, &dataset).await?;
     load_posts_batched(pool, &dataset.posts, &rendered_posts, &opts.ts_config).await?;
-    let (loaded_ok, loaded_missing) = load_attachments(pool, blob_store, &dataset).await?;
+    let (loaded_ok, loaded_missing, loaded_size_mismatch) =
+        load_attachments(pool, blob_store, &dataset).await?;
     summary.attachments_present = loaded_ok;
     summary.attachments_missing = loaded_missing;
+    summary.attachments_size_mismatch = loaded_size_mismatch;
+    append_attachment_warnings(&mut summary);
     load_poll_votes(pool, &dataset).await?;
     load_smileys_and_custom_fields(pool, &dataset).await?;
     load_pms(pool, &dataset, &smiley_defs, &opts.base_path).await?;
     load_bans_read_state_and_mod(pool, &dataset).await?;
+    let mod_counts = load_optional_mod_tables(pool, &dataset).await?;
+    summary.reaction_types = mod_counts.reaction_types;
+    summary.post_reactions = mod_counts.post_reactions;
+    summary.bookmarks = mod_counts.bookmarks;
+    summary.topic_ratings = mod_counts.topic_ratings;
+    summary.monthly_activity_peaks = mod_counts.monthly_activity_peaks;
 
     let _ = ForumRepo::recalculate_all_counters(pool).await?;
     sync_identity_sequences(pool).await?;
     save_watermark(pool, &dataset.watermark).await?;
 
     Ok(summary)
+}
+
+fn append_attachment_warnings(summary: &mut ImportSummary) {
+    if summary.attachments_missing > 0 {
+        summary.warnings.push(format!(
+            "{} attachment file(s) missing or unreadable on disk (skipped without aborting import)",
+            summary.attachments_missing
+        ));
+    }
+    if summary.attachments_size_mismatch > 0 {
+        summary.warnings.push(format!(
+            "{} attachment file(s) had disk size differing from source metadata (ingested actual disk bytes and SHA-256)",
+            summary.attachments_size_mismatch
+        ));
+    }
 }
 
 fn strip_nul(s: &mut String) {
@@ -298,6 +347,20 @@ fn strip_nul_bytes_dataset(ds: &mut ImportDataset) {
         strip_nul(&mut ev.actor_name_snapshot);
         strip_nul(&mut ev.action);
         strip_nul(&mut ev.target_type);
+    }
+    for rt in &mut ds.reaction_types {
+        strip_nul(&mut rt.reaction_key);
+        strip_nul(&mut rt.emoji);
+        strip_nul(&mut rt.label);
+    }
+    for pr in &mut ds.post_reactions {
+        strip_nul(&mut pr.reaction_key);
+    }
+    for bm in &mut ds.bookmarks {
+        strip_nul(&mut bm.note);
+    }
+    for mp in &mut ds.monthly_activity_peaks {
+        strip_nul(&mut mp.year_month);
     }
 }
 
@@ -930,7 +993,7 @@ async fn load_attachments(
     pool: &PgPool,
     blob_store: &dyn BlobStore,
     dataset: &ImportDataset,
-) -> Result<(usize, usize), ImportError> {
+) -> Result<(usize, usize, usize), ImportError> {
     let valid_posts: HashSet<i64> = sqlx::query_scalar("SELECT id FROM posts")
         .fetch_all(pool)
         .await?
@@ -944,17 +1007,24 @@ async fn load_attachments(
 
     let mut ok_count = 0usize;
     let mut missing_count = 0usize;
+    let mut size_mismatch_count = 0usize;
 
     for att in &dataset.attachments {
         if !att.is_avatar && att.post_id.is_none_or(|pid| !valid_posts.contains(&pid)) {
             continue;
         }
-        let Some(data) = read_payload_bytes(att.payload.as_ref())? else {
+        let Some(data) = read_payload_bytes(att.payload.as_ref()) else {
             missing_count += 1;
             continue;
         };
 
         let size_bytes = i64::try_from(data.len()).unwrap_or(0);
+        if let Some(exp) = att.expected_size_bytes
+            && exp > 0
+            && size_bytes != exp
+        {
+            size_mismatch_count += 1;
+        }
         let sha_bytes = Sha256::digest(&data).to_vec();
         let sha_hex = hex::encode(&sha_bytes);
         let mime = detect_mime(&att.filename, &att.mime_hint, &data);
@@ -968,7 +1038,7 @@ async fn load_attachments(
         };
         blob_store.put(&key, Bytes::from(data)).await?;
 
-        let thumb_key = if let Some(t_bytes) = read_payload_bytes(att.thumbnail_payload.as_ref())? {
+        let thumb_key = if let Some(t_bytes) = read_payload_bytes(att.thumbnail_payload.as_ref()) {
             let t_sha = hex::encode(Sha256::digest(&t_bytes));
             let tk = thumbnail_storage_key(AttachmentId(att.id), &t_sha);
             blob_store.put(&tk, Bytes::from(t_bytes)).await?;
@@ -1016,7 +1086,7 @@ async fn load_attachments(
         ok_count += 1;
     }
 
-    Ok((ok_count, missing_count))
+    Ok((ok_count, missing_count, size_mismatch_count))
 }
 
 async fn load_poll_votes(pool: &PgPool, dataset: &ImportDataset) -> Result<(), ImportError> {
@@ -1661,6 +1731,322 @@ async fn load_bans_read_state_and_mod(
     Ok(())
 }
 
+#[derive(Default)]
+struct OptionalModCounts {
+    reaction_types: usize,
+    post_reactions: usize,
+    bookmarks: usize,
+    topic_ratings: usize,
+    monthly_activity_peaks: usize,
+}
+
+async fn load_optional_mod_tables(
+    pool: &PgPool,
+    dataset: &ImportDataset,
+) -> Result<OptionalModCounts, ImportError> {
+    let mut counts = OptionalModCounts::default();
+    if dataset.reaction_types.is_empty()
+        && dataset.post_reactions.is_empty()
+        && dataset.bookmarks.is_empty()
+        && dataset.topic_ratings.is_empty()
+        && dataset.topic_rating_summaries.is_empty()
+        && dataset.monthly_activity_peaks.is_empty()
+    {
+        return Ok(counts);
+    }
+
+    let valid_users: HashSet<i64> = sqlx::query_scalar("SELECT id FROM users")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect();
+    let valid_posts: HashSet<i64> = sqlx::query_scalar("SELECT id FROM posts")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect();
+    let valid_topics: HashSet<i64> = sqlx::query_scalar("SELECT id FROM topics")
+        .fetch_all(pool)
+        .await?
+        .into_iter()
+        .collect();
+
+    // 1. Post Reactions (`plg_reactions_types` + `plg_reactions_posts`)
+    if !dataset.reaction_types.is_empty() || !dataset.post_reactions.is_empty() {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS plg_reactions_types (
+                reaction_key TEXT PRIMARY KEY,
+                emoji        TEXT NOT NULL,
+                label        TEXT NOT NULL,
+                sort_order   INTEGER NOT NULL DEFAULT 0,
+                is_enabled   BOOLEAN NOT NULL DEFAULT TRUE
+            )",
+        )
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS plg_reactions_posts (
+                post_id      BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                user_id      BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                reaction_key TEXT NOT NULL REFERENCES plg_reactions_types(reaction_key) ON DELETE CASCADE,
+                created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (post_id, user_id, reaction_key)
+            )",
+        )
+        .execute(pool)
+        .await?;
+
+        let mut valid_keys: HashSet<String> =
+            sqlx::query_scalar("SELECT reaction_key FROM plg_reactions_types")
+                .fetch_all(pool)
+                .await?
+                .into_iter()
+                .collect();
+
+        for rt in &dataset.reaction_types {
+            let key = rt.reaction_key.trim();
+            if key.is_empty() {
+                continue;
+            }
+            sqlx::query(
+                "INSERT INTO plg_reactions_types (reaction_key, emoji, label, sort_order, is_enabled)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (reaction_key) DO NOTHING",
+            )
+            .bind(key)
+            .bind(&rt.emoji)
+            .bind(&rt.label)
+            .bind(rt.sort_order)
+            .bind(rt.is_enabled)
+            .execute(pool)
+            .await?;
+            valid_keys.insert(key.to_string());
+            counts.reaction_types += 1;
+        }
+
+        const RX_BATCH: usize = 5_000;
+        for chunk in dataset.post_reactions.chunks(RX_BATCH) {
+            let mut post_ids = Vec::with_capacity(chunk.len());
+            let mut user_ids = Vec::with_capacity(chunk.len());
+            let mut keys = Vec::with_capacity(chunk.len());
+            let mut createds = Vec::with_capacity(chunk.len());
+            for pr in chunk {
+                if valid_posts.contains(&pr.post_id)
+                    && valid_users.contains(&pr.user_id)
+                    && valid_keys.contains(&pr.reaction_key)
+                {
+                    post_ids.push(pr.post_id);
+                    user_ids.push(pr.user_id);
+                    keys.push(pr.reaction_key.as_str());
+                    createds.push(pr.created_at);
+                }
+            }
+            if post_ids.is_empty() {
+                continue;
+            }
+            let res = sqlx::query(
+                "INSERT INTO plg_reactions_posts (post_id, user_id, reaction_key, created_at)
+                 SELECT pid, uid, rkey, ts
+                 FROM UNNEST($1::bigint[], $2::bigint[], $3::text[], $4::timestamptz[])
+                      AS v(pid, uid, rkey, ts)
+                 ON CONFLICT (post_id, user_id, reaction_key) DO NOTHING",
+            )
+            .bind(&post_ids)
+            .bind(&user_ids)
+            .bind(&keys)
+            .bind(&createds)
+            .execute(pool)
+            .await?;
+            counts.post_reactions += usize::try_from(res.rows_affected()).unwrap_or(0);
+        }
+    }
+
+    // 2. Message Bookmarks (`plg_bookmarks_items`)
+    if !dataset.bookmarks.is_empty() {
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS plg_bookmarks_items (
+                user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                post_id    BIGINT NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+                note       TEXT NOT NULL DEFAULT '',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (user_id, post_id)
+            )",
+        )
+        .execute(pool)
+        .await?;
+        sqlx::query(
+            "CREATE INDEX IF NOT EXISTS idx_plg_bookmarks_user
+             ON plg_bookmarks_items (user_id, created_at DESC)",
+        )
+        .execute(pool)
+        .await?;
+
+        const BM_BATCH: usize = 5_000;
+        for chunk in dataset.bookmarks.chunks(BM_BATCH) {
+            let mut user_ids = Vec::with_capacity(chunk.len());
+            let mut post_ids = Vec::with_capacity(chunk.len());
+            let mut notes = Vec::with_capacity(chunk.len());
+            let mut createds = Vec::with_capacity(chunk.len());
+            for bm in chunk {
+                if valid_users.contains(&bm.user_id) && valid_posts.contains(&bm.post_id) {
+                    user_ids.push(bm.user_id);
+                    post_ids.push(bm.post_id);
+                    notes.push(bm.note.as_str());
+                    createds.push(bm.created_at);
+                }
+            }
+            if user_ids.is_empty() {
+                continue;
+            }
+            let res = sqlx::query(
+                "INSERT INTO plg_bookmarks_items (user_id, post_id, note, created_at)
+                 SELECT uid, pid, note, ts
+                 FROM UNNEST($1::bigint[], $2::bigint[], $3::text[], $4::timestamptz[])
+                      AS v(uid, pid, note, ts)
+                 ON CONFLICT (user_id, post_id) DO NOTHING",
+            )
+            .bind(&user_ids)
+            .bind(&post_ids)
+            .bind(&notes)
+            .bind(&createds)
+            .execute(pool)
+            .await?;
+            counts.bookmarks += usize::try_from(res.rows_affected()).unwrap_or(0);
+        }
+    }
+
+    // 3. Topic Ratings (`topic_ratings` + topic summaries + enable board toggle where ratings exist)
+    if !dataset.topic_ratings.is_empty() || !dataset.topic_rating_summaries.is_empty() {
+        let mut rated_topics: HashSet<i64> = HashSet::new();
+        const TR_BATCH: usize = 5_000;
+        for chunk in dataset.topic_ratings.chunks(TR_BATCH) {
+            let mut topic_ids = Vec::with_capacity(chunk.len());
+            let mut user_ids = Vec::with_capacity(chunk.len());
+            let mut ratings = Vec::with_capacity(chunk.len());
+            let mut createds = Vec::with_capacity(chunk.len());
+            for tr in chunk {
+                if valid_topics.contains(&tr.topic_id)
+                    && valid_users.contains(&tr.user_id)
+                    && (1..=5).contains(&tr.rating)
+                {
+                    topic_ids.push(tr.topic_id);
+                    user_ids.push(tr.user_id);
+                    ratings.push(tr.rating);
+                    createds.push(tr.created_at);
+                    rated_topics.insert(tr.topic_id);
+                }
+            }
+            if topic_ids.is_empty() {
+                continue;
+            }
+            let res = sqlx::query(
+                "INSERT INTO topic_ratings (topic_id, user_id, rating, updated_at)
+                 SELECT tid, uid, rate, ts
+                 FROM UNNEST($1::bigint[], $2::bigint[], $3::smallint[], $4::timestamptz[])
+                      AS v(tid, uid, rate, ts)
+                 ON CONFLICT (topic_id, user_id) DO NOTHING",
+            )
+            .bind(&topic_ids)
+            .bind(&user_ids)
+            .bind(&ratings)
+            .bind(&createds)
+            .execute(pool)
+            .await?;
+            counts.topic_ratings += usize::try_from(res.rows_affected()).unwrap_or(0);
+        }
+
+        if !rated_topics.is_empty() {
+            let tids: Vec<i64> = rated_topics.iter().copied().collect();
+            sqlx::query(
+                "WITH agg AS (
+                    SELECT topic_id,
+                           COALESCE(AVG(rating)::real, 0.0) AS avg_val,
+                           COUNT(*)::int AS cnt
+                    FROM topic_ratings
+                    WHERE topic_id = ANY($1)
+                    GROUP BY topic_id
+                 )
+                 UPDATE topics t
+                 SET rating_avg = agg.avg_val, rating_count = agg.cnt
+                 FROM agg
+                 WHERE t.id = agg.topic_id",
+            )
+            .bind(&tids)
+            .execute(pool)
+            .await?;
+        }
+
+        for s in &dataset.topic_rating_summaries {
+            if valid_topics.contains(&s.topic_id)
+                && !rated_topics.contains(&s.topic_id)
+                && s.rating_count > 0
+            {
+                let clamped_avg = s.rating_avg.clamp(1.0, 5.0);
+                sqlx::query(
+                    "UPDATE topics
+                     SET rating_avg = $2, rating_count = $3
+                     WHERE id = $1 AND rating_count = 0",
+                )
+                .bind(s.topic_id)
+                .bind(clamped_avg)
+                .bind(s.rating_count)
+                .execute(pool)
+                .await?;
+                rated_topics.insert(s.topic_id);
+                counts.topic_ratings += 1;
+            }
+        }
+
+        if !rated_topics.is_empty() {
+            let tids: Vec<i64> = rated_topics.into_iter().collect();
+            sqlx::query(
+                "UPDATE boards
+                 SET enable_topic_ratings = TRUE
+                 WHERE id IN (SELECT DISTINCT board_id FROM topics WHERE id = ANY($1))",
+            )
+            .bind(&tids)
+            .execute(pool)
+            .await?;
+        }
+    }
+
+    // 4. Optional Historical Monthly Activity Peaks (`plg_activity_monthly`)
+    if !dataset.monthly_activity_peaks.is_empty() {
+        let valid_boards: HashSet<i64> = sqlx::query_scalar("SELECT id FROM boards")
+            .fetch_all(pool)
+            .await?
+            .into_iter()
+            .collect();
+        for mp in &dataset.monthly_activity_peaks {
+            let ym = mp.year_month.trim();
+            if ym.len() != 7 || !ym.as_bytes().get(4).is_some_and(|&b| b == b'-') {
+                continue;
+            }
+            if mp.board_id != 0 && !valid_boards.contains(&mp.board_id) {
+                continue;
+            }
+            sqlx::query(
+                "INSERT INTO plg_activity_monthly (
+                    year_month, board_id, peak_members_online, avg_members_online, is_frozen
+                 )
+                 VALUES ($1, $2, $3, $4, FALSE)
+                 ON CONFLICT (year_month, board_id) DO UPDATE SET
+                    peak_members_online = GREATEST(plg_activity_monthly.peak_members_online, EXCLUDED.peak_members_online),
+                    avg_members_online = GREATEST(plg_activity_monthly.avg_members_online, EXCLUDED.avg_members_online)",
+            )
+            .bind(ym)
+            .bind(mp.board_id)
+            .bind(mp.peak_members_online.max(0))
+            .bind(mp.avg_members_online.max(0.0))
+            .execute(pool)
+            .await?;
+            counts.monthly_activity_peaks += 1;
+        }
+    }
+
+    Ok(counts)
+}
+
 pub async fn sync_identity_sequences(pool: &PgPool) -> Result<(), ImportError> {
     for table in IDENTITY_TABLES {
         let sql = format!(
@@ -1686,15 +2072,15 @@ async fn save_watermark(pool: &PgPool, wm: &ImportWatermark) -> Result<(), Impor
     Ok(())
 }
 
-fn read_payload_bytes(payload: Option<&AttachmentPayload>) -> Result<Option<Vec<u8>>, ImportError> {
+fn read_payload_bytes(payload: Option<&AttachmentPayload>) -> Option<Vec<u8>> {
     match payload {
-        None => Ok(None),
-        Some(AttachmentPayload::Bytes(b)) => Ok(Some(b.clone())),
+        None => None,
+        Some(AttachmentPayload::Bytes(b)) => Some(b.clone()),
         Some(AttachmentPayload::FilePath(p)) => {
             if !p.is_file() {
-                return Ok(None);
+                return None;
             }
-            Ok(Some(std::fs::read(p)?))
+            std::fs::read(p).ok()
         }
     }
 }

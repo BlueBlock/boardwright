@@ -2,6 +2,15 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.4] - 2026-12-18
+
+### Added / Improved
+- **Optional Third-Party SMF Mod Table Importers (`BP-012`):** Extended `bw-import` and `bw-import-smf` to automatically detect and idempotently (`ON CONFLICT DO NOTHING`) import popular optional SMF mod tables when present: post reactions (`{prefix}rates_types` + `{prefix}rates` → `plg_reactions_*`), message bookmarks (`{prefix}message_bookmarks` → `plg_bookmarks_items`), and topic ratings (`{prefix}topic_ratings` → `topic_ratings` + recalculated `topics.rating_avg` / `rating_count`, supporting both per-user and aggregate schemas and automatically enabling ratings on boards with imported ratings). Also added the optional generic `--import-activity-peaks-table <TABLE>` CLI flag on `boardwright import smf` for importing historical monthly online peaks into `plg_activity_monthly`, and updated `boardwright audit smf` to classify these tables under `optional_plugin`.
+- **Attachment Import Resilience (`BP-012`):** Hardened `bw-import` and `bw-import-smf` attachment ingestion so disk files whose size differs from source metadata are still ingested cleanly using actual disk bytes and SHA-256 (`attachments_size_mismatch` count + summary warning), and missing/unreadable disk files are counted and logged in `summary.warnings` without aborting the import.
+
+### Fixed
+- **Full-Composer Attachment Binding:** `themes/default/pages/composer.html` now unconditionally wires `data-bw-composer-form`, `data-draft-url`, `data-upload-url`, and `<input type="hidden" name="attachment_ids" data-bw-attachment-ids>` so clipboard-pasted or uploaded draft attachments on the full New Topic and Reply pages always bind to the published post (preventing orphaned draft attachments).
+
 ## [1.5.3] - 2026-12-18
 
 ### Added / Improved

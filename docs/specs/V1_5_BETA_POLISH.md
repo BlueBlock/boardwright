@@ -153,13 +153,13 @@
 
 ---
 
-## Approved — Batch C (`v1.5.4` — SMF Third-Party Mod Importers & Attachment Resilience)
+## Shipped (`v1.5.4` — SMF Third-Party Mod Importers & Attachment Resilience)
 
 ### `BP-012` — Optional Third-Party SMF Mod Table Importers & Attachment Resilience
 - **Type:** Migration (`P2`)
-- **Status:** `Approved (v1.5.4)`
+- **Status:** `Shipped (v1.5.4)`
 - **Specification:**
-  - Extend `bw-import` IR and `bw-import-smf` to auto-detect and idempotently import optional third-party SMF tables when present: post reactions (`{prefix}rates_types` + `{prefix}rates` → `plg_reactions_*`), message bookmarks (`{prefix}message_bookmarks` → `plg_bookmarks_items`), topic ratings (`{prefix}topic_ratings` → `topic_ratings`), and optional historical monthly online-peak summaries via a generic CLI flag.
+  - Extend `bw-import` IR and `bw-import-smf` to auto-detect and idempotently import optional third-party SMF tables when present: post reactions (`{prefix}rates_types` + `{prefix}rates` → `plg_reactions_*`), message bookmarks (`{prefix}message_bookmarks` → `plg_bookmarks_items`), topic ratings (`{prefix}topic_ratings` → `topic_ratings`), and optional historical monthly online-peak summaries via a generic CLI flag (`--import-activity-peaks-table`).
   - Tolerate attachment file-size mismatches (record actual file bytes + SHA-256 and emit summary warning) and missing files on disk (log warning without aborting import).
 
 ---

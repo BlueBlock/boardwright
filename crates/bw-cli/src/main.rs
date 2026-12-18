@@ -251,6 +251,9 @@ enum ImportCommand {
         /// Import only user accounts, groups, password hashes, 2FA secrets, bans, and custom avatars (no boards, topics, posts, PMs, or post attachments)
         #[arg(long, default_value_t = false)]
         users_only: bool,
+        /// Optional source table name (with or without prefix) holding historical monthly online-peak rows to import into `plg_activity_monthly`
+        #[arg(long)]
+        import_activity_peaks_table: Option<String>,
         /// Optional 32-byte key (hex or base64) to re-encrypt imported SMF 2.1 TOTP secrets
         #[arg(long, env = "BW__SECURITY__TOTP_ENCRYPTION_KEY")]
         totp_encryption_key: Option<String>,
@@ -492,13 +495,14 @@ enum DevCommand {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let cli = Cli::parse();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
 
-    match run().await {
+    match Box::pin(run(cli)).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(RunError::Blocked(msg)) => {
             eprintln!("Blocked: {msg}");
@@ -533,8 +537,7 @@ impl From<bw_db::error::DbError> for RunError {
     }
 }
 
-async fn run() -> Result<(), RunError> {
-    let cli = Cli::parse();
+async fn run(cli: Cli) -> Result<(), RunError> {
     match cli.command {
         Some(Command::Status) | None => {
             println!(
@@ -1096,6 +1099,7 @@ async fn run() -> Result<(), RunError> {
                     dry_run,
                     delta,
                     users_only,
+                    import_activity_peaks_table,
                     totp_encryption_key,
                     output_json,
                 },
@@ -1135,7 +1139,7 @@ async fn run() -> Result<(), RunError> {
                 "Importing SMF database at {} (dry_run={dry_run}, delta={delta})...",
                 mask_dsn_password(&mysql_url)
             );
-            let result = import_smf(
+            let result = Box::pin(import_smf(
                 &ImportSmfConfig {
                     mysql_url,
                     prefix,
@@ -1144,13 +1148,14 @@ async fn run() -> Result<(), RunError> {
                     dry_run,
                     delta,
                     users_only,
+                    activity_peaks_table: import_activity_peaks_table,
                     totp_key,
                     ts_config: "english".to_string(),
                     base_path: String::new(),
                 },
                 &pg_pool,
                 &blob_store,
-            )
+            ))
             .await
             .map_err(map_smf_err)?;
 

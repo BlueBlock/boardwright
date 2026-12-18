@@ -60,6 +60,10 @@ const WAVE2_INTERACTIVE: &[&str] = &[
 
 const OPTIONAL_PLUGIN: &[&str] = &[
     "user_likes",
+    "rates_types",
+    "rates",
+    "message_bookmarks",
+    "topic_ratings",
     "log_activity",
     "calendar",
     "calendar_holidays",

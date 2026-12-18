@@ -72,6 +72,11 @@ async fn drop_prefixed_tables(mp: &MySqlPool, prefix: &str) {
         "log_actions",
         "sessions",
         "custom_mod_notes",
+        "rates_types",
+        "rates",
+        "message_bookmarks",
+        "topic_ratings",
+        "monthly_peaks_ext",
     ];
     for t in tables {
         let _ = raw_mysql(&format!("DROP TABLE IF EXISTS `{prefix}{t}`"))
@@ -686,6 +691,7 @@ async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity(pp: sq
                 dry_run: true,
                 delta: false,
                 users_only: false,
+                activity_peaks_table: None,
                 totp_key: Some(totp_key),
                 ts_config: "english".to_string(),
                 base_path: String::new(),
@@ -714,6 +720,7 @@ async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity(pp: sq
                 dry_run: false,
                 delta: false,
                 users_only: false,
+                activity_peaks_table: None,
                 totp_key: Some(totp_key),
                 ts_config: "english".to_string(),
                 base_path: String::new(),
@@ -828,6 +835,7 @@ async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity(pp: sq
                 dry_run: false,
                 delta: true,
                 users_only: false,
+                activity_peaks_table: None,
                 totp_key: Some(totp_key),
                 ts_config: "english".to_string(),
                 base_path: String::new(),
@@ -852,4 +860,227 @@ async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity(pp: sq
 
         drop_prefixed_tables(&mp, prefix).await;
     }
+}
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn bp012_smf_optional_mod_tables_and_attachment_resilience_e2e(pp: sqlx::PgPool) {
+    let Ok(mysql_url) = std::env::var("TEST_MYSQL_URL") else {
+        assert!(
+            std::env::var("BW_REQUIRE_E2E").ok().as_deref() != Some("1"),
+            "BW_REQUIRE_E2E=1 is set but TEST_MYSQL_URL is missing"
+        );
+        eprintln!("Skipping bp012 SMF mod table E2E test: set TEST_MYSQL_URL to run");
+        return;
+    };
+
+    let prefix = "smf_bp12_";
+    let tmp_att = TempDir::new().expect("tmp att");
+    let tmp_data = TempDir::new().expect("tmp data");
+    let mp = reset_isolated_test_dbs(&mysql_url, &pp).await;
+    seed_synthetic_smf_corpus(&mp, prefix, true, tmp_att.path()).await;
+
+    // 1. Seed optional third-party SMF mod tables: rates_types + rates, message_bookmarks,
+    //    topic_ratings, and an opt-in monthly peaks table.
+    raw_mysql(&format!(
+        "CREATE TABLE `{prefix}rates_types` (
+            id_type INT PRIMARY KEY, name VARCHAR(80), emoji VARCHAR(16), sort_order INT DEFAULT 0
+         )"
+    ))
+    .execute(&mp)
+    .await
+    .expect("rates_types");
+    raw_mysql(&format!(
+        "INSERT INTO `{prefix}rates_types` VALUES
+         (1, 'Like', '', 1),
+         (2, 'Helpful', '', 2)"
+    ))
+    .execute(&mp)
+    .await
+    .expect("ins rates_types");
+
+    raw_mysql(&format!(
+        "CREATE TABLE `{prefix}rates` (
+            id_msg BIGINT NOT NULL, id_member BIGINT NOT NULL, id_type INT NOT NULL, rate_time BIGINT DEFAULT 0
+         )"
+    ))
+    .execute(&mp)
+    .await
+    .expect("rates");
+    raw_mysql(&format!(
+        "INSERT INTO `{prefix}rates` VALUES
+         (100, 1, 1, 1700001000),
+         (100, 2, 1, 1700001010),
+         (101, 3, 2, 1700001020)"
+    ))
+    .execute(&mp)
+    .await
+    .expect("ins rates");
+
+    raw_mysql(&format!(
+        "CREATE TABLE `{prefix}message_bookmarks` (
+            id_member BIGINT NOT NULL, id_msg BIGINT NOT NULL, note VARCHAR(255) DEFAULT '', created_at BIGINT DEFAULT 0
+         )"
+    ))
+    .execute(&mp)
+    .await
+    .expect("bookmarks");
+    raw_mysql(&format!(
+        "INSERT INTO `{prefix}message_bookmarks` VALUES
+         (1, 100, 'Great reference post', 1700001100),
+         (2, 101, '', 1700001200)"
+    ))
+    .execute(&mp)
+    .await
+    .expect("ins bookmarks");
+
+    raw_mysql(&format!(
+        "CREATE TABLE `{prefix}topic_ratings` (
+            id_topic BIGINT NOT NULL, id_member BIGINT NOT NULL, rating TINYINT NOT NULL, rate_time BIGINT DEFAULT 0
+         )"
+    ))
+    .execute(&mp)
+    .await
+    .expect("topic_ratings");
+    raw_mysql(&format!(
+        "INSERT INTO `{prefix}topic_ratings` VALUES
+         (10, 1, 5, 1700001300),
+         (10, 2, 4, 1700001310)"
+    ))
+    .execute(&mp)
+    .await
+    .expect("ins topic_ratings");
+
+    raw_mysql(&format!(
+        "CREATE TABLE `{prefix}monthly_peaks_ext` (
+            `year_month` VARCHAR(7) PRIMARY KEY, peak_members_online INT NOT NULL, avg_members_online DOUBLE NOT NULL
+         )"
+    ))
+    .execute(&mp)
+    .await
+    .expect("peaks");
+    raw_mysql(&format!(
+        "INSERT INTO `{prefix}monthly_peaks_ext` VALUES ('2025-11', 84, 31.5), ('2025-12', 97, 36.2)"
+    ))
+    .execute(&mp)
+    .await
+    .expect("ins peaks");
+
+    // 2. Attachment anomalies:
+    //    - Deliberately corrupt `size` metadata on existing attachment #1 (size mismatch)
+    //    - Add attachment #99 whose disk file does NOT exist (missing file)
+    raw_mysql(&format!(
+        "UPDATE `{prefix}attachments` SET size = 999999 WHERE id_attach = 1"
+    ))
+    .execute(&mp)
+    .await
+    .expect("size mismatch");
+    raw_mysql(&format!(
+        "INSERT INTO `{prefix}attachments`
+         (id_attach, id_thumb, id_msg, id_member, id_folder, attachment_type, filename, file_hash, size, downloads, width, height, mime_type)
+         VALUES (99, 0, 100, 1, 1, 0, 'ghost.png', 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef', 1234, 0, 0, 0, 'image/png')"
+    ))
+    .execute(&mp)
+    .await
+    .expect("missing attach row");
+
+    // 3. Audit classifies the optional mod tables cleanly
+    let audit = audit_smf(&AuditSmfConfig {
+        mysql_url: mysql_url.clone(),
+        prefix: prefix.to_string(),
+        attachments_dir_overrides: Vec::new(),
+        custom_avatar_dir_override: None,
+        bbcode_workers: Some(2),
+        fail_on_missing_attach: false,
+    })
+    .await
+    .expect("audit");
+    for stem in ["rates_types", "rates", "message_bookmarks", "topic_ratings"] {
+        assert!(
+            audit
+                .tables
+                .optional_plugin
+                .iter()
+                .any(|t| t.name == format!("{prefix}{stem}")),
+            "expected {stem} in optional_plugin"
+        );
+    }
+    assert_eq!(audit.attachments.size_mismatch, 1);
+    assert_eq!(audit.attachments.missing_files, 1);
+
+    // 4. Live import completes cleanly without aborting, records warnings, and populates all mod tables
+    let blob_store = LocalBlobStore::new(tmp_data.path().to_path_buf());
+    let cfg = ImportSmfConfig {
+        mysql_url: mysql_url.clone(),
+        prefix: prefix.to_string(),
+        attachments_dir_overrides: Vec::new(),
+        custom_avatar_dir_override: None,
+        dry_run: false,
+        delta: false,
+        users_only: false,
+        activity_peaks_table: Some("monthly_peaks_ext".to_string()),
+        totp_key: Some([0x42u8; 32]),
+        ts_config: "english".to_string(),
+        base_path: String::new(),
+    };
+    let live = import_smf(&cfg, &pp, &blob_store)
+        .await
+        .expect("live import");
+    let parity = live.parity.expect("parity");
+    assert!(parity.passed, "parity failures: {:?}", parity.failures);
+    assert_eq!(live.summary.attachments_present, 2); // #1 (size-mismatched but real bytes) + #3 (avatar)
+    assert_eq!(live.summary.attachments_missing, 1); // #99 missing on disk
+    assert_eq!(live.summary.attachments_size_mismatch, 1); // #1 had size=999999 vs actual disk bytes
+    assert_eq!(live.summary.warnings.len(), 2);
+    assert_eq!(live.summary.reaction_types, 2);
+    assert_eq!(live.summary.post_reactions, 3);
+    assert_eq!(live.summary.bookmarks, 2);
+    assert_eq!(live.summary.topic_ratings, 2);
+    assert_eq!(live.summary.monthly_activity_peaks, 2);
+
+    let rx_cnt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM plg_reactions_posts")
+        .fetch_one(&pp)
+        .await
+        .expect("rx cnt");
+    let bm_cnt: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM plg_bookmarks_items")
+        .fetch_one(&pp)
+        .await
+        .expect("bm cnt");
+    let (rating_avg, rating_count): (f32, i32) =
+        sqlx::query_as("SELECT rating_avg, rating_count FROM topics WHERE id = 10")
+            .fetch_one(&pp)
+            .await
+            .expect("topic rating");
+    let board_ratings_on: bool =
+        sqlx::query_scalar("SELECT enable_topic_ratings FROM boards WHERE id = 1")
+            .fetch_one(&pp)
+            .await
+            .expect("board flag");
+    let peak_dec: i32 = sqlx::query_scalar(
+        "SELECT peak_members_online FROM plg_activity_monthly WHERE year_month = '2025-12' AND board_id = 0",
+    )
+    .fetch_one(&pp)
+    .await
+    .expect("peak");
+
+    assert_eq!(rx_cnt, 3);
+    assert_eq!(bm_cnt, 2);
+    assert_eq!(rating_count, 2);
+    assert!((rating_avg - 4.5).abs() < 0.01);
+    assert!(board_ratings_on);
+    assert_eq!(peak_dec, 97);
+
+    // 5. Re-running import is 100% idempotent (zero duplicate reactions, bookmarks, or ratings)
+    let rerun = import_smf(&cfg, &pp, &blob_store)
+        .await
+        .expect("idempotent rerun");
+    assert_eq!(rerun.summary.post_reactions, 0);
+    assert_eq!(rerun.summary.bookmarks, 0);
+    assert_eq!(rerun.summary.topic_ratings, 0);
+    let rx_cnt_after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM plg_reactions_posts")
+        .fetch_one(&pp)
+        .await
+        .expect("rx after");
+    assert_eq!(rx_cnt_after, 3);
+
+    drop_prefixed_tables(&mp, prefix).await;
 }

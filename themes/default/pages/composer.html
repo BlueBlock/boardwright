@@ -16,8 +16,9 @@
   </div>
   <div class="bw-panel-body" style="padding: 16px;">
     {% if error %}{{ ui.flash_alert("danger", error) }}{% endif %}
-    <form method="post" action="{{ form_action }}" style="display: grid; gap: 12px;">
+    <form method="post" action="{{ form_action }}" style="display: grid; gap: 12px;" data-bw-composer-form data-draft-url="{{ url_for('/composer/drafts') }}" data-upload-url="{{ url_for('/composer/attachments') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="attachment_ids" value="{{ draft_attachment_ids | default('', true) }}" data-bw-attachment-ids>
       {% if show_title -%}
       {% if prefixes and prefixes | length > 0 -%}
       <label>
@@ -74,10 +75,6 @@
       </label>
       {% endif -%}
 
-      {% if draft_attachment_ids -%}
-      <input type="hidden" name="attachment_ids" value="{{ draft_attachment_ids }}">
-      {% endif -%}
-
       {% if can_create_poll -%}
       <details style="border: 1px solid var(--bw-border-subtle); padding: 10px;">
         <summary style="cursor: pointer; font-weight: 600;">Add Optional Poll</summary>
@@ -100,9 +97,10 @@
       </details>
       {% endif -%}
 
-      <div style="display: flex; gap: 8px;">
+      <div style="display: flex; gap: 8px; align-items: center;">
         <button class="bw-btn bw-btn--primary" type="submit">{{ submit_label }}</button>
         <a class="bw-btn" href="{{ back_url }}">Cancel</a>
+        <span data-bw-upload-status style="font-size: 0.85rem; opacity: 0.8;"></span>
       </div>
     </form>
   </div>

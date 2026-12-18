@@ -587,6 +587,7 @@ pub async fn import_mybb(
             mime_hint: mime,
             width: None,
             height: None,
+            expected_size_bytes: None,
             download_count: downloads,
             payload,
             thumbnail_payload: None,
