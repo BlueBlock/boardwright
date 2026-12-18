@@ -931,7 +931,7 @@ async fn bot_accounts_excluded_from_newest_member_and_admin_rename_syncs_snapsho
         "active",
         REGISTERED_GROUP_ID,
         &[],
-        Some("Boardwright AI Dev Crew"),
+        Some("Boardwright Bot"),
         Some(true),
     )
     .await
@@ -957,6 +957,84 @@ async fn bot_accounts_excluded_from_newest_member_and_admin_rename_syncs_snapsho
             .fetch_one(&pool)
             .await
             .expect("post author");
-    assert_eq!(topic_author, "Boardwright AI Dev Crew");
-    assert_eq!(post_author, "Boardwright AI Dev Crew");
+    assert_eq!(topic_author, "Boardwright Bot");
+    assert_eq!(post_author, "Boardwright Bot");
+
+    // Self-service profile display_name update must also propagate to existing topic/post snapshots.
+    UserRepo::update_profile(
+        &pool,
+        bot.user_id(),
+        "Boardwright Bot Renamed",
+        "Sandbox Host",
+        "",
+        BodyFormat::Markdown,
+        "",
+        None,
+        None,
+    )
+    .await
+    .expect("update profile");
+    let topic_author_after_profile: String =
+        sqlx::query_scalar("SELECT author_name_snapshot FROM topics WHERE id = $1")
+            .bind(topic.id)
+            .fetch_one(&pool)
+            .await
+            .expect("topic author after profile");
+    let post_author_after_profile: String =
+        sqlx::query_scalar("SELECT author_name_snapshot FROM posts WHERE id = $1")
+            .bind(post.id)
+            .fetch_one(&pool)
+            .await
+            .expect("post author after profile");
+    assert_eq!(topic_author_after_profile, "Boardwright Bot Renamed");
+    assert_eq!(post_author_after_profile, "Boardwright Bot Renamed");
+
+    // Re-running seed_cars_sandbox on an existing apex_pitcrew account syncs display_name + snapshots.
+    let legacy_host = create_test_user(&pool, "apex_pitcrew", bw_core::types::GroupId(1), 0).await;
+    let (legacy_topic, legacy_post) = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(board.id),
+            prefix_id: None,
+            author_id: legacy_host.user_id(),
+            author_name_snapshot: "Apex Pit Crew".to_string(),
+            title: "Legacy Host Thread".to_string(),
+            slug: "legacy-host-thread".to_string(),
+            body_raw: "Legacy post".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("legacy topic");
+
+    bw_db::seed_cars::seed_cars_sandbox(&pool)
+        .await
+        .expect("seed cars");
+
+    let (host_display_name, host_is_bot): (String, bool) =
+        sqlx::query_as("SELECT display_name, is_bot FROM users WHERE id = $1")
+            .bind(legacy_host.id)
+            .fetch_one(&pool)
+            .await
+            .expect("legacy host row");
+    assert_eq!(host_display_name, "Boardwright Bot");
+    assert!(host_is_bot);
+
+    let synced_topic_author: String =
+        sqlx::query_scalar("SELECT author_name_snapshot FROM topics WHERE id = $1")
+            .bind(legacy_topic.id)
+            .fetch_one(&pool)
+            .await
+            .expect("synced topic author");
+    let synced_post_author: String =
+        sqlx::query_scalar("SELECT author_name_snapshot FROM posts WHERE id = $1")
+            .bind(legacy_post.id)
+            .fetch_one(&pool)
+            .await
+            .expect("synced post author");
+    assert_eq!(synced_topic_author, "Boardwright Bot");
+    assert_eq!(synced_post_author, "Boardwright Bot");
 }

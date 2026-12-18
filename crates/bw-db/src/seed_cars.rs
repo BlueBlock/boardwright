@@ -42,7 +42,7 @@ struct CarTopicSpec<'a> {
 }
 
 const DEMO_USERS: &[(&str, &str, i64, &str)] = &[
-    ("apex_pitcrew", "Boardwright AI Dev Crew", 1, "Sandbox Host"),
+    ("apex_pitcrew", "Boardwright Bot", 1, "Sandbox Host"),
     ("wrench_mike", "Wrench Mike", 0, "Torque Spec Enthusiast"),
     ("track_elena", "Track Elena", 0, "HPDE Instructor"),
     ("classic_ray", "Classic Ray", 0, "Carburetor Whisperer"),
@@ -82,7 +82,7 @@ const CAR_TOPICS: &[CarTopicSpec<'static>] = &[
                 is_bbcode: true,
                 threadmark: None,
                 is_solution: false,
-                body: "[b]Quick tip for longtime BBCode users:[/b] Classic tags like [i]italics[/i], [color=teal]colors[/color], [spoiler=Hidden Spec]1994 NA8 Miata curb weight: 2,293 lbs[/spoiler], and [quote author=Boardwright AI Dev Crew]toggle between Markdown and classic BBCode[/quote] all render natively right alongside Markdown posts.",
+                body: "[b]Quick tip for longtime BBCode users:[/b] Classic tags like [i]italics[/i], [color=teal]colors[/color], [spoiler=Hidden Spec]1994 NA8 Miata curb weight: 2,293 lbs[/spoiler], and [quote author=Boardwright Bot]toggle between Markdown and classic BBCode[/quote] all render natively right alongside Markdown posts.",
             },
         ],
     },
@@ -481,12 +481,34 @@ pub async fn seed_cars_sandbox(pool: &PgPool) -> Result<SeedSummary, DbError> {
                 .bind(username)
                 .fetch_optional(pool)
                 .await?;
-        let (uid, dname) = if let Some(row) = existing {
-            sqlx::query("UPDATE users SET is_bot = TRUE WHERE id = $1")
-                .bind(row.0)
-                .execute(pool)
+        let (uid, dname) = if let Some((existing_id, _old_name)) = existing {
+            let mut tx = pool.begin().await?;
+            sqlx::query(
+                "UPDATE users
+                 SET display_name = $2, is_bot = TRUE, updated_at = NOW()
+                 WHERE id = $1",
+            )
+            .bind(existing_id)
+            .bind(display_name)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE topics SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(existing_id)
+                .bind(display_name)
+                .execute(&mut *tx)
                 .await?;
-            row
+            sqlx::query("UPDATE posts SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(existing_id)
+                .bind(display_name)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE staff_notes SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(existing_id)
+                .bind(display_name)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            (existing_id, display_name.to_string())
         } else {
             sqlx::query_as(
                 "INSERT INTO users (
@@ -853,7 +875,7 @@ pub async fn seed_cars_sandbox(pool: &PgPool) -> Result<SeedSummary, DbError> {
         let (op_uid, op_name) = author_map
             .get(first_post.author)
             .cloned()
-            .unwrap_or((1, "Boardwright AI Dev Crew".to_string()));
+            .unwrap_or((1, "Boardwright Bot".to_string()));
         let base_time =
             now - Duration::hours(i64::try_from((CAR_TOPICS.len() - t_idx) * 6).unwrap_or(6));
         let prefix_id = spec

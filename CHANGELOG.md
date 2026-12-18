@@ -10,7 +10,7 @@ All notable changes to Boardwright are documented in this file.
 - **Recent Community Activity (14d):** Background worker now runs a 30-day `bw-activity` rollup backfill immediately on startup instead of waiting for the hourly tick, and creating an approved topic or reply refreshes today's daily activity rollup immediately.
 
 ### Added / Improved
-- **Bot / System Accounts (`users.is_bot`):** Added migration `0010_user_bot_flag.sql` to exclude bot/system accounts from board-index **Newest Member** and human member totals, updated the `--preset cars` sandbox host display name to **Boardwright AI Dev Crew**, and added inline **Display Name** (with automatic `author_name_snapshot` sync) and **Bot** controls in `/admin/users`.
+- **Bot / System Accounts (`users.is_bot`):** Added migration `0010_user_bot_flag.sql` to exclude bot/system accounts from board-index **Newest Member** and human member totals, updated the `--preset cars` sandbox host display name to **Boardwright Bot** (syncing existing demo accounts and historical `author_name_snapshot` labels on re-run), and added inline **Display Name** and **Bot** controls in `/admin/users` (propagating `author_name_snapshot` across topics, posts, and staff notes on both `/admin/users` and `/settings/profile`).
 - **Beta Polish Master Spec:** Added `docs/specs/V1_5_BETA_POLISH.md` tracking approved release batches and triaged ideas.
 
 ## [1.5.0] - 2026-12-17

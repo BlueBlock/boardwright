@@ -791,6 +791,7 @@ impl UserRepo {
             BodyFormat::Markdown => "markdown",
             BodyFormat::SmfBbcode => "smf_bbcode",
         };
+        let mut tx = pool.begin().await?;
         sqlx::query(
             "UPDATE users
              SET display_name = $2,
@@ -811,8 +812,26 @@ impl UserRepo {
         .bind(signature_html_cache)
         .bind(avatar_attachment_id)
         .bind(avatar_url)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+        if !display_name.trim().is_empty() {
+            sqlx::query("UPDATE topics SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(user_id.0)
+                .bind(display_name)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE posts SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(user_id.0)
+                .bind(display_name)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE staff_notes SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(user_id.0)
+                .bind(display_name)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 

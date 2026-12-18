@@ -462,6 +462,11 @@ impl AdminRepo {
                 .bind(new_name)
                 .execute(&mut *tx)
                 .await?;
+            sqlx::query("UPDATE staff_notes SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(user_id.0)
+                .bind(new_name)
+                .execute(&mut *tx)
+                .await?;
         }
 
         sqlx::query("DELETE FROM user_groups WHERE user_id = $1")
