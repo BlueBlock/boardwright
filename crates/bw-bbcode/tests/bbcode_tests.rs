@@ -267,3 +267,18 @@ fn renders_member_youtube_video_pdf_and_hide_tags_safely() {
     );
     assert!(out.diagnostics.unknown_tags.is_empty());
 }
+
+#[test]
+fn markdown_renders_spoiler_blocks_and_escapes_xss() {
+    let md = "Before\n\n[spoiler=Plot <script>Twist</script>]\n**Hidden** <img src=x onerror=alert(1)>\n[/spoiler]\n\nAfter";
+    let out = render_markdown(md, &RenderContext::default());
+    assert!(out.html.contains("class=\"bw-spoiler\""));
+    assert!(
+        out.html
+            .contains("<summary>Plot &lt;script&gt;Twist&lt;/script&gt;</summary>")
+    );
+    assert!(out.html.contains("<strong>Hidden</strong>"));
+    assert!(out.html.contains("&lt;img"));
+    assert!(!out.html.contains("<img"));
+    assert!(!out.html.contains("<script>"));
+}

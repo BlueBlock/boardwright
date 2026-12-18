@@ -2,6 +2,13 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.7] - 2026-12-18
+
+### Added / Improved
+- **Self-Hosted Live Visual Composer Default (`BP-022`):** Bundled a minimal, MIT-licensed, zero-CDN TipTap/ProseMirror visual Markdown editor (`themes/default/assets/visual-editor.js`, reproducibly built via `tools/editor-bundle/`) as the default editing experience across New Topic, Reply, Quick Reply, Edit Post, and Inline Quick-Edit. Features a **`Visual | Source | Preview`** mode bar, live active formatting toolbar states (`Ctrl+B`, `Ctrl+I`, Bold, Italic, Strike, Link, Quote, Code, List, Spoiler), live inline image rendering on paste/drag-and-drop/file upload/GIF insert, seamless 1-click Quote & Multi-Quote insertion, and a synced per-user **Default Editor Mode** preference (`users.composer_mode = visual | source`, migration `0015_v157_composer_mode.sql`). Posts authored or edited in **BBCode** automatically stay in lossless **Source | Preview** mode to protect historical BBCode from round-trip mutation.
+- **Markdown `[spoiler]` Support:** Extended `bw-bbcode`'s Markdown pipeline to render `[spoiler]` / `[spoiler=Title]` blocks natively as collapsible `<details class="bw-spoiler">` elements while preserving strict raw-HTML escaping and `ammonia` sanitization.
+- **Clean `BBCode` UI Labels (`BP-023`):** Replaced user-facing `"SMF BBCode"` and raw `"smf_bbcode"` labels across admin settings, composer forms, post headers, and revision history with plain **`BBCode`** / **`Markdown`**.
+
 ## [1.5.6] - 2026-12-18
 
 ### Added / Improved

@@ -382,7 +382,7 @@
             {% if p.is_deleted %}{{ ui.badge("Deleted", "warn") }}{% endif %}
             {% if p.is_unapproved %}{{ ui.badge("Unapproved", "warn") }}{% endif %}
           </div>
-          <div>{{ p.body_format }}</div>
+          <div>{% if p.body_format == "smf_bbcode" %}BBCode{% else %}Markdown{% endif %}</div>
         </header>
 
         <div class="bw-post-body" data-bw-post-body="{{ p.id }}">
@@ -608,6 +608,7 @@
       {% set composer_textarea_id = "bw-quick-reply-body" %}
       {% include "partials/composer_toolbar.html" %}
       <div class="bw-composer-body-wrap">
+        <div class="bw-visual-editor" data-bw-visual-pane hidden></div>
         <textarea id="bw-quick-reply-body" name="body_raw" rows="6" required placeholder="Write your reply... (Paste, drag-and-drop, or click Attach File to upload images — EXIF/GPS metadata is stripped automatically)">{{ quick_reply_draft }}</textarea>
         <div class="bw-composer-preview" data-bw-preview-pane hidden></div>
         <div class="bw-dropzone-overlay" aria-hidden="true">Drop files to attach</div>

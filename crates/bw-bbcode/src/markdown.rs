@@ -8,30 +8,44 @@ use crate::lexer::{Token, tokenize};
 use crate::render::{RenderContext, push_html_escaped};
 
 pub fn render_markdown_to_raw_html(input: &str, ctx: &RenderContext<'_>) -> String {
-    // Expand Boardwright compatibility blocks (`[attach=...]`, `[quote ...]`, `[spoiler...]`)
-    // safely by transforming standalone compatibility tags into safe placeholders/HTML before
-    // or alongside Markdown parsing while escaping all raw HTML events.
-    let preprocessed = preprocess_markdown_compat_tags(input, ctx);
+    // Expand Boardwright compatibility blocks (`[attach=...]`, `[spoiler...]`)
+    // safely before Markdown parsing while escaping all raw HTML events.
+    let (preprocessed, spoilers) = preprocess_markdown_compat_tags(input, ctx);
+    let mut html_out = render_markdown_core(&preprocessed);
 
+    for (idx, spoiler_html) in spoilers.into_iter().enumerate() {
+        let token = format!("BWSPOILERPLACEHOLDER{idx}END");
+        let p_wrapped = format!("<p>{token}</p>");
+        if html_out.contains(&p_wrapped) {
+            html_out = html_out.replacen(&p_wrapped, &spoiler_html, 1);
+        } else {
+            html_out = html_out.replacen(&token, &spoiler_html, 1);
+        }
+    }
+    html_out
+}
+
+fn render_markdown_core(input: &str) -> String {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_STRIKETHROUGH);
     opts.insert(Options::ENABLE_TASKLISTS);
 
-    let parser = Parser::new_ext(&preprocessed, opts).map(|event| match event {
+    let parser = Parser::new_ext(input, opts).map(|event| match event {
         // Never allow raw user HTML in Markdown posts; escape as literal text.
         Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
         other => other,
     });
 
-    let mut html_out = String::with_capacity(preprocessed.len());
+    let mut html_out = String::with_capacity(input.len());
     html::push_html(&mut html_out, parser);
     html_out
 }
 
-fn preprocess_markdown_compat_tags(input: &str, ctx: &RenderContext<'_>) -> String {
+fn preprocess_markdown_compat_tags(input: &str, ctx: &RenderContext<'_>) -> (String, Vec<String>) {
     let tokens = tokenize(input);
     let mut out = String::with_capacity(input.len());
+    let mut spoilers: Vec<String> = Vec::new();
     let mut i = 0;
 
     while i < tokens.len() {
@@ -62,13 +76,60 @@ fn preprocess_markdown_compat_tags(input: &str, ctx: &RenderContext<'_>) -> Stri
                     } else {
                         let _ = write!(out, "[Attachment #{id} unavailable]");
                     }
-                    // Consume optional empty closing [/attach] or id[/attach]
+                    // Consume optional empty closing [/attach]
                     if matches!(tokens.get(i + 1), Some(Token::CloseTag { name, .. }) if name == "attach")
                     {
                         i += 2;
                         continue;
                     }
                     i += 1;
+                    continue;
+                }
+                out.push_str(&tokens[i].raw_or_empty());
+                i += 1;
+            }
+            Token::OpenTag {
+                name, default_attr, ..
+            } if name == "spoiler" => {
+                // Find matching [/spoiler]
+                let mut depth = 1usize;
+                let mut j = i + 1;
+                let mut inner_raw = String::new();
+                let mut found_close = false;
+                while j < tokens.len() {
+                    match &tokens[j] {
+                        Token::OpenTag { name: n, .. } if n == "spoiler" => {
+                            depth += 1;
+                            inner_raw.push_str(&tokens[j].raw_or_empty());
+                        }
+                        Token::CloseTag { name: n, .. } if n == "spoiler" => {
+                            depth -= 1;
+                            if depth == 0 {
+                                found_close = true;
+                                break;
+                            }
+                            inner_raw.push_str(&tokens[j].raw_or_empty());
+                        }
+                        _ => inner_raw.push_str(&tokens[j].raw_or_empty()),
+                    }
+                    j += 1;
+                }
+                if found_close {
+                    let title = default_attr
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Spoiler");
+                    let mut escaped_title = String::new();
+                    push_html_escaped(title, &mut escaped_title);
+                    let inner_html = render_markdown_to_raw_html(inner_raw.trim(), ctx);
+                    let spoiler_html = format!(
+                        "<details class=\"bw-spoiler\" data-bw-spoiler><summary>{escaped_title}</summary><div class=\"bw-spoiler-body\">{inner_html}</div></details>"
+                    );
+                    let idx = spoilers.len();
+                    spoilers.push(spoiler_html);
+                    let _ = write!(out, "\n\nBWSPOILERPLACEHOLDER{idx}END\n\n");
+                    i = j + 1;
                     continue;
                 }
                 out.push_str(&tokens[i].raw_or_empty());
@@ -81,7 +142,7 @@ fn preprocess_markdown_compat_tags(input: &str, ctx: &RenderContext<'_>) -> Stri
         }
     }
 
-    out
+    (out, spoilers)
 }
 
 trait TokenRaw {

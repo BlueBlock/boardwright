@@ -50,13 +50,13 @@
       {% endif -%}
 
       {% if is_edit -%}
-      <div class="bw-text-muted" style="font-size: 0.85rem;">Format locked to preserve original post source: <code>{{ locked_format }}</code></div>
+      <div class="bw-text-muted" style="font-size: 0.85rem;">Format locked to preserve original post source: <code>{% if locked_format == "smf_bbcode" %}BBCode{% else %}Markdown{% endif %}</code></div>
       {% elif allow_format_choice -%}
       <label>
         <span>Format</span>
         <select name="body_format">
           <option value="markdown"{% if format_val == "markdown" %} selected{% endif %}>Markdown</option>
-          <option value="smf_bbcode"{% if format_val == "smf_bbcode" %} selected{% endif %}>SMF BBCode</option>
+          <option value="smf_bbcode"{% if format_val == "smf_bbcode" %} selected{% endif %}>BBCode</option>
         </select>
       </label>
       {% endif -%}
@@ -65,6 +65,7 @@
         {% set composer_textarea_id = "bw-composer-body" %}
         {% include "partials/composer_toolbar.html" %}
         <div class="bw-composer-body-wrap">
+          <div class="bw-visual-editor" data-bw-visual-pane hidden></div>
           <textarea id="bw-composer-body" name="body_raw" rows="12" required placeholder="Write your message... (Paste, drag-and-drop, or click Attach File to upload images — EXIF/GPS metadata is stripped automatically)" style="width: 100%; padding: 10px;">{{ body_val }}</textarea>
           <div class="bw-composer-preview" data-bw-preview-pane hidden></div>
           <div class="bw-dropzone-overlay" aria-hidden="true">Drop files to attach</div>

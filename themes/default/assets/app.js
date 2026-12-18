@@ -292,9 +292,15 @@
       if (!replyArea) return;
       const lines = snippet.trim().split(/\r?\n/).map((l) => `> ${l}`).join("\n");
       const block = `> **${author}** ([#${postId}](/posts/${postId})):\n${lines}\n\n`;
-      replyArea.value = (replyArea.value ? replyArea.value.trimEnd() + "\n\n" : "") + block;
-      replyArea.dispatchEvent(new Event("input", { bubbles: true }));
-      replyArea.focus();
+      const parentForm = replyArea.closest("[data-bw-composer-form]");
+      if (parentForm && parentForm._bwComposer && parentForm._bwComposer.isVisual()) {
+        parentForm._bwComposer.appendMarkdown(block);
+        parentForm._bwComposer.focus();
+      } else {
+        replyArea.value = (replyArea.value ? replyArea.value.trimEnd() + "\n\n" : "") + block;
+        replyArea.dispatchEvent(new Event("input", { bubbles: true }));
+        replyArea.focus();
+      }
     }
 
     saveQueue(loadQueue());
@@ -481,7 +487,15 @@
         insertBtn.className = "bw-btn bw-btn--sm";
         insertBtn.textContent = "Insert";
         insertBtn.addEventListener("click", () => {
-          insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+          if (form._bwComposer && form._bwComposer.isVisual()) {
+            if (att.is_image) {
+              form._bwComposer.insertImage(att.url, att.filename);
+            } else {
+              form._bwComposer.insertLink(att.url, att.filename);
+            }
+          } else {
+            insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+          }
         });
         const removeBtn = document.createElement("button");
         removeBtn.type = "button";
@@ -517,7 +531,15 @@
           const insBtn = chip.querySelector("[data-bw-insert-attach]");
           if (insBtn) {
             insBtn.addEventListener("click", () => {
-              insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+              if (form._bwComposer && form._bwComposer.isVisual()) {
+                if (att.is_image) {
+                  form._bwComposer.insertImage(att.url, att.filename);
+                } else {
+                  form._bwComposer.insertLink(att.url, att.filename);
+                }
+              } else {
+                insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+              }
             });
           }
           const remBtn = chip.querySelector("[data-bw-toggle-remove-attach]");
@@ -568,12 +590,25 @@
           };
           addDraftId(att.id);
           renderDraftChip(att);
-          insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+          if (form._bwComposer && form._bwComposer.isVisual()) {
+            if (att.is_image) {
+              form._bwComposer.insertImage(att.url, att.filename);
+            } else {
+              form._bwComposer.insertLink(att.url, att.filename);
+            }
+          } else {
+            insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+          }
           if (uploadStatus) uploadStatus.textContent = `Uploaded ${att.filename} (EXIF stripped)`;
         } catch (_) {
           if (uploadStatus) uploadStatus.textContent = "Upload error";
         }
       }
+
+      form._bwUploadFiles = (files) => {
+        if (!files || !files.length) return;
+        Array.from(files).forEach(uploadFile);
+      };
 
       if (fileInput) {
         fileInput.addEventListener("change", () => {
@@ -630,15 +665,217 @@
   }
 
   function initComposerToolbarAndPreview() {
+    const preferredMode = (document.body.getAttribute("data-bw-composer-mode") || "visual").toLowerCase();
+
     document.querySelectorAll("[data-bw-composer-toolbar]").forEach((toolbar) => {
       const form = toolbar.closest("[data-bw-composer-form]");
       const sel = toolbar.getAttribute("data-target-textarea");
       const textarea = (sel && document.querySelector(sel)) || (form && form.querySelector("textarea[name='body_raw']"));
+      const visualPane = form && form.querySelector("[data-bw-visual-pane]");
       const previewPane = form && form.querySelector("[data-bw-preview-pane]");
       const csrfInput = form && form.querySelector("input[name='_csrf']");
+      const fmtSel = form && form.querySelector("select[name='body_format']");
       if (!form || !textarea) return;
 
+      const visualTab = toolbar.querySelector("[data-bw-tab='visual']");
+      const sourceTab = toolbar.querySelector("[data-bw-tab='source']") || toolbar.querySelector("[data-bw-tab='write']");
+      const previewTab = toolbar.querySelector("[data-bw-tab='preview']");
+      const fmtButtons = Array.from(toolbar.querySelectorAll("[data-bw-fmt]"));
+
+      let activeMode = "source";
+      let visualCtrl = null;
+      const wasRequired = textarea.hasAttribute("required");
+
+      function isMarkdownFormat() {
+        return getActiveComposerFormat(form) !== "smf_bbcode";
+      }
+
+      function canUseVisual() {
+        return Boolean(
+          visualPane &&
+          window.BoardwrightVisualEditor &&
+          typeof window.BoardwrightVisualEditor.create === "function" &&
+          isMarkdownFormat()
+        );
+      }
+
+      function syncActiveButtonStates(state) {
+        fmtButtons.forEach((btn) => {
+          const kind = btn.getAttribute("data-bw-fmt");
+          btn.classList.toggle("is-active", Boolean(state && kind && state[kind]));
+        });
+      }
+
+      function ensureVisualController() {
+        if (visualCtrl || !visualPane || !window.BoardwrightVisualEditor) return visualCtrl;
+        visualCtrl = window.BoardwrightVisualEditor.create({
+          mountEl: visualPane,
+          placeholder: textarea.getAttribute("placeholder") || "Write your message...",
+          initialMarkdown: textarea.value || "",
+          onUpdate(md) {
+            textarea.value = md;
+            textarea.dispatchEvent(new Event("input", { bubbles: true }));
+          },
+          onSelectionChange(state) {
+            if (activeMode === "visual") syncActiveButtonStates(state);
+          },
+          onPasteFiles(files) {
+            if (form._bwUploadFiles) form._bwUploadFiles(files);
+          },
+          onDropFiles(files) {
+            if (form._bwUploadFiles) form._bwUploadFiles(files);
+          }
+        });
+        return visualCtrl;
+      }
+
+      function setTabHighlight(mode) {
+        const map = [
+          [visualTab, mode === "visual"],
+          [sourceTab, mode === "source"],
+          [previewTab, mode === "preview"]
+        ];
+        map.forEach(([tab, isOn]) => {
+          if (!tab) return;
+          tab.classList.toggle("bw-btn--primary", isOn);
+          tab.setAttribute("aria-selected", isOn ? "true" : "false");
+        });
+      }
+
+      function updateVisualTabAvailability() {
+        if (!visualTab) return;
+        const ok = canUseVisual();
+        visualTab.disabled = !ok;
+        visualTab.title = ok
+          ? "Live visual editor (Markdown)"
+          : "Visual mode is available for Markdown; BBCode stays in lossless Source + Preview mode";
+        if (!ok && activeMode === "visual") {
+          setMode("source", false);
+        }
+      }
+
+      async function setMode(nextMode, shouldFocus) {
+        if (nextMode === "visual" && !canUseVisual()) {
+          nextMode = "source";
+        }
+        if (activeMode === "visual" && visualCtrl && nextMode !== "visual") {
+          textarea.value = visualCtrl.getMarkdown();
+        }
+        activeMode = nextMode;
+        setTabHighlight(nextMode);
+
+        if (nextMode === "visual") {
+          const ctrl = ensureVisualController();
+          if (!ctrl) {
+            setMode("source", shouldFocus);
+            return;
+          }
+          ctrl.setMarkdown(textarea.value || "");
+          textarea.hidden = true;
+          if (wasRequired) textarea.removeAttribute("required");
+          if (previewPane) previewPane.hidden = true;
+          visualPane.hidden = false;
+          syncActiveButtonStates(ctrl.getActiveState());
+          if (shouldFocus) ctrl.focus();
+        } else if (nextMode === "source") {
+          if (visualPane) visualPane.hidden = true;
+          if (previewPane) previewPane.hidden = true;
+          textarea.hidden = false;
+          if (wasRequired) textarea.setAttribute("required", "");
+          syncActiveButtonStates(null);
+          if (shouldFocus) textarea.focus();
+        } else if (nextMode === "preview") {
+          if (visualPane) visualPane.hidden = true;
+          textarea.hidden = true;
+          if (wasRequired) textarea.removeAttribute("required");
+          syncActiveButtonStates(null);
+          if (!previewPane || !previewTab || !csrfInput) return;
+          const previewUrl = previewTab.getAttribute("data-preview-url");
+          if (!previewUrl) return;
+          previewPane.hidden = false;
+          previewPane.textContent = "Rendering preview...";
+
+          const params = new URLSearchParams();
+          params.set("_csrf", csrfInput.value);
+          params.set("body_raw", textarea.value);
+          params.set("body_format", getActiveComposerFormat(form));
+          const attInput = form.querySelector("[data-bw-attachment-ids]");
+          if (attInput && attInput.value) params.set("attachment_ids", attInput.value);
+          const editPostId = form.getAttribute("data-edit-post-id");
+          if (editPostId) params.set("post_id", editPostId);
+
+          try {
+            const resp = await fetch(previewUrl, { method: "POST", body: params });
+            if (!resp.ok) {
+              previewPane.textContent = "Preview failed.";
+              return;
+            }
+            const html = await resp.text();
+            previewPane.innerHTML = html || "<p class=\"bw-text-muted\">Nothing to preview.</p>";
+          } catch (_) {
+            previewPane.textContent = "Preview unavailable.";
+          }
+        }
+      }
+
+      form._bwComposer = {
+        isVisual: () => activeMode === "visual" && Boolean(visualCtrl),
+        setMode: (m) => setMode(m, true),
+        syncToTextarea() {
+          if (activeMode === "visual" && visualCtrl) {
+            textarea.value = visualCtrl.getMarkdown();
+          }
+        },
+        insertImage(url, alt) {
+          if (activeMode === "visual" && visualCtrl) {
+            visualCtrl.insertImage(url, alt);
+            textarea.value = visualCtrl.getMarkdown();
+          }
+        },
+        insertLink(url, text) {
+          if (activeMode === "visual" && visualCtrl) {
+            visualCtrl.insertLink(url, text);
+            textarea.value = visualCtrl.getMarkdown();
+          }
+        },
+        insertText(text) {
+          if (activeMode === "visual" && visualCtrl) {
+            visualCtrl.insertText(text);
+            textarea.value = visualCtrl.getMarkdown();
+          }
+        },
+        appendMarkdown(md) {
+          if (activeMode === "visual" && visualCtrl) {
+            visualCtrl.appendMarkdown(md);
+            textarea.value = visualCtrl.getMarkdown();
+          }
+        },
+        focus() {
+          if (activeMode === "visual" && visualCtrl) {
+            visualCtrl.focus();
+          } else {
+            textarea.focus();
+          }
+        }
+      };
+
+      form.addEventListener("submit", (e) => {
+        if (activeMode === "visual" && visualCtrl) {
+          textarea.value = visualCtrl.getMarkdown();
+        }
+        if (wasRequired && !textarea.value.trim()) {
+          e.preventDefault();
+          const st = form.querySelector("[data-bw-upload-status]");
+          if (st) st.textContent = "Please write a message before posting.";
+          form._bwComposer.focus();
+        }
+      });
+
       function applyFmt(kind) {
+        if (activeMode === "visual" && visualCtrl) {
+          visualCtrl.execFormat(kind);
+          return;
+        }
         const isBb = getActiveComposerFormat(form) === "smf_bbcode";
         const start = textarea.selectionStart || 0;
         const end = textarea.selectionEnd || 0;
@@ -688,14 +925,15 @@
             : `\n${lines.map((l) => `- ${l}`).join("\n")}\n`;
         } else if (kind === "spoiler") {
           const inner = text || "hidden details";
-          snippet = isBb
-            ? `[spoiler]\n${inner}\n[/spoiler]\n`
-            : `\n<details><summary>Spoiler</summary>\n\n${inner}\n\n</details>\n`;
+          snippet = `[spoiler]\n${inner}\n[/spoiler]\n`;
         }
         if (snippet) insertTextAtCursor(textarea, snippet, selStart, selEnd);
       }
 
-      toolbar.querySelectorAll("[data-bw-fmt]").forEach((btn) => {
+      fmtButtons.forEach((btn) => {
+        btn.addEventListener("mousedown", (e) => {
+          if (activeMode === "visual") e.preventDefault();
+        });
         btn.addEventListener("click", () => applyFmt(btn.getAttribute("data-bw-fmt")));
       });
 
@@ -715,57 +953,26 @@
       toolbar.querySelectorAll("[data-bw-smiley-code]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const code = btn.getAttribute("data-bw-smiley-code") || "";
-          if (code) insertTextAtCursor(textarea, ` ${code} `);
+          if (code) {
+            if (activeMode === "visual" && visualCtrl) {
+              visualCtrl.insertText(` ${code} `);
+            } else {
+              insertTextAtCursor(textarea, ` ${code} `);
+            }
+          }
           const pop = btn.closest("details");
           if (pop) pop.removeAttribute("open");
         });
       });
 
-      const writeTab = toolbar.querySelector("[data-bw-tab='write']");
-      const previewTab = toolbar.querySelector("[data-bw-tab='preview']");
-      if (writeTab && previewTab && previewPane && csrfInput) {
-        writeTab.addEventListener("click", () => {
-          textarea.hidden = false;
-          previewPane.hidden = true;
-          writeTab.classList.add("bw-btn--primary");
-          writeTab.setAttribute("aria-selected", "true");
-          previewTab.classList.remove("bw-btn--primary");
-          previewTab.setAttribute("aria-selected", "false");
-          textarea.focus();
-        });
+      if (visualTab) visualTab.addEventListener("click", () => setMode("visual", true));
+      if (sourceTab) sourceTab.addEventListener("click", () => setMode("source", true));
+      if (previewTab) previewTab.addEventListener("click", () => setMode("preview", false));
+      if (fmtSel) fmtSel.addEventListener("change", updateVisualTabAvailability);
 
-        previewTab.addEventListener("click", async () => {
-          const previewUrl = previewTab.getAttribute("data-preview-url");
-          if (!previewUrl) return;
-          textarea.hidden = true;
-          previewPane.hidden = false;
-          previewPane.textContent = "Rendering preview...";
-          previewTab.classList.add("bw-btn--primary");
-          previewTab.setAttribute("aria-selected", "true");
-          writeTab.classList.remove("bw-btn--primary");
-          writeTab.setAttribute("aria-selected", "false");
-
-          const params = new URLSearchParams();
-          params.set("_csrf", csrfInput.value);
-          params.set("body_raw", textarea.value);
-          params.set("body_format", getActiveComposerFormat(form));
-          const attInput = form.querySelector("[data-bw-attachment-ids]");
-          if (attInput && attInput.value) params.set("attachment_ids", attInput.value);
-          const editPostId = form.getAttribute("data-edit-post-id");
-          if (editPostId) params.set("post_id", editPostId);
-
-          try {
-            const resp = await fetch(previewUrl, { method: "POST", body: params });
-            if (!resp.ok) {
-              previewPane.textContent = "Preview failed.";
-              return;
-            }
-            const html = await resp.text();
-            previewPane.innerHTML = html || "<p class=\"bw-text-muted\">Nothing to preview.</p>";
-          } catch (_) {
-            previewPane.textContent = "Preview unavailable.";
-          }
-        });
+      updateVisualTabAvailability();
+      if (preferredMode !== "source" && canUseVisual()) {
+        setMode("visual", false);
       }
     });
   }
@@ -818,13 +1025,20 @@
             ? `[quote author=${author} link=post=${postId}]\n${fallback}\n[/quote]\n\n`
             : `> **@${author}** (#${postId}):\n> ${fallback.replace(/\n/g, "\n> ")}\n\n`;
         }
-        if (textarea.value && !textarea.value.endsWith("\n")) {
-          textarea.value += "\n";
+        if (form && form._bwComposer && form._bwComposer.isVisual()) {
+          form._bwComposer.appendMarkdown(quoteText);
+          const vp = form.querySelector("[data-bw-visual-pane]");
+          if (vp) vp.scrollIntoView({ behavior: "smooth", block: "center" });
+          form._bwComposer.focus();
+        } else {
+          if (textarea.value && !textarea.value.endsWith("\n")) {
+            textarea.value += "\n";
+          }
+          textarea.value += quoteText;
+          textarea.dispatchEvent(new Event("input", { bubbles: true }));
+          textarea.scrollIntoView({ behavior: "smooth", block: "center" });
+          textarea.focus();
         }
-        textarea.value += quoteText;
-        textarea.dispatchEvent(new Event("input", { bubbles: true }));
-        textarea.scrollIntoView({ behavior: "smooth", block: "center" });
-        textarea.focus();
       });
     });
   }
@@ -1359,6 +1573,12 @@
     function insertIntoTextarea(url, title) {
       const ta = targetTextarea || document.querySelector("textarea[name='body_raw']");
       if (!ta) return;
+      const parentForm = ta.closest("[data-bw-composer-form]");
+      if (parentForm && parentForm._bwComposer && parentForm._bwComposer.isVisual()) {
+        parentForm._bwComposer.insertImage(url, title || "GIF");
+        if (dialog.open) dialog.close();
+        return;
+      }
       const fmt = resolveFormat(ta);
       const safeTitle = (title || "GIF").replace(/[\[\]()]/g, "");
       const snippet = fmt === "smf_bbcode" ? `[img]${url}[/img]` : `![${safeTitle}](${url})`;
@@ -1562,6 +1782,81 @@
           ta.required = true;
           ta.value = data.body_raw || "";
 
+          const visualHost = document.createElement("div");
+          visualHost.className = "bw-visual-editor";
+          visualHost.hidden = true;
+
+          const canVisualQe =
+            fmt !== "smf_bbcode" &&
+            Boolean(window.BoardwrightVisualEditor && typeof window.BoardwrightVisualEditor.create === "function");
+          const preferredQeMode = (document.body.getAttribute("data-bw-composer-mode") || "visual").toLowerCase();
+          let qeMode = "source";
+          let qeVisual = null;
+          const qeToolButtons = new Map();
+
+          function syncQeButtons(state) {
+            qeToolButtons.forEach((b, kind) => {
+              b.classList.toggle("is-active", Boolean(state && state[kind]));
+            });
+          }
+
+          let qeVisualTab = null;
+          let qeSourceTab = null;
+          function setQeMode(nextMode, doFocus) {
+            if (nextMode === "visual" && !canVisualQe) nextMode = "source";
+            if (qeMode === "visual" && qeVisual && nextMode !== "visual") {
+              ta.value = qeVisual.getMarkdown();
+            }
+            qeMode = nextMode;
+            if (qeVisualTab) {
+              qeVisualTab.classList.toggle("bw-btn--primary", qeMode === "visual");
+            }
+            if (qeSourceTab) {
+              qeSourceTab.classList.toggle("bw-btn--primary", qeMode === "source");
+            }
+            if (qeMode === "visual") {
+              if (!qeVisual) {
+                qeVisual = window.BoardwrightVisualEditor.create({
+                  mountEl: visualHost,
+                  placeholder: "Edit your post...",
+                  initialMarkdown: ta.value,
+                  onUpdate(md) { ta.value = md; },
+                  onSelectionChange(st) { if (qeMode === "visual") syncQeButtons(st); },
+                  onPasteFiles(files) { uploadFiles(files); },
+                  onDropFiles(files) { uploadFiles(files); }
+                });
+              } else {
+                qeVisual.setMarkdown(ta.value);
+              }
+              ta.hidden = true;
+              ta.removeAttribute("required");
+              visualHost.hidden = false;
+              syncQeButtons(qeVisual.getActiveState());
+              if (doFocus) qeVisual.focus();
+            } else {
+              visualHost.hidden = true;
+              ta.hidden = false;
+              ta.setAttribute("required", "");
+              syncQeButtons(null);
+              if (doFocus) ta.focus();
+            }
+          }
+
+          if (canVisualQe) {
+            qeVisualTab = document.createElement("button");
+            qeVisualTab.type = "button";
+            qeVisualTab.className = "bw-btn bw-btn--sm";
+            qeVisualTab.textContent = "Visual";
+            qeVisualTab.addEventListener("click", () => setQeMode("visual", true));
+            qeSourceTab = document.createElement("button");
+            qeSourceTab.type = "button";
+            qeSourceTab.className = "bw-btn bw-btn--sm bw-btn--primary";
+            qeSourceTab.textContent = "Source";
+            qeSourceTab.addEventListener("click", () => setQeMode("source", true));
+            topBar.appendChild(qeVisualTab);
+            topBar.appendChild(qeSourceTab);
+          }
+
           function wrapSelection(before, after, fallback) {
             const s = ta.selectionStart ?? ta.value.length;
             const e = ta.selectionEnd ?? ta.value.length;
@@ -1573,23 +1868,34 @@
 
           const tools = fmt === "smf_bbcode"
             ? [
-                ["Bold", "[b]", "[/b]", "bold"],
-                ["Italic", "[i]", "[/i]", "italic"],
-                ["Code", "[code]", "[/code]", "code"],
-                ["Quote", "[quote]", "[/quote]", "quote"],
+                ["bold", "Bold", "[b]", "[/b]", "bold"],
+                ["italic", "Italic", "[i]", "[/i]", "italic"],
+                ["code", "Code", "[code]", "[/code]", "code"],
+                ["quote", "Quote", "[quote]", "[/quote]", "quote"],
               ]
             : [
-                ["Bold", "**", "**", "bold"],
-                ["Italic", "*", "*", "italic"],
-                ["Code", "`", "`", "code"],
-                ["Quote", "\n> ", "\n", "quote"],
+                ["bold", "Bold", "**", "**", "bold"],
+                ["italic", "Italic", "*", "*", "italic"],
+                ["code", "Code", "`", "`", "code"],
+                ["quote", "Quote", "\n> ", "\n", "quote"],
+                ["spoiler", "Spoiler", "\n[spoiler]\n", "\n[/spoiler]\n", "hidden details"],
               ];
-          tools.forEach(([label, pre, post, ph]) => {
+          tools.forEach(([kind, label, pre, post, ph]) => {
             const tb = document.createElement("button");
             tb.type = "button";
             tb.className = "bw-btn bw-btn--sm";
             tb.textContent = label;
-            tb.addEventListener("click", () => wrapSelection(pre, post, ph));
+            tb.addEventListener("mousedown", (e) => {
+              if (qeMode === "visual") e.preventDefault();
+            });
+            tb.addEventListener("click", () => {
+              if (qeMode === "visual" && qeVisual) {
+                qeVisual.execFormat(kind);
+              } else {
+                wrapSelection(pre, post, ph);
+              }
+            });
+            qeToolButtons.set(kind, tb);
             topBar.appendChild(tb);
           });
 
@@ -1613,6 +1919,7 @@
           }
 
           form.appendChild(topBar);
+          form.appendChild(visualHost);
           form.appendChild(ta);
 
           const tray = document.createElement("div");
@@ -1682,10 +1989,15 @@
                 newAttachmentIds.push(upData.id);
                 addAttachmentChip(upData, true);
                 if (upData.is_image && upData.url) {
-                  const snippet = fmt === "smf_bbcode"
-                    ? `[img]${upData.url}[/img]`
-                    : `![${(upData.filename || "image").replace(/[\[\]()]/g, "")}](${upData.url})`;
-                  ta.value = (ta.value ? `${ta.value}\n` : "") + snippet + "\n";
+                  if (qeMode === "visual" && qeVisual) {
+                    qeVisual.insertImage(upData.url, upData.filename || "image");
+                    ta.value = qeVisual.getMarkdown();
+                  } else {
+                    const snippet = fmt === "smf_bbcode"
+                      ? `[img]${upData.url}[/img]`
+                      : `![${(upData.filename || "image").replace(/[\[\]()]/g, "")}](${upData.url})`;
+                    ta.value = (ta.value ? `${ta.value}\n` : "") + snippet + "\n";
+                  }
                 }
                 statusEl.textContent = `Attached ${upData.filename}.`;
               } catch (_) {
@@ -1694,7 +2006,12 @@
             }
           }
 
-          if (fileInput) {
+          form._bwUploadFiles = (files) => {
+        if (!files || !files.length) return;
+        Array.from(files).forEach(uploadFile);
+      };
+
+      if (fileInput) {
             fileInput.addEventListener("change", () => {
               if (fileInput.files && fileInput.files.length) {
                 uploadFiles(fileInput.files);
@@ -1750,6 +2067,10 @@
           cancelBtn.className = "bw-btn bw-btn--sm";
           cancelBtn.textContent = "Cancel";
           cancelBtn.addEventListener("click", () => {
+            if (qeVisual) {
+              try { qeVisual.destroy(); } catch (_) {}
+              qeVisual = null;
+            }
             slotEl.hidden = true;
             slotEl.textContent = "";
             bodyEl.hidden = false;
@@ -1761,6 +2082,9 @@
 
           form.addEventListener("submit", async (e) => {
             e.preventDefault();
+            if (qeMode === "visual" && qeVisual) {
+              ta.value = qeVisual.getMarkdown();
+            }
             const raw = ta.value.trim();
             if (!raw) {
               statusEl.textContent = "Post body cannot be empty.";
@@ -1819,7 +2143,11 @@
           slotEl.appendChild(form);
           bodyEl.hidden = true;
           slotEl.hidden = false;
-          ta.focus();
+          if (canVisualQe && preferredQeMode !== "source") {
+            setQeMode("visual", true);
+          } else {
+            ta.focus();
+          }
         } finally {
           btn.disabled = false;
         }

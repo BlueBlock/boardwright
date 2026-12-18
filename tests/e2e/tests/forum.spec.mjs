@@ -117,7 +117,7 @@ test.describe("Boardwright real-browser E2E suite", () => {
       await expect(firstCollapse).toHaveAttribute("aria-expanded", "true");
     }
 
-    // Navigate into first board and create a new topic
+    // Navigate into first board and create a new topic (default Visual composer)
     const firstBoardLink = page.locator("a[href*='/boards/']").first();
     await firstBoardLink.click();
     await page.waitForLoadState("networkidle");
@@ -126,7 +126,10 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await page.locator("a[href*='/new-topic']").first().click();
     await page.waitForLoadState("networkidle");
     await page.fill("input[name='title']", "Playwright E2E Interactive Thread");
-    await page.fill("textarea[name='body_raw']", "Testing **Markdown**, quote, reactions, and @e2eadmin mention.");
+    const ntEditor = page.locator(".bw-visual-prose").first();
+    await expect(ntEditor).toBeVisible();
+    await ntEditor.click();
+    await page.keyboard.type("Testing live visual composer, quote, reactions, and @e2eadmin mention.");
     await Promise.all([
       page.waitForURL(/\/topics\/\d+/),
       page.click("main form button[type='submit']"),
@@ -134,7 +137,7 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await page.waitForLoadState("networkidle");
     await expect(page.locator("h1")).toContainText("Playwright E2E Interactive Thread");
 
-    // Multi-quote button queues post and inserts into quick reply
+    // Multi-quote button queues post and inserts into quick reply (Visual mode)
     const mqBtn = page.locator("[data-bw-multiquote]").first();
     await mqBtn.click();
     const insertQuotesBtn = page.locator("[data-bw-insert-quotes]");
@@ -143,9 +146,13 @@ test.describe("Boardwright real-browser E2E suite", () => {
     const replyBox = page.locator("#quick-reply textarea[name='body_raw']");
     await expect(replyBox).toHaveValue(/>/);
 
-    // Post quick reply
-    const curVal = await replyBox.inputValue();
-    await replyBox.fill(`${curVal}\n\nVerified quick reply from Playwright!`);
+    // Post quick reply from Visual editor
+    const qrEditor = page.locator("#quick-reply .bw-visual-prose");
+    await expect(qrEditor).toBeVisible();
+    await qrEditor.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Verified quick reply from Playwright!");
     await Promise.all([
       page.waitForLoadState("networkidle"),
       page.click("#quick-reply button[type='submit']"),
@@ -255,6 +262,7 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await page.locator("a[href*='/new-topic']").first().click();
     await page.waitForLoadState("load");
     await page.fill("input[name='title']", "Rich Embeds & Profile Posts Verification");
+    await page.locator("[data-bw-tab='source']").first().click();
     await page.fill(
       "textarea[name='body_raw']",
       "ProfileFullPostSentinel body text!\n\nhttps://youtu.be/dQw4w9WgXcQ\n\nhttps://x.com/rustlang/status/1899123456789012345"
@@ -394,11 +402,12 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await expect(page.locator("[data-bw-copy-link]").first()).toBeVisible();
     await expect(page.locator("[data-bw-composer-toolbar]")).toBeVisible();
 
-    // Click 1-click Quote -> populates Quick Reply textarea
+    // Click 1-click Quote -> populates Quick Reply Visual editor & synced textarea
     await page.locator("[data-bw-quickquote]").first().click();
     await expect(page.locator("#bw-quick-reply-body")).toHaveValue(/>/);
 
-    // Click Bold button & switch to Live Preview tab
+    // Switch to Source tab, click Bold button & switch to Live Preview tab
+    await page.locator("[data-bw-composer-toolbar] [data-bw-tab='source']").click();
     await page.locator("[data-bw-composer-toolbar] [data-bw-fmt='bold']").click();
     await page.locator("[data-bw-composer-toolbar] [data-bw-tab='preview']").click();
     await expect(page.locator("[data-bw-preview-pane]")).toBeVisible();
@@ -453,10 +462,14 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await qeBtn.click();
     const qeForm = page.locator(".bw-quickedit-form").first();
     await expect(qeForm).toBeVisible();
-    const qeTa = qeForm.locator("textarea[name='body_raw']");
-    const prevText = await qeTa.inputValue();
-    await qeTa.fill(`${prevText}\n\nVerified inline quick-edit in v1.5.6!`);
-    await snap(page, "20-v156-inline-quick-edit-desktop.png", "v1.5.6 Inline Post Quick-Edit Form", "desktop");
+    // Inline Quick-Edit opens in Visual mode for Markdown posts
+    const qeVisual = qeForm.locator(".bw-visual-prose");
+    await expect(qeVisual).toBeVisible();
+    await qeVisual.click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Verified inline quick-edit in v1.5.6!");
+    await snap(page, "20-v156-inline-quick-edit-desktop.png", "v1.5.6 Inline Post Quick-Edit Form (Visual Mode)", "desktop");
     await qeForm.locator("button[type='submit']").click();
     await expect(page.locator(".bw-post-body", { hasText: "Verified inline quick-edit in v1.5.6!" }).first()).toBeVisible();
 
@@ -473,6 +486,76 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await expect(page.locator("select[name='mirror_external_images']")).toBeVisible();
     await page.goto("/admin/maintenance", { waitUntil: "load" });
     await expect(page.locator("input[name='target']")).toBeVisible();
+
+    inv.assertClean();
+    await ctx.close();
+  });
+
+  test("8. v1.5.7 Live Visual Composer Default, Visual<->Source Round-Trip, BBCode Lossless Lock & Clean Labels", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // 1. Open topic -> Quick Reply opens directly in Visual mode (live formatted editing)
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+
+    const visualTab = page.locator("#quick-reply [data-bw-tab='visual']");
+    const sourceTab = page.locator("#quick-reply [data-bw-tab='source']");
+    const visualProse = page.locator("#quick-reply .bw-visual-prose");
+    const rawTa = page.locator("#bw-quick-reply-body");
+
+    await expect(visualTab).toHaveAttribute("aria-selected", "true");
+    await expect(visualProse).toBeVisible();
+    await expect(rawTa).toBeHidden();
+
+    // Verify clean BBCode label (no "SMF BBCode" or raw "smf_bbcode" text visible)
+    await expect(page.locator("body")).not.toContainText("SMF BBCode");
+    await expect(page.locator(".bw-post-header", { hasText: "smf_bbcode" })).toHaveCount(0);
+
+    // Type live bold text right inside Visual editor
+    await visualProse.click();
+    await page.keyboard.type("HI ");
+    await page.locator("#quick-reply [data-bw-fmt='bold']").click();
+    await page.keyboard.type("Testing Live Visual");
+    await expect(visualProse.locator("strong", { hasText: "Testing Live Visual" })).toBeVisible();
+    await snap(page, "21-v157-visual-composer-desktop.png", "v1.5.7 Live Visual Composer Default (Midnight)", "desktop");
+
+    // Switch Visual -> Source and verify clean Markdown serialization
+    await sourceTab.click();
+    await expect(rawTa).toBeVisible();
+    await expect(rawTa).toHaveValue(/HI \*\*Testing Live Visual\*\*/);
+
+    // Switch Format -> BBCode -> Visual tab disables cleanly & stays in lossless Source mode
+    await page.selectOption("#quick-reply select[name='body_format']", "smf_bbcode");
+    await expect(visualTab).toBeDisabled();
+    await expect(rawTa).toBeVisible();
+
+    // Switch Format -> Markdown -> Visual tab re-enables
+    await page.selectOption("#quick-reply select[name='body_format']", "markdown");
+    await expect(visualTab).toBeEnabled();
+
+    // 2. User preference composer_mode='source' persists and defaults composer to Source
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await expect(page.locator("select[name='composer_mode']")).toHaveValue("visual");
+    await page.selectOption("select[name='composer_mode']", "source");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.locator("button[type='submit']", { hasText: "Save Preferences" }).click(),
+    ]);
+    await expect(page.locator("select[name='composer_mode']")).toHaveValue("source");
+
+    // Restore visual default
+    await page.selectOption("select[name='composer_mode']", "visual");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.locator("button[type='submit']", { hasText: "Save Preferences" }).click(),
+    ]);
 
     inv.assertClean();
     await ctx.close();

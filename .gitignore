@@ -29,3 +29,6 @@ tests/e2e/node_modules/
 tests/e2e/test-results/
 tests/e2e/playwright-report/
 tests/e2e/output/
+
+# Visual editor bundler dependencies (compiled bundle is tracked in themes/default/assets/visual-editor.js)
+tools/editor-bundle/node_modules/

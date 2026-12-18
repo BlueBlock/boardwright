@@ -30,7 +30,7 @@
       Default Post Format
       <select name="default_post_format" style="padding: 6px;">
         <option value="markdown"{% if settings.default_post_format == 'markdown' %} selected{% endif %}>Markdown</option>
-        <option value="smf_bbcode"{% if settings.default_post_format == 'smf_bbcode' %} selected{% endif %}>SMF BBCode</option>
+        <option value="smf_bbcode"{% if settings.default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
       </select>
     </label>
     <label><input type="checkbox" name="allow_format_choice" value="1"{% if settings.allow_format_choice %} checked{% endif %}> Allow format choice in composer</label>

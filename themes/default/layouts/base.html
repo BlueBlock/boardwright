@@ -22,7 +22,7 @@
     })();
   </script>
 </head>
-<body data-bw-palette-url="{{ url_for('/api/palette') }}" data-bw-sse-url="{{ url_for('/events/stream') }}" data-bw-suggest-url="{{ url_for('/api/users/suggest') }}">
+<body data-bw-palette-url="{{ url_for('/api/palette') }}" data-bw-sse-url="{{ url_for('/events/stream') }}" data-bw-suggest-url="{{ url_for('/api/users/suggest') }}" data-bw-composer-mode="{{ viewer_composer_mode | default('visual', true) }}">
   <header class="bw-site-header">
     <div class="bw-wrap">
       <div class="bw-header-top">

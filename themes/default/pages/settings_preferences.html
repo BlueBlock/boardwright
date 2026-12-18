@@ -55,6 +55,13 @@
       </select>
     </label>
     <label>
+      Default Editor Mode
+      <select name="composer_mode">
+        <option value="visual"{% if composer_mode != 'source' %} selected{% endif %}>Visual (Live Rich Editor)</option>
+        <option value="source"{% if composer_mode == 'source' %} selected{% endif %}>Source (Raw Markdown / BBCode)</option>
+      </select>
+    </label>
+    <label>
       Posts per Page
       <select name="posts_per_page">
         <option value=""{% if not user_posts_per_page %} selected{% endif %}>Site Default ({{ site_default_posts_per_page }})</option>

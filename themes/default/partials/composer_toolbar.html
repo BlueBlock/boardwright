@@ -2,8 +2,9 @@
    Expects parent form with [data-bw-composer-form] and textarea selector via `composer_textarea_id`. #}
 <div class="bw-composer-toolbar" data-bw-composer-toolbar data-target-textarea="#{{ composer_textarea_id }}">
   <div class="bw-composer-tabs" role="tablist" aria-label="Composer mode">
-    <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" role="tab" aria-selected="true" data-bw-tab="write">Write</button>
-    <button type="button" class="bw-btn bw-btn--sm" role="tab" aria-selected="false" data-bw-tab="preview" data-preview-url="{{ url_for('/composer/preview') }}">Preview</button>
+    <button type="button" class="bw-btn bw-btn--sm" role="tab" aria-selected="false" data-bw-tab="visual" title="Live visual editor (Markdown)">Visual</button>
+    <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" role="tab" aria-selected="true" data-bw-tab="source" title="Raw Markdown or BBCode source">Source</button>
+    <button type="button" class="bw-btn bw-btn--sm" role="tab" aria-selected="false" data-bw-tab="preview" data-preview-url="{{ url_for('/composer/preview') }}" title="Server-rendered preview">Preview</button>
   </div>
   <div class="bw-composer-fmt-group" aria-label="Formatting">
     <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="bold" title="Bold (Ctrl+B)"><strong>B</strong></button>

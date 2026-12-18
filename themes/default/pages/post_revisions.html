@@ -20,7 +20,7 @@
       {% for rev in revisions -%}
       <div class="bw-panel" style="margin-bottom: 12px; padding: 12px;">
         <div><strong>Revision #{{ rev.id }}</strong> by {{ rev.editor_name }} &middot; {{ rev.created_label }}{% if rev.edit_reason %} &middot; Reason: {{ rev.edit_reason }}{% endif %}</div>
-        <div>Format: <code>{{ rev.body_format }}</code></div>
+        <div>Format: <code>{% if rev.body_format == "smf_bbcode" %}BBCode{% else %}Markdown{% endif %}</code></div>
         <h2 style="font-size: 0.9rem; margin: 8px 0 4px 0;">Diff to Next Version</h2>
         <pre style="white-space: pre-wrap; background: var(--bw-bg-subtle); padding: 8px;">{% for dl in rev.diff_lines -%}{{ dl.prefix }} {{ dl.text }}
 {% endfor -%}</pre>

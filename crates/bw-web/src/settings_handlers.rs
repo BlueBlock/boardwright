@@ -53,6 +53,7 @@ pub struct PreferencesForm {
     pub color_scheme: Option<String>,
     pub timezone: Option<String>,
     pub default_post_format: Option<String>,
+    pub composer_mode: Option<String>,
     pub posts_per_page: Option<String>,
     pub hide_signatures: Option<String>,
     pub hide_avatars: Option<String>,
@@ -631,6 +632,7 @@ pub async fn settings_preferences_get(
             "user_color_scheme": sess.user.color_scheme.as_deref().unwrap_or(""),
             "timezone": sess.user.timezone,
             "default_post_format": sess.user.default_post_format,
+            "composer_mode": sess.user.composer_mode,
             "user_posts_per_page": sess.user.posts_per_page.map(|n| n.to_string()).unwrap_or_default(),
             "site_default_posts_per_page": ctx.settings.posts_per_page,
             "hide_signatures": sess.user.hide_signatures,
@@ -689,6 +691,11 @@ pub async fn settings_preferences_post(
     } else {
         BodyFormat::Markdown
     };
+    let composer_mode = if form.composer_mode.as_deref() == Some("source") {
+        "source"
+    } else {
+        "visual"
+    };
     let posts_per_page = form
         .posts_per_page
         .as_deref()
@@ -707,6 +714,7 @@ pub async fn settings_preferences_post(
         chosen_scheme,
         timezone,
         fmt,
+        composer_mode,
         posts_per_page,
         hide_sigs,
         hide_av,

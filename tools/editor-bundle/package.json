@@ -1,0 +1,23 @@
+{
+  "name": "boardwright-visual-editor",
+  "version": "1.5.7",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "description": "Self-hosted, zero-CDN TipTap/ProseMirror visual Markdown editor bundle for Boardwright themes.",
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --minify --format=iife --global-name=BoardwrightVisualEditor --target=es2020 --outfile=../../themes/default/assets/visual-editor.js"
+  },
+  "dependencies": {
+    "@tiptap/core": "^2.11.5",
+    "@tiptap/extension-image": "^2.11.5",
+    "@tiptap/extension-link": "^2.11.5",
+    "@tiptap/extension-placeholder": "^2.11.5",
+    "@tiptap/pm": "^2.11.5",
+    "@tiptap/starter-kit": "^2.11.5",
+    "marked": "^15.0.7",
+    "turndown": "^7.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.1"
+  }
+}

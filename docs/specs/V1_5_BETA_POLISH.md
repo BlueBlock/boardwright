@@ -279,6 +279,29 @@
 
 ---
 
+## Shipped (`v1.5.7` — Default Live Visual Composer & Clean BBCode Labels)
+
+### `BP-022` — Self-Hosted Live Visual Composer Default (`Visual | Source | Preview`)
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Shipped (v1.5.7)`
+- **Problem:** Everyday forum members expect bold, italic, quotes, lists, spoilers, and pasted/uploaded images to render live as they type rather than writing raw `**Markdown**` and switching to a separate Preview tab.
+- **Specification:**
+  - Bundle a minimal, MIT-licensed, zero-CDN TipTap/ProseMirror visual Markdown editor (`themes/default/assets/visual-editor.js`, reproducibly built from `tools/editor-bundle/` with `esbuild`) with **Visual | Source | Preview** mode tabs across New Topic, Reply, Quick Reply, Edit Post, and Inline Quick-Edit.
+  - Default to **Visual** mode for Markdown posts (storing clean serialized Markdown in `posts.body_raw`, never raw HTML), with instant live image preview on paste/drag-and-drop/file upload, active toolbar state indicators, live formatting shortcuts (`Ctrl+B`, `Ctrl+I`), 1-click Quote / Multi-Quote / Smiley / GIF insertion, and a synced per-user **Default Composer Mode** preference (`users.composer_mode = visual | source`) in `/settings/preferences`.
+  - **Lossless BBCode Guardrail (`NON_GOALS.md` #4):** When authoring or editing `BBCode` posts, keep the composer cleanly in lossless **Source | Preview** mode (disabling Visual mode with a clear tooltip) so historical BBCode is never silently altered by a visual round-trip.
+  - Add `[spoiler]...[/spoiler]` preprocessing in `bw-bbcode`'s Markdown renderer so Markdown and Visual mode spoilers render identically as collapsible `<details class="bw-spoiler">` blocks.
+- **Acceptance Criteria:**
+  - Opening Quick Reply or New Topic defaults to the live Visual editor (when format is Markdown and user preference is Visual), typing bold/quote/spoiler formats visually in place, and submitting saves clean Markdown that renders identically.
+  - Switching `Visual ↔ Source` round-trips Markdown cleanly without data loss, and switching Format to `BBCode` (or editing a BBCode post) locks into lossless Source mode.
+  - Zero external CDN requests and full no-JS fallback (`<textarea name="body_raw">`).
+
+### `BP-023` — Clean User-Facing `BBCode` Format Labels
+- **Type:** UX / Polish (`P3`)
+- **Status:** `Shipped (v1.5.7)`
+- **Specification:** Replace all user-facing `"SMF BBCode"` and raw `"smf_bbcode"` strings across admin settings, composer dropdowns, post headers, and revision history with plain **`BBCode`** / **`Markdown`** while keeping the internal database enum value (`smf_bbcode`) untouched for full backward compatibility.
+
+---
+
 ## Shipped (`v1.5.6` — Search/Members/Jump Controls, Inline Quick-Edit, Bulk Mod, Posts-per-Page & External Image Mirroring)
 
 ### `BP-019` — Search Page Form Controls, Members Directory Sorting/Avatars & Jump-to-Board Footer
@@ -381,10 +404,10 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 > Cross-checked against [NON_GOALS.md](../NON_GOALS.md). Documented here with rationale and revisit criteria so decisions stay transparent.
 
-### `WD-001` — Heavy Rich-Text WYSIWYG Editors (TinyMCE / Froala / ProseMirror DOM Mutation)
-- **Why rejected:** Full rich-text WYSIWYG editors routinely corrupt nested BBCode (`[quote]`, `[code]`, `[spoiler]`), silently strip formatting during HTML↔markup round-trips (violating [NON_GOALS.md](../NON_GOALS.md) #4), and ship large third-party JS bundles.
-- **Chosen alternative:** `BP-015` delivers the practical usability of WYSIWYG—formatting toolbar, instant server-rendered Live Preview, visual uploaded-attachment thumbnails, and click-to-insert smileys/GIFs—while keeping source markup clean and lossless.
-- **Revisit trigger:** Only if a future strictly lossless, zero-CDN structured editor proves 100% round-trip fidelity on historical SMF BBCode corpuses.
+### `WD-001` — Legacy HTML-Mutating WYSIWYG Editors on Historical BBCode (Superseded for Markdown by `BP-022`)
+- **Why rejected for BBCode:** Legacy HTML-mutating WYSIWYG editors (TinyMCE / Froala / SCEditor) routinely corrupt nested BBCode (`[quote]`, `[code]`, `[table]`, custom mod tags) during HTML↔BBCode round-trips, violating [NON_GOALS.md](../NON_GOALS.md) #4.
+- **Chosen alternative:** `BP-022` ships a self-hosted, zero-CDN TipTap/ProseMirror visual editor as the default experience for **Markdown** (serializing cleanly to Markdown with a `Visual | Source | Preview` toggle), while keeping **BBCode** edits strictly in lossless `Source | Preview` mode.
+- **Revisit trigger:** Only if a future strictly lossless BBCode AST visual editor proves 100% round-trip fidelity on historical BBCode corpuses.
 
 ### `WD-002` — Algorithmic "Hot / Trending" Feeds & Infinite Scroll
 - **Why rejected:** Conflicts directly with [NON_GOALS.md](../NON_GOALS.md) #5 (honest chronological ordering, numbered pagination, and predictable classic bulletin-board ergonomics).
