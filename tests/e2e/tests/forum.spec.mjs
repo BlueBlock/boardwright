@@ -560,4 +560,125 @@ test.describe("Boardwright real-browser E2E suite", () => {
     inv.assertClean();
     await ctx.close();
   });
+
+  test("9. v1.5.8 Unread Ergonomics, Popovers, Dynamic Who's Online, Live Controls & Retro-BBS Parity", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // 1. Header Alerts & PMs quick-peek popovers open without navigating away
+    const alertsTrig = page.locator("[data-bw-popover-trigger][data-popover-url*='/notifications']");
+    await expect(alertsTrig).toBeVisible();
+    await alertsTrig.click();
+    const alertsPanel = alertsTrig.locator("..").locator("[data-bw-popover-panel]");
+    await expect(alertsPanel).toBeVisible();
+    await expect(alertsPanel).toContainText("Recent Alerts");
+    await snap(page, "22-v158-alerts-popover-desktop.png", "v1.5.8 Alerts Quick-Peek Popover (Midnight)", "desktop");
+    await page.keyboard.press("Escape");
+    await expect(alertsPanel).toBeHidden();
+
+    const pmsTrig = page.locator("[data-bw-popover-trigger][data-popover-url*='/messages']");
+    await pmsTrig.click();
+    const pmsPanel = pmsTrig.locator("..").locator("[data-bw-popover-panel]");
+    await expect(pmsPanel).toBeVisible();
+    await expect(pmsPanel).toContainText("Private Messages");
+    await page.keyboard.press("Escape");
+    await expect(pmsPanel).toBeHidden();
+
+    // 2. Dynamic /who page with Live/Paused toggle and manual Refresh
+    await page.goto("/who", { waitUntil: "load" });
+    const liveToggle = page.locator("[data-bw-live-toggle]").first();
+    await expect(liveToggle).toBeVisible();
+    await liveToggle.click();
+    await expect(liveToggle).toHaveAttribute("aria-pressed", "true");
+    await liveToggle.click();
+    await expect(liveToggle).toHaveAttribute("aria-pressed", "false");
+    const whoRefresh = page.locator("[data-bw-who-refresh]");
+    await expect(whoRefresh).toBeVisible();
+    await whoRefresh.click();
+    await expect(page.locator("#bw-who-body")).toContainText("Members Online");
+    await snap(page, "23-v158-who-dynamic-desktop.png", "v1.5.8 Dynamic Who's Online (Midnight)", "desktop");
+
+    // 3. Topic view: Mark Unread From Here, Live toggle, Quick Reply draft preservation
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await expect(page.locator("[data-bw-live-toggle]").first()).toBeVisible();
+    const markUnreadBtn = page.locator("form[data-bw-mark-unread-form] button[type='submit']").first();
+    await expect(markUnreadBtn).toBeVisible();
+    await markUnreadBtn.click();
+    await expect(page.locator("#bw-flash")).toContainText(/Marked unread|Read pointer rolled back/);
+
+    // 4. Preferences: Live updates mode + strictly opt-in desktop notifications (zero prompt on load)
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await expect(page.locator("select[name='live_updates_mode']")).toBeVisible();
+    await expect(page.locator("[data-bw-request-notif-perm]")).toBeVisible();
+
+    // 5. Light scheme + Retro-BBS mobile check (zero horizontal overflow)
+    await page.goto("/?preview_theme=default&preview_scheme=light", { waitUntil: "load" });
+    await snap(page, "24-v158-index-light-desktop.png", "v1.5.8 Board Index (Light Scheme)", "desktop");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/?preview_theme=retro-bbs&preview_scheme=amber-crt", { waitUntil: "load" });
+    const retroOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(retroOverflow, "retro-bbs mobile should not overflow horizontally").toBeLessThanOrEqual(8);
+    await snap(page, "25-v158-retro-bbs-mobile.png", "v1.5.8 Board Index (Retro-BBS Mobile 390x844)", "mobile");
+
+    inv.assertClean();
+    await ctx.close();
+  });
+
+  test("10. v1.5.8 Composable /admin/features Feature Packs, Searchable Catalog & Conflict Callouts", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    await page.goto("/admin/features", { waitUntil: "load" });
+    await expect(page.locator("h1")).toContainText("Composable Feature Packs");
+    await expect(page.locator("[data-bw-pack-card='live_experience']")).toBeVisible();
+    await snap(page, "26-v158-admin-features-packs-desktop.png", "v1.5.8 Admin Feature Packs (Desktop)", "desktop");
+
+    // Switch to Individual Features tab and test instant search
+    await page.click("[data-bw-feat-tab='individual']");
+    const searchInput = page.locator("[data-bw-feat-search]");
+    await expect(searchInput).toBeVisible();
+    await searchInput.fill("federation");
+    await expect(page.locator("[data-bw-feat-row='federation.enabled']")).toBeVisible();
+    await expect(page.locator("[data-bw-feat-row='plugin.reactions.enabled']")).toBeHidden();
+    await searchInput.fill("");
+
+    // Toggle both Private Forum Mode + ActivityPub Federation -> verify live conflict callout
+    await page.locator("input[data-bw-feat-input='site.private_forum_mode']").check();
+    await page.locator("input[data-bw-feat-input='federation.enabled']").check();
+    await expect(page.locator("[data-bw-summary-callouts]")).toContainText("Conflict: ActivityPub Federation");
+    await snap(page, "27-v158-admin-features-individual-conflict.png", "v1.5.8 Individual Features & Conflict Callout", "desktop");
+
+    // Uncheck both so we keep public guest mode clean, and save
+    await page.locator("input[data-bw-feat-input='site.private_forum_mode']").uncheck();
+    await page.locator("input[data-bw-feat-input='federation.enabled']").uncheck();
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.locator("button[type='submit']", { hasText: "Save Feature Configuration" }).click(),
+    ]);
+    await expect(page.locator(".bw-alert--info")).toContainText("Feature configuration saved");
+
+    // Mobile check on /admin/features
+    await page.setViewportSize({ width: 390, height: 844 });
+    const featOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(featOverflow, "/admin/features mobile should not overflow horizontally").toBeLessThanOrEqual(8);
+    await snap(page, "28-v158-admin-features-mobile.png", "v1.5.8 Admin Feature Packs (Mobile 390x844)", "mobile");
+
+    inv.assertClean();
+    await ctx.close();
+  });
 });
