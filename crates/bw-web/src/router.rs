@@ -55,6 +55,7 @@ use crate::ecosystem_handlers::{
     webfinger_get,
 };
 use crate::error::WebError;
+use crate::feature_handlers::{admin_features_get, admin_features_post};
 use crate::feed_handlers::{board_feed_get, global_feed_get, topic_feed_get};
 use crate::forum_handlers::{
     board_index_get, board_view_get, members_get, post_permalink_get, profile_get, recent_get,
@@ -327,6 +328,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/password-reset/confirm", post(password_reset_confirm_post))
         .route("/admin", get(admin_dashboard_get))
+        .route(
+            "/admin/features",
+            get(admin_features_get).post(admin_features_post),
+        )
         .route(
             "/admin/settings",
             get(admin_settings_get).post(admin_settings_post),

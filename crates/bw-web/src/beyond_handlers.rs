@@ -8,27 +8,24 @@ use axum::Json;
 use axum::extract::{Extension, Form, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64_URL;
 use bw_core::types::{AccountStatus, BoardId, PostId, TopicId};
 use bw_core::webauthn::{
     COSE_ALG_ES256, COSE_ALG_ES384, COSE_ALG_RS256, b64url_decode, b64url_encode,
     generate_challenge, rp_and_origin_from_public_url, verify_authentication, verify_registration,
 };
+use bw_db::auth::AuthRepo;
 use bw_db::beyond::{PasskeyRepo, SlowModeRepo, SolutionRepo, ThreadmarkRepo};
 use bw_db::forum::ForumRepo;
 use bw_db::moderation::AuditRepo;
 use bw_db::settings::SettingsRepo;
 use bw_db::users::UserRepo;
-use chrono::{Duration, Utc};
-use rand::RngCore;
-use rand::rngs::OsRng;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use sqlx::types::ipnetwork::IpNetwork;
 
+use crate::auth_handlers::{MintSessionOptions, mint_session};
 use crate::auth_middleware::{
-    AuthContext, build_set_cookie, session_cookie_name, sha256_bytes, verify_csrf,
+    AuthContext, sanitize_user_agent, verify_csrf, verify_optional_same_origin,
 };
 use crate::client_ip::ResolvedClientIp;
 use crate::error::WebError;
@@ -106,6 +103,11 @@ pub async fn threadmark_upsert_post(
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
 
     let ctx = load_viewer_context(&state, &auth).await?;
+    if !ctx.settings.feature_threadmarks {
+        return Err(WebError::NotFound(
+            "Threadmarks feature is disabled.".to_string(),
+        ));
+    }
     let eval = ctx.evaluator();
     let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(topic_id)).await? else {
         return Err(WebError::NotFound("Topic not found".to_string()));
@@ -166,6 +168,11 @@ pub async fn threadmark_delete_post(
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
 
     let ctx = load_viewer_context(&state, &auth).await?;
+    if !ctx.settings.feature_threadmarks {
+        return Err(WebError::NotFound(
+            "Threadmarks feature is disabled.".to_string(),
+        ));
+    }
     let eval = ctx.evaluator();
     let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(topic_id)).await? else {
         return Err(WebError::NotFound("Topic not found".to_string()));
@@ -201,6 +208,11 @@ pub async fn topic_solution_post(
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
 
     let ctx = load_viewer_context(&state, &auth).await?;
+    if !ctx.settings.feature_solutions {
+        return Err(WebError::NotFound(
+            "Accepted Solutions feature is disabled.".to_string(),
+        ));
+    }
     let eval = ctx.evaluator();
     let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(topic_id)).await? else {
         return Err(WebError::NotFound("Topic not found".to_string()));
@@ -513,10 +525,12 @@ pub async fn passkey_login_start_post(
 /// Finishes WebAuthn passkey login, verifying signature + sign_count, and sets the session cookie.
 pub async fn passkey_login_finish_post(
     State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
     ResolvedClientIp(client_ip): ResolvedClientIp,
     headers: HeaderMap,
     Json(payload): Json<PasskeyLoginFinishPayload>,
 ) -> Result<Response, WebError> {
+    verify_optional_same_origin(&state, &headers)?;
     let challenge_raw =
         b64url_decode(&payload.challenge).map_err(|e| WebError::BadRequest(e.to_string()))?;
     let challenge_hash = Sha256::digest(&challenge_raw).to_vec();
@@ -568,6 +582,20 @@ pub async fn passkey_login_finish_post(
     if user.account_status() != AccountStatus::Active {
         return Err(WebError::Forbidden("Account is not active.".to_string()));
     }
+    if AuthRepo::find_active_ban(
+        &state.pool,
+        Some(user.user_id()),
+        Some(&user.email),
+        Some(client_ip),
+        &["full"],
+    )
+    .await?
+    .is_some()
+    {
+        return Err(WebError::Forbidden(
+            "This account is currently suspended.".to_string(),
+        ));
+    }
 
     let allowed_cidrs =
         bw_db::v15::IpAllowlistRepo::get_allowed_cidrs(&state.pool, user.user_id()).await?;
@@ -591,31 +619,23 @@ pub async fn passkey_login_finish_post(
 
     PasskeyRepo::update_sign_count(&state.pool, passkey.id, verified.new_sign_count).await?;
 
-    let mut raw_bytes = [0u8; 32];
-    let mut csrf_bytes = [0u8; 32];
-    OsRng.fill_bytes(&mut raw_bytes);
-    OsRng.fill_bytes(&mut csrf_bytes);
-    let raw_token = B64_URL.encode(raw_bytes);
-    let token_hash = sha256_bytes(&raw_token);
-    let ua = headers
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    let now = Utc::now();
-    let max_age_secs = 14 * 86_400_i64;
-    UserRepo::create_session(
-        &state.pool,
-        &token_hash,
-        user.user_id(),
-        &csrf_bytes,
-        true,
-        false,
-        Some(IpNetwork::from(client_ip)),
-        ua,
-        now + Duration::hours(24),
-        now + Duration::seconds(max_age_secs),
+    if let Some(ref existing) = auth.session {
+        let _ = UserRepo::delete_session(&state.pool, &existing.session_id_hash).await;
+    }
+
+    let user_agent = sanitize_user_agent(&headers);
+    let minted = mint_session(
+        &state,
+        MintSessionOptions {
+            user_id: user.user_id(),
+            is_2fa_enrollment_only: false,
+            remember_me: true,
+            client_ip,
+            user_agent: &user_agent,
+        },
     )
     .await?;
+    let _ = UserRepo::update_last_login(&state.pool, user.user_id()).await;
 
     AuditRepo::record(
         &state.pool,
@@ -635,14 +655,12 @@ pub async fn passkey_login_finish_post(
         .filter(|n| state.urls.is_safe_next_url(n))
         .map_or_else(|| state.urls.url_for("/"), ToOwned::to_owned);
 
-    let cookie_name = session_cookie_name(&state.urls);
-    let cookie = build_set_cookie(&state.urls, cookie_name, &raw_token, max_age_secs);
     let mut resp = (
         StatusCode::OK,
         Json(serde_json::json!({ "ok": true, "redirect": redirect_to })),
     )
         .into_response();
-    if let Ok(hv) = HeaderValue::from_str(&cookie) {
+    if let Ok(hv) = HeaderValue::from_str(&minted.cookie_header) {
         resp.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(resp)

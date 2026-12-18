@@ -1,6 +1,11 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::{HeaderMap, HeaderValue, header};
+use bw_web::auth_middleware::{
+    CookieSameSite, build_clear_cookie, build_clear_cookie_with_same_site, build_set_cookie,
+    build_set_cookie_with_same_site, extract_cookies, pending_2fa_cookie_name,
+    response_sets_cookie, session_cookie_name,
+};
 use bw_web::client_ip::ClientIpResolver;
 use bw_web::config::{AppConfig, validate_32byte_key};
 use bw_web::url::{AppUrl, normalize_base_path, parse_id_and_slug, slugify};
@@ -129,4 +134,83 @@ fn client_ip_resolver_blocks_spoofing_from_untrusted_peers() {
         xff_resolver.resolve(local_proxy, &xff_headers),
         IpAddr::V4(Ipv4Addr::new(198, 51, 100, 55))
     );
+}
+
+#[test]
+fn cookie_names_attributes_and_duplicate_extraction() {
+    let https_root =
+        AppUrl::from_config("https://community.example.com", "", "", "").expect("https root");
+    let https_sub = AppUrl::from_config("https://community.example.com/forum", "/forum", "", "")
+        .expect("https sub");
+    let http_dev = AppUrl::from_config("http://127.0.0.1:8080", "", "", "").expect("http dev");
+
+    assert_eq!(session_cookie_name(&https_root), "__Host-bw_session");
+    assert_eq!(
+        pending_2fa_cookie_name(&https_root),
+        "__Host-bw_2fa_pending"
+    );
+    assert_eq!(session_cookie_name(&https_sub), "__Secure-bw_session");
+    assert_eq!(
+        pending_2fa_cookie_name(&https_sub),
+        "__Secure-bw_2fa_pending"
+    );
+    assert_eq!(session_cookie_name(&http_dev), "bw_session");
+    assert_eq!(pending_2fa_cookie_name(&http_dev), "bw_2fa_pending");
+
+    let root_set = build_set_cookie(&https_root, "__Host-bw_session", "tok123", 3600);
+    assert_eq!(
+        root_set,
+        "__Host-bw_session=tok123; Path=/; HttpOnly; SameSite=Lax; Max-Age=3600; Secure"
+    );
+    assert!(!root_set.contains("Domain="));
+
+    let pending_set = build_set_cookie_with_same_site(
+        &https_root,
+        "__Host-bw_2fa_pending",
+        "ch123",
+        300,
+        CookieSameSite::Strict,
+    );
+    assert_eq!(
+        pending_set,
+        "__Host-bw_2fa_pending=ch123; Path=/; HttpOnly; SameSite=Strict; Max-Age=300; Secure"
+    );
+
+    let sub_clear = build_clear_cookie(&https_sub, "__Secure-bw_session");
+    assert_eq!(
+        sub_clear,
+        "__Secure-bw_session=; Path=/forum/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Secure"
+    );
+    assert!(!sub_clear.contains("Domain="));
+
+    let http_clear =
+        build_clear_cookie_with_same_site(&http_dev, "bw_2fa_pending", CookieSameSite::Strict);
+    assert_eq!(
+        http_clear,
+        "bw_2fa_pending=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"
+    );
+    assert!(!http_clear.contains("Secure"));
+
+    // Duplicate cookie extraction is bounded and deduplicated.
+    let mut hdrs = HeaderMap::new();
+    hdrs.insert(
+        header::COOKIE,
+        HeaderValue::from_static("bw_session=stale; bw_session=stale; bw_session=valid; bw_session=extra; bw_session=overflow"),
+    );
+    assert_eq!(
+        extract_cookies(&hdrs, "bw_session", 3),
+        vec![
+            "stale".to_string(),
+            "valid".to_string(),
+            "extra".to_string()
+        ]
+    );
+
+    let mut resp_hdrs = HeaderMap::new();
+    resp_hdrs.append(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&root_set).expect("hv"),
+    );
+    assert!(response_sets_cookie(&resp_hdrs, "__Host-bw_session"));
+    assert!(!response_sets_cookie(&resp_hdrs, "__Host-bw_2fa_pending"));
 }

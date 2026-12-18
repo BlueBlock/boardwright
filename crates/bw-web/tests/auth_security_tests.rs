@@ -4,6 +4,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
+use base64::Engine as _;
 use bw_core::password::{Argon2Config, hash_password};
 use bw_core::totp::{decrypt_totp_secret, totp_code_at};
 use bw_core::types::{AccountStatus, BodyFormat, GroupId, PasswordScheme, REGISTERED_GROUP_ID};
@@ -611,8 +612,17 @@ async fn totp_2fa_enrollment_challenge_replay_guard_and_recovery_codes(pool: PgP
             .and_then(|v| v.to_str().ok()),
         Some("/2fa")
     );
+    let pending_raw_header = login2
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("pending set-cookie header");
+    assert!(pending_raw_header.contains("SameSite=Strict"));
+    assert!(pending_raw_header.contains("HttpOnly"));
+    assert!(pending_raw_header.contains("Secure"));
+    assert!(!pending_raw_header.contains("Domain="));
     let pending_cookie =
-        extract_set_cookie_pair(login2.headers(), "bw_2fa_pending").expect("pending cookie");
+        extract_set_cookie_pair(login2.headers(), "__Host-bw_2fa_pending").expect("pending cookie");
 
     // Replaying `cur_code` from enrollment in the same step MUST BE REJECTED!
     let replay = app
@@ -662,7 +672,8 @@ async fn totp_2fa_enrollment_challenge_replay_guard_and_recovery_codes(pool: PgP
         )
         .await
         .expect("res");
-    let pending3 = extract_set_cookie_pair(login3.headers(), "bw_2fa_pending").expect("pending 3");
+    let pending3 =
+        extract_set_cookie_pair(login3.headers(), "__Host-bw_2fa_pending").expect("pending 3");
     for _ in 0..5 {
         let bad = app
             .clone()
@@ -965,4 +976,221 @@ async fn registration_modes_antispam_and_password_reset_revokes_sessions(pool: P
         .await
         .expect("res");
     assert_eq!(after_reset.status(), StatusCode::FOUND);
+}
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn cookie_hardening_stale_login_sliding_refresh_and_password_rotation(pool: PgPool) {
+    // Public-forum mode verifies that `Set-Cookie` responses still emit `Cache-Control: private, no-store`.
+    let pw = Zeroizing::new("initial-strong-pass-77".to_string());
+    let hash = hash_password(&pw, Argon2Config::default()).expect("hash");
+    let user = UserRepo::create_user(
+        &pool,
+        NewUserInput {
+            username: "cookieuser".to_string(),
+            display_name: "Cookie User".to_string(),
+            email: "cookieuser@example.invalid".to_string(),
+            password_hash: hash,
+            password_scheme: PasswordScheme::Argon2id,
+            status: AccountStatus::Active,
+            primary_group_id: GroupId(0),
+            default_post_format: BodyFormat::Markdown,
+            unread_lookback_days: 0,
+        },
+    )
+    .await
+    .expect("create user");
+
+    let state = AppState::build(test_config(), pool.clone(), None, true).expect("state");
+    let app = build_router(state);
+
+    // 1. Cross-origin POST /login is rejected (`403`)
+    let xorigin_login = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(header::ORIGIN, "https://evil.example.net")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "identifier=cookieuser&password=initial-strong-pass-77",
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(xorigin_login.status(), StatusCode::FORBIDDEN);
+
+    // 2. Regression: submitting POST /login while carrying an expired/stale session cookie
+    //    MUST NOT append a clearing `Set-Cookie` after the newly minted session cookie!
+    let login_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::USER_AGENT, "BoardwrightAuditBrowser/1.0")
+                .header(header::COOKIE, "__Host-bw_session=expired-old-token-xyz")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "identifier=cookieuser&password=initial-strong-pass-77",
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(login_res.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        login_res
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-store")
+    );
+    assert_eq!(
+        login_res
+            .headers()
+            .get(header::VARY)
+            .and_then(|v| v.to_str().ok()),
+        Some("Cookie")
+    );
+    let session_set_cookies: Vec<String> = login_res
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter(|s| s.starts_with("__Host-bw_session="))
+        .map(ToOwned::to_owned)
+        .collect();
+    assert_eq!(
+        session_set_cookies.len(),
+        1,
+        "must emit exactly one fresh session cookie, never followed by Max-Age=0 clear: {session_set_cookies:?}"
+    );
+    assert!(!session_set_cookies[0].contains("Max-Age=0"));
+    assert!(!session_set_cookies[0].contains("Domain="));
+
+    let cookie1 =
+        extract_set_cookie_pair(login_res.headers(), "__Host-bw_session").expect("session cookie");
+    let raw_tok1 = cookie1
+        .strip_prefix("__Host-bw_session=")
+        .expect("strip prefix");
+    let tok1_hash = sha256_bytes(raw_tok1);
+
+    // Verify User-Agent was recorded on the session row.
+    let sessions = UserRepo::list_user_sessions(&pool, user.user_id())
+        .await
+        .expect("list sessions");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].user_agent, "BoardwrightAuditBrowser/1.0");
+
+    // 3. Duplicate-cookie resilience + sliding session refresh re-emits Set-Cookie Max-Age!
+    sqlx::query("UPDATE sessions SET last_seen_at = NOW() - INTERVAL '2 hours' WHERE id = $1")
+        .bind(&tok1_hash)
+        .execute(&pool)
+        .await
+        .expect("backdate last_seen_at");
+
+    let dup_and_slide = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/account")
+                .header(
+                    header::COOKIE,
+                    format!("__Host-bw_session=bogus-shadow; {cookie1}"),
+                )
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(dup_and_slide.status(), StatusCode::OK);
+    let refreshed_cookie = dup_and_slide
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("sliding refresh Set-Cookie");
+    assert!(refreshed_cookie.starts_with(&format!("{cookie1};")));
+    assert!(refreshed_cookie.contains("Max-Age="));
+    assert!(!refreshed_cookie.contains("Max-Age=0"));
+
+    // 4. Stale pending 2FA cookie is actively cleared with Max-Age=0 + Expires epoch on GET /2fa.
+    let stale_2fa = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/2fa")
+                .header(header::COOKIE, "__Host-bw_2fa_pending=expired-challenge")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(stale_2fa.status(), StatusCode::SEE_OTHER);
+    let cleared_2fa = stale_2fa
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .expect("cleared 2fa Set-Cookie");
+    assert!(cleared_2fa.starts_with("__Host-bw_2fa_pending=;"));
+    assert!(cleared_2fa.contains("SameSite=Strict"));
+    assert!(cleared_2fa.contains("Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"));
+
+    // 5. Password change rotates the current session cookie and revokes the old token.
+    let active_sess = UserRepo::get_active_session_by_hash(&pool, &tok1_hash)
+        .await
+        .expect("query sess")
+        .expect("sess exists");
+    let csrf1 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&active_sess.csrf_secret);
+    let pw_change = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/account")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::COOKIE, cookie1.as_str())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={csrf1}&action=password&current_password=initial-strong-pass-77&new_password=rotated-strong-pass-99"
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(pw_change.status(), StatusCode::OK);
+    let cookie2 = extract_set_cookie_pair(pw_change.headers(), "__Host-bw_session")
+        .expect("rotated session cookie on password change");
+    assert_ne!(
+        cookie2, cookie1,
+        "password change MUST rotate session token"
+    );
+
+    // Old cookie is revoked; new cookie works immediately.
+    let with_old = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/account")
+                .header(header::COOKIE, cookie1.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(with_old.status(), StatusCode::SEE_OTHER);
+
+    let with_new = app
+        .oneshot(
+            Request::builder()
+                .uri("/settings/account")
+                .header(header::COOKIE, cookie2.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(with_new.status(), StatusCode::OK);
 }

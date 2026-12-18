@@ -3535,3 +3535,228 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
 .bw-activity-live-bar[hidden] {
   display: none;
 }
+
+/* ==========================================================================
+   v1.5.8 Phase 4: Composable Feature Packs & Admin Catalog (/admin/features)
+   ========================================================================== */
+.bw-features-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 310px;
+  gap: 16px;
+  align-items: start;
+}
+
+.bw-features-sidebar {
+  position: sticky;
+  top: 14px;
+}
+
+.bw-pack-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.bw-pack-card {
+  padding: 14px;
+  border: 1px var(--bw-border-style) var(--bw-border-subtle);
+  border-radius: var(--bw-radius-md);
+  background: var(--bw-bg-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bw-pack-card.is-active {
+  border-color: var(--bw-accent);
+  background: var(--bw-bg-surface);
+  box-shadow: inset 3px 0 0 var(--bw-accent);
+}
+
+.bw-pack-card.is-partial {
+  border-color: var(--bw-border-strong);
+}
+
+.bw-pack-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.bw-pack-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.96rem;
+}
+
+.bw-pack-tagline {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--bw-accent);
+}
+
+.bw-pack-desc {
+  margin: 0;
+  font-size: 0.83rem;
+  color: var(--bw-text-secondary);
+}
+
+.bw-pack-subhead {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--bw-text-muted);
+  margin-bottom: 4px;
+}
+
+.bw-pack-items ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.82rem;
+}
+
+.bw-pack-items li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bw-pack-inc-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bw-border-strong);
+  flex-shrink: 0;
+}
+
+.bw-pack-inc-dot.is-on {
+  background: var(--bw-success, #22c55e);
+}
+
+.bw-pack-optionals {
+  display: grid;
+  gap: 5px;
+}
+
+.bw-pack-opt-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.bw-feat-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.bw-feat-search-bar input[type="search"] {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 10px;
+  border: 1px solid var(--bw-border-strong);
+  border-radius: var(--bw-radius-sm);
+  background: var(--bw-bg-surface);
+  color: var(--bw-text-primary);
+}
+
+.bw-feat-group {
+  border: 1px solid var(--bw-border-subtle);
+  border-radius: var(--bw-radius-sm);
+  padding: 10px 12px;
+  margin: 0 0 12px;
+}
+
+.bw-feat-group legend {
+  font-weight: 700;
+  font-size: 0.86rem;
+  padding: 0 6px;
+}
+
+.bw-feat-list {
+  display: grid;
+  gap: 8px;
+}
+
+.bw-feat-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: var(--bw-radius-sm);
+  background: var(--bw-bg-subtle);
+  cursor: pointer;
+}
+
+.bw-feat-row[hidden] {
+  display: none;
+}
+
+.bw-feat-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.88rem;
+}
+
+.bw-feat-key {
+  font-size: 0.74rem;
+  opacity: 0.72;
+}
+
+.bw-feat-row-desc {
+  font-size: 0.81rem;
+  color: var(--bw-text-secondary);
+  margin-top: 2px;
+}
+
+.bw-summary-body {
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+}
+
+.bw-summary-tree summary {
+  cursor: pointer;
+  font-size: 0.86rem;
+}
+
+.bw-summary-tree ul {
+  margin: 6px 0 0 16px;
+  padding: 0;
+  display: grid;
+  gap: 3px;
+  font-size: 0.82rem;
+}
+
+.bw-summary-actions {
+  display: grid;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--bw-border-subtle);
+}
+
+@media (max-width: 960px) {
+  .bw-features-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .bw-features-sidebar {
+    position: static;
+  }
+}

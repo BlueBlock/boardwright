@@ -2069,6 +2069,12 @@ pub async fn admin_wasm_plugin_action_post(
 ) -> Result<Response, WebError> {
     let sess = require_admin_post(&auth)?;
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let (settings, _) = state.load_site_metadata().await?;
+    if !settings.feature_wasm_plugins {
+        return Err(WebError::Forbidden(
+            "Sandboxed WASM Plugins feature is disabled under /admin/features.".to_string(),
+        ));
+    }
 
     let scanned = scan_disk_wasm_plugins(
         &state.pool,
@@ -2219,6 +2225,12 @@ pub async fn admin_webhook_create_post(
 ) -> Result<Response, WebError> {
     let sess = require_admin_post(&auth)?;
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let (settings, _) = state.load_site_metadata().await?;
+    if !settings.feature_webhooks {
+        return Err(WebError::Forbidden(
+            "Outgoing Webhooks feature is disabled under /admin/features.".to_string(),
+        ));
+    }
 
     let name = form.name.trim();
     let target_url = form.target_url.trim();

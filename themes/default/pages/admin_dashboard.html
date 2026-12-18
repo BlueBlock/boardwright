@@ -21,5 +21,9 @@
     <li>Installed Themes: <strong>{{ counts.themes }}</strong></li>
     <li>Built-in Plugins: <strong>{{ counts.plugins }}</strong></li>
   </ul>
+  <div style="margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
+    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/features') }}">Configure Feature Packs &amp; Catalog</a>
+    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Site Settings</a>
+  </div>
 </section>
 {% endblock %}

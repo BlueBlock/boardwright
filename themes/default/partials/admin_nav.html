@@ -1,6 +1,7 @@
 <div class="bw-toolbar" style="margin-bottom: 12px;">
   <div class="bw-toolbar-group" style="flex-wrap: wrap;">
     <a class="bw-btn{% if admin_tab == 'overview' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin') }}">Overview</a>
+    <a class="bw-btn{% if admin_tab == 'features' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/features') }}">Feature Packs</a>
     <a class="bw-btn{% if admin_tab == 'settings' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/settings') }}">Settings</a>
     <a class="bw-btn{% if admin_tab == 'boards' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/boards') }}">Boards</a>
     <a class="bw-btn{% if admin_tab == 'announcements' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/announcements') }}">Announcements</a>

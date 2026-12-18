@@ -156,7 +156,7 @@ async fn subpath_routing_assets_security_headers_and_readiness(pool: PgPool) {
     )
     .await
     .expect("create admin session");
-    let admin_cookie = format!("bw_session={admin_sess_raw}");
+    let admin_cookie = format!("__Secure-bw_session={admin_sess_raw}");
 
     let state = AppState::build(cfg, pool, None, true).expect("build state");
     let app = build_router(state.clone());

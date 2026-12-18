@@ -65,6 +65,11 @@ pub async fn topic_rate_post(
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
 
     let ctx = load_viewer_context(&state, &auth).await?;
+    if !ctx.settings.feature_topic_ratings {
+        return Err(WebError::NotFound(
+            "Topic ratings feature is disabled.".to_string(),
+        ));
+    }
     let tid = TopicId(topic_id);
     let Some(topic) = ForumRepo::get_topic(&state.pool, tid).await? else {
         return Err(WebError::NotFound("Topic not found".to_string()));

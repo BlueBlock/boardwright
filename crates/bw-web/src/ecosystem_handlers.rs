@@ -1423,6 +1423,11 @@ pub async fn tag_topics_get(
     Path(slug): Path<String>,
 ) -> Result<Response, WebError> {
     let ctx = load_viewer_context(&state, &auth).await?;
+    if !ctx.settings.feature_tags {
+        return Err(WebError::NotFound(
+            "Topic tags feature is disabled.".to_string(),
+        ));
+    }
     let Some(tag) = TagRepo::find_by_slug(&state.pool, &slug).await? else {
         return Err(WebError::NotFound("Tag not found".to_string()));
     };
@@ -1483,6 +1488,11 @@ pub async fn topic_tags_update_post(
     };
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
     let ctx = load_viewer_context(&state, &auth).await?;
+    if !ctx.settings.feature_tags {
+        return Err(WebError::NotFound(
+            "Topic tags feature is disabled.".to_string(),
+        ));
+    }
     let eval = ctx.evaluator();
     let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(topic_id)).await? else {
         return Err(WebError::NotFound("Topic not found".to_string()));
@@ -1513,6 +1523,10 @@ pub async fn user_mention_suggest_get(
         return Err(WebError::Unauthorized(
             "Authentication required".to_string(),
         ));
+    }
+    let (settings, _) = state.load_site_metadata().await?;
+    if !settings.feature_mentions {
+        return Ok(Json(serde_json::json!({ "users": [] })).into_response());
     }
     let prefix =
         q.q.as_deref()

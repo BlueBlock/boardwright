@@ -2840,7 +2840,239 @@
     initCrossTabSync();
     initHeaderPopovers();
     initDynamicPresence();
+    initAdminFeatureManager();
   });
+
+  function initAdminFeatureManager() {
+    const form = document.querySelector("form[data-bw-features-form]");
+    if (!form) return;
+
+    const tabs = Array.from(form.querySelectorAll("[data-bw-feat-tab]"));
+    const panes = Array.from(form.querySelectorAll("[data-bw-feat-pane]"));
+    const searchInput = form.querySelector("[data-bw-feat-search]");
+    const matchCountEl = form.querySelector("[data-bw-feat-match-count]");
+    const packCards = Array.from(form.querySelectorAll("[data-bw-pack-card]"));
+    const featInputs = new Map();
+    form.querySelectorAll("input[data-bw-feat-input]").forEach((cb) => {
+      featInputs.set(cb.getAttribute("data-bw-feat-input"), cb);
+    });
+
+    function switchTab(target) {
+      tabs.forEach((t) => {
+        const active = t.getAttribute("data-bw-feat-tab") === target;
+        t.classList.toggle("bw-btn--primary", active);
+        t.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      panes.forEach((p) => {
+        p.hidden = p.getAttribute("data-bw-feat-pane") !== target;
+      });
+    }
+
+    tabs.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-bw-feat-tab");
+        if (target) switchTab(target);
+        if (target === "individual" && searchInput) searchInput.focus();
+      });
+    });
+    switchTab("packs");
+
+    function getEnabledSet() {
+      const s = new Set();
+      featInputs.forEach((cb, id) => {
+        if (cb.checked) s.add(id);
+      });
+      return s;
+    }
+
+    function syncAllSummaryAndStates() {
+      const enabled = getEnabledSet();
+      const includedByFullPack = new Set();
+      const activePackNames = [];
+
+      packCards.forEach((card) => {
+        const packId = card.getAttribute("data-bw-pack-card");
+        const packName = card.getAttribute("data-pack-name") || packId;
+        const inc = (card.getAttribute("data-included") || "").split(",").filter(Boolean);
+        const opt = (card.getAttribute("data-optional") || "").split(",").filter(Boolean);
+        const incOnCount = inc.filter((id) => enabled.has(id)).length;
+        const optOnAny = opt.some((id) => enabled.has(id));
+        const state = inc.length > 0 && incOnCount === inc.length
+          ? "full"
+          : (incOnCount > 0 || optOnAny ? "partial" : "off");
+
+        card.classList.toggle("is-active", state === "full");
+        card.classList.toggle("is-partial", state === "partial");
+        const pcb = card.querySelector(`[data-bw-pack-checkbox="${packId}"]`);
+        if (pcb) {
+          pcb.checked = state === "full";
+          pcb.indeterminate = state === "partial";
+        }
+        const pbadge = card.querySelector(`[data-bw-pack-badge="${packId}"]`);
+        if (pbadge) {
+          pbadge.textContent = state === "full" ? "Active" : (state === "partial" ? "Partial" : "Off");
+          pbadge.className = "bw-badge" + (state === "full" ? " bw-badge--new" : (state === "partial" ? " bw-badge--mod" : ""));
+        }
+        inc.forEach((id) => {
+          const dot = card.querySelector(`[data-bw-pack-inc-dot="${id}"]`);
+          if (dot) dot.classList.toggle("is-on", enabled.has(id));
+          if (state === "full") includedByFullPack.add(id);
+        });
+        opt.forEach((id) => {
+          const ocb = card.querySelector(`[data-bw-pack-opt="${id}"]`);
+          if (ocb) ocb.checked = enabled.has(id);
+        });
+        if (state === "full") activePackNames.push(packName);
+      });
+
+      const overrides = [];
+      const outboundLabels = [];
+      form.querySelectorAll("[data-bw-feat-row]").forEach((row) => {
+        const id = row.getAttribute("data-bw-feat-row");
+        const label = row.getAttribute("data-feat-label") || id;
+        const isOut = row.getAttribute("data-outbound") === "1";
+        const on = enabled.has(id);
+        const viaPack = includedByFullPack.has(id);
+        const originBadge = row.querySelector(`[data-bw-feat-origin="${id}"]`);
+        if (originBadge) {
+          originBadge.textContent = !on ? "Off" : (viaPack ? "Included via Pack" : "Individual Override");
+        }
+        if (on && !viaPack) overrides.push(label);
+        if (on && isOut) outboundLabels.push(label);
+      });
+
+      const packListEl = form.querySelector("[data-bw-summary-packs]");
+      const packCountEl = form.querySelector("[data-bw-summary-pack-count]");
+      if (packCountEl) packCountEl.textContent = String(activePackNames.length);
+      if (packListEl) {
+        packListEl.textContent = "";
+        if (!activePackNames.length) {
+          const li = document.createElement("li");
+          li.className = "bw-text-muted";
+          li.textContent = "None (Core Forum only)";
+          packListEl.appendChild(li);
+        } else {
+          activePackNames.forEach((name) => {
+            const li = document.createElement("li");
+            li.textContent = name;
+            packListEl.appendChild(li);
+          });
+        }
+      }
+
+      const ovListEl = form.querySelector("[data-bw-summary-overrides]");
+      const ovCountEl = form.querySelector("[data-bw-summary-override-count]");
+      if (ovCountEl) ovCountEl.textContent = String(overrides.length);
+      if (ovListEl) {
+        ovListEl.textContent = "";
+        if (!overrides.length) {
+          const li = document.createElement("li");
+          li.className = "bw-text-muted";
+          li.textContent = "None";
+          ovListEl.appendChild(li);
+        } else {
+          overrides.forEach((label) => {
+            const li = document.createElement("li");
+            li.textContent = label;
+            ovListEl.appendChild(li);
+          });
+        }
+      }
+
+      const calloutsEl = form.querySelector("[data-bw-summary-callouts]");
+      if (calloutsEl) {
+        calloutsEl.textContent = "";
+        const msgs = [];
+        if (enabled.has("federation.enabled") && enabled.has("site.private_forum_mode")) {
+          msgs.push({
+            level: "warn",
+            text: "Conflict: ActivityPub Federation is automatically blocked while Private Forum Mode is enabled."
+          });
+        }
+        if (!enabled.has("live_updates.enabled") && (
+          enabled.has("live_updates.auto_load") ||
+          enabled.has("live_updates.presence_refresh") ||
+          enabled.has("live_updates.desktop_notifications")
+        )) {
+          msgs.push({
+            level: "info",
+            text: "Real-Time SSE Live Updates is disabled, so live sub-features remain inactive until SSE is turned back on."
+          });
+        }
+        if (outboundLabels.length) {
+          msgs.push({
+            level: "info",
+            text: `Outbound server-side network requests enabled by: ${outboundLabels.join(", ")}.`
+          });
+        }
+        msgs.forEach((m) => {
+          const div = document.createElement("div");
+          div.className = `bw-alert ${m.level === "warn" ? "bw-alert--warn" : "bw-alert--info"}`;
+          div.style.marginBottom = "8px";
+          div.style.fontSize = "0.82rem";
+          div.textContent = m.text;
+          calloutsEl.appendChild(div);
+        });
+      }
+    }
+
+    packCards.forEach((card) => {
+      const packId = card.getAttribute("data-bw-pack-card");
+      const inc = (card.getAttribute("data-included") || "").split(",").filter(Boolean);
+      const pcb = card.querySelector(`[data-bw-pack-checkbox="${packId}"]`);
+      if (pcb) {
+        pcb.addEventListener("change", () => {
+          const checked = pcb.checked;
+          inc.forEach((id) => {
+            const cb = featInputs.get(id);
+            if (cb) cb.checked = checked;
+          });
+          syncAllSummaryAndStates();
+        });
+      }
+      card.querySelectorAll("input[data-bw-pack-opt]").forEach((ocb) => {
+        const fid = ocb.getAttribute("data-bw-pack-opt");
+        ocb.addEventListener("change", () => {
+          const cb = featInputs.get(fid);
+          if (cb) cb.checked = ocb.checked;
+          syncAllSummaryAndStates();
+        });
+      });
+    });
+
+    featInputs.forEach((cb) => {
+      cb.addEventListener("change", syncAllSummaryAndStates);
+    });
+
+    if (searchInput) {
+      const filterFeatures = () => {
+        const q = searchInput.value.trim().toLowerCase();
+        let shown = 0;
+        let total = 0;
+        form.querySelectorAll("[data-bw-feat-group]").forEach((grp) => {
+          let grpShown = 0;
+          grp.querySelectorAll("[data-bw-feat-row]").forEach((row) => {
+            total += 1;
+            const hay = row.getAttribute("data-search-text") || "";
+            const ok = !q || hay.includes(q);
+            row.hidden = !ok;
+            if (ok) {
+              shown += 1;
+              grpShown += 1;
+            }
+          });
+          grp.hidden = grpShown === 0;
+        });
+        if (matchCountEl) {
+          matchCountEl.textContent = q ? `${shown} of ${total} features` : `${total} features`;
+        }
+      };
+      searchInput.addEventListener("input", filterFeatures);
+      filterFeatures();
+    }
+
+    syncAllSummaryAndStates();
+  }
 
   function initCrossTabSync() {
     if (typeof window.BroadcastChannel !== "function") return;

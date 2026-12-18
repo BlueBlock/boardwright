@@ -79,6 +79,7 @@
     {% endif -%}
   </div>
 
+  {% if feature_ip_allowlist is not defined or feature_ip_allowlist -%}
   <div>
     <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Login IP Allowlist (Optional)</h2>
     <p style="margin: 0 0 8px 0;">Restrict password and passkey sign-ins for your account to specific IP addresses or CIDR ranges (one per line or comma-separated). Leave blank to allow logins from any IP.</p>
@@ -93,6 +94,7 @@
       <div><button class="bw-btn bw-btn--primary" type="submit">Save IP Allowlist</button></div>
     </form>
   </div>
+  {% endif -%}
 
   <div>
     <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Private RSS / Atom Feed Token</h2>

@@ -1,0 +1,169 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Feature Packs &amp; Catalog</span>
+</nav>
+
+{% set admin_tab = "features" %}
+{% include "partials/admin_nav.html" %}
+
+{% if saved -%}
+<div class="bw-alert bw-alert--info" role="status" style="margin-bottom: 12px;">
+  Feature configuration saved non-destructively. Disabled features are hidden and gated cleanly without deleting any database data.
+</div>
+{% endif -%}
+
+<form method="post" action="{{ url_for('/admin/features') }}" id="bw-features-form" data-bw-features-form>
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+
+  <div class="bw-features-layout">
+    <div class="bw-features-main">
+      <div class="bw-panel" style="padding: 14px 16px;">
+        <div class="bw-toolbar" style="margin-bottom: 12px;">
+          <div>
+            <h1 style="margin: 0; font-size: 1.15rem;">Composable Feature Packs &amp; Individual Features</h1>
+            <p class="bw-text-muted" style="margin: 4px 0 0; font-size: 0.86rem;">
+              Mix and match capability packs or toggle individual coarse-grained features. Precedence: <strong>Admin Feature Policy &rarr; Board Override &rarr; User Preference</strong>.
+            </p>
+          </div>
+          <div class="bw-toolbar-group" role="tablist" aria-label="Feature manager views">
+            <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" role="tab" aria-selected="true" data-bw-feat-tab="packs">Feature Packs</button>
+            <button type="button" class="bw-btn bw-btn--sm" role="tab" aria-selected="false" data-bw-feat-tab="individual">Individual Features</button>
+          </div>
+        </div>
+
+        <section data-bw-feat-pane="packs" aria-label="Feature Packs">
+          <div class="bw-pack-grid">
+            {% for pack in packs -%}
+            <div class="bw-pack-card{% if pack.state == 'full' %} is-active{% elif pack.state == 'partial' %} is-partial{% endif %}" data-bw-pack-card="{{ pack.id }}" data-pack-name="{{ pack.name }}" data-included="{{ pack.included_ids | join(',') }}" data-optional="{{ pack.optional_ids | join(',') }}">
+              <div class="bw-pack-card-head">
+                <label class="bw-pack-toggle-label">
+                  <input type="checkbox" data-bw-pack-checkbox="{{ pack.id }}"{% if pack.checked %} checked{% endif %}>
+                  <span class="bw-pack-name">{{ pack.name }}</span>
+                </label>
+                <span class="bw-badge{% if pack.state == 'full' %} bw-badge--new{% elif pack.state == 'partial' %} bw-badge--mod{% endif %}" data-bw-pack-badge="{{ pack.id }}">
+                  {% if pack.state == 'full' %}Active{% elif pack.state == 'partial' %}Partial{% else %}Off{% endif %}
+                </span>
+              </div>
+              <p class="bw-pack-tagline">{{ pack.tagline }}</p>
+              <p class="bw-pack-desc">{{ pack.description }}</p>
+              <div class="bw-pack-items">
+                <div class="bw-pack-subhead">Included Features</div>
+                <ul>
+                  {% for inc in pack.included -%}
+                  <li>
+                    <span class="bw-pack-inc-dot{% if inc.enabled %} is-on{% endif %}" data-bw-pack-inc-dot="{{ inc.id }}" aria-hidden="true"></span>
+                    <span>{{ inc.label }}</span>
+                    {% if inc.outbound_network %}<span class="bw-badge" title="Performs outbound server-side network requests">Network</span>{% endif %}
+                  </li>
+                  {% endfor -%}
+                </ul>
+                {% if pack.optional | length > 0 -%}
+                <div class="bw-pack-subhead" style="margin-top: 8px;">Optional Sub-Features</div>
+                <div class="bw-pack-optionals">
+                  {% for opt in pack.optional -%}
+                  <label class="bw-pack-opt-row">
+                    <input type="checkbox" data-bw-pack-opt="{{ opt.id }}"{% if opt.enabled %} checked{% endif %}>
+                    <span>{{ opt.label }}</span>
+                    {% if opt.outbound_network %}<span class="bw-badge" title="Performs outbound server-side network requests">Network</span>{% endif %}
+                  </label>
+                  {% endfor -%}
+                </div>
+                {% endif -%}
+              </div>
+            </div>
+            {% endfor -%}
+          </div>
+        </section>
+
+        <section data-bw-feat-pane="individual" aria-label="Individual Features">
+          <div class="bw-feat-search-bar">
+            <input type="search" placeholder="Search features (e.g. SSE, embeds, reactions, federation, privacy)..." aria-label="Search individual features" data-bw-feat-search>
+            <span class="bw-text-muted" data-bw-feat-match-count style="font-size: 0.82rem;"></span>
+          </div>
+          {% for grp in feature_groups -%}
+          <fieldset class="bw-feat-group" data-bw-feat-group>
+            <legend>{{ grp.label }}</legend>
+            <div class="bw-feat-list">
+              {% for item in grp.items -%}
+              <label class="bw-feat-row" data-bw-feat-row="{{ item.id }}" data-search-text="{{ (item.label ~ ' ' ~ item.description ~ ' ' ~ item.id ~ ' ' ~ grp.label) | lower }}" data-feat-label="{{ item.label }}" data-outbound="{% if item.outbound_network %}1{% else %}0{% endif %}">
+                <input type="checkbox" name="feature" value="{{ item.id }}" data-bw-feat-input="{{ item.id }}"{% if item.enabled %} checked{% endif %}>
+                <div class="bw-feat-row-body">
+                  <div class="bw-feat-row-title">
+                    <strong>{{ item.label }}</strong>
+                    <code class="bw-feat-key">{{ item.id }}</code>
+                    <span class="bw-badge" data-bw-feat-origin="{{ item.id }}">
+                      {% if item.via_pack %}Included via Pack{% elif item.enabled %}Individual{% else %}Off{% endif %}
+                    </span>
+                    {% if item.outbound_network %}<span class="bw-badge" title="Performs outbound server-side network requests">Outbound Network</span>{% endif %}
+                  </div>
+                  <div class="bw-feat-row-desc">{{ item.description }}</div>
+                </div>
+              </label>
+              {% endfor -%}
+            </div>
+          </fieldset>
+          {% endfor -%}
+        </section>
+      </div>
+    </div>
+
+    <aside class="bw-features-sidebar" aria-label="Active Configuration Summary">
+      <div class="bw-panel bw-summary-panel">
+        <div class="bw-panel-header">
+          <h2 class="bw-panel-title">Active Configuration Summary</h2>
+        </div>
+        <div class="bw-summary-body">
+          <details open class="bw-summary-tree">
+            <summary><strong>Core Forum</strong> <span class="bw-badge bw-badge--member">Always On</span></summary>
+            <ul>
+              {% for core in core_capabilities -%}
+              <li title="{{ core.description }}">{{ core.title }}</li>
+              {% endfor -%}
+            </ul>
+          </details>
+
+          <details open class="bw-summary-tree">
+            <summary><strong>Active Feature Packs</strong> (<span data-bw-summary-pack-count>0</span>)</summary>
+            <ul data-bw-summary-packs>
+              {% for pack in packs -%}
+                {% if pack.state == 'full' -%}
+                <li>{{ pack.name }}</li>
+                {% endif -%}
+              {% endfor -%}
+            </ul>
+          </details>
+
+          <details open class="bw-summary-tree">
+            <summary><strong>Individual Overrides</strong> (<span data-bw-summary-override-count>{{ individual_overrides | length }}</span>)</summary>
+            <ul data-bw-summary-overrides>
+              {% for ov in individual_overrides -%}
+              <li>{{ ov.label }}</li>
+              {% else -%}
+              <li class="bw-text-muted">None</li>
+              {% endfor -%}
+            </ul>
+          </details>
+
+          <div class="bw-summary-callouts" data-bw-summary-callouts>
+            {% for c in callouts -%}
+            <div class="bw-alert {% if c.level == 'warning' %}bw-alert--warn{% else %}bw-alert--info{% endif %}" style="margin-bottom: 8px; font-size: 0.82rem;">
+              {{ c.message }}
+            </div>
+            {% endfor -%}
+          </div>
+
+          <div class="bw-summary-actions">
+            <button class="bw-btn bw-btn--primary" type="submit" style="width: 100%;">Save Feature Configuration</button>
+            <a class="bw-btn bw-btn--sm" href="{{ url_for('/admin/settings') }}" style="text-align: center;">Advanced Site Settings &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</form>
+{% endblock %}

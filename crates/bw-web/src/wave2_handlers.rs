@@ -436,6 +436,7 @@ pub async fn command_palette_api_get(
         }
         if sess.identity.is_admin {
             items.push(serde_json::json!({ "group": "Admin", "label": "Admin Control Panel", "url": state.urls.url_for("/admin") }));
+            items.push(serde_json::json!({ "group": "Admin", "label": "Feature Packs & Catalog", "url": state.urls.url_for("/admin/features") }));
             items.push(serde_json::json!({ "group": "Admin", "label": "Manage Boards", "url": state.urls.url_for("/admin/boards") }));
             items.push(serde_json::json!({ "group": "Admin", "label": "Announcements", "url": state.urls.url_for("/admin/announcements") }));
             items.push(serde_json::json!({ "group": "Admin", "label": "Plugins & WASM", "url": state.urls.url_for("/admin/plugins") }));

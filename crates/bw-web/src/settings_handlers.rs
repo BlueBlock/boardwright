@@ -2,7 +2,7 @@
 
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
 use bw_core::password::{hash_password, verify_password};
@@ -19,7 +19,8 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
-use crate::auth_middleware::{AuthContext, verify_csrf};
+use crate::auth_handlers::{MintSessionOptions, mint_session};
+use crate::auth_middleware::{AuthContext, sanitize_user_agent, verify_csrf};
 use crate::client_ip::ResolvedClientIp;
 use crate::error::WebError;
 use crate::forum_handlers::{SiteChrome, fmt_time, load_viewer_context, resolve_page_theme};
@@ -170,6 +171,7 @@ async fn render_settings_account(
             "new_feed_token": new_feed_token,
             "current_client_ip": client_ip.to_string(),
             "allowed_login_cidrs_text": allowed_login_cidrs.join("\n"),
+            "feature_ip_allowlist": ctx.settings.feature_ip_allowlist,
             "notice": notice,
             "error": error,
         }),
@@ -266,22 +268,38 @@ pub async fn settings_account_post(
             let new_hash = hash_password(&next_zero, state.argon2_config)
                 .map_err(|e| WebError::Internal(e.to_string()))?;
             UserRepo::upgrade_password_hash(&state.pool, sess.user.user_id(), &new_hash).await?;
-            UserRepo::delete_other_sessions(
-                &state.pool,
-                sess.user.user_id(),
-                &sess.session_id_hash,
+            // Spec #2 Section 4.1: revoke all existing sessions and rotate current session cookie
+            // on password change (anti-session-fixation).
+            UserRepo::delete_user_sessions(&state.pool, sess.user.user_id()).await?;
+            let user_agent = sanitize_user_agent(&headers);
+            let minted = mint_session(
+                &state,
+                MintSessionOptions {
+                    user_id: sess.user.user_id(),
+                    is_2fa_enrollment_only: sess.is_2fa_enrollment_only,
+                    remember_me: sess.remember_me,
+                    client_ip,
+                    user_agent: &user_agent,
+                },
             )
             .await?;
-            render_settings_account(
+            let mut rotated_sess = sess.clone();
+            rotated_sess.session_id_hash = minted.session_id_hash;
+            rotated_sess.csrf_token = minted.csrf_token;
+            let mut res = render_settings_account(
                 &state,
                 &nonce,
-                sess,
+                &rotated_sess,
                 client_ip,
                 Some("Password updated and all other sessions revoked.".to_string()),
                 None,
                 None,
             )
-            .await
+            .await?;
+            if let Ok(hv) = HeaderValue::from_str(&minted.cookie_header) {
+                res.headers_mut().append(header::SET_COOKIE, hv);
+            }
+            Ok(res)
         }
         "rotate_feed_token" => {
             let mut raw_bytes = [0u8; 32];
@@ -330,6 +348,12 @@ pub async fn settings_account_post(
             .await
         }
         "update_ip_allowlist" => {
+            let (settings, _) = state.load_site_metadata().await?;
+            if !settings.feature_ip_allowlist {
+                return Err(WebError::NotFound(
+                    "Login IP allowlist feature is disabled.".to_string(),
+                ));
+            }
             let raw = form.allowed_login_cidrs.as_deref().unwrap_or("");
             let parsed = match bw_core::ip_allowlist::parse_allowlist_input(raw) {
                 Ok(list) => list,

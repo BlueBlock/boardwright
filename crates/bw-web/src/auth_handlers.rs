@@ -35,8 +35,10 @@ use subtle::ConstantTimeEq as _;
 use zeroize::Zeroizing;
 
 use crate::auth_middleware::{
-    AuthContext, PENDING_2FA_COOKIE, build_clear_cookie, build_set_cookie, extract_cookie,
-    session_cookie_name, sha256_bytes, verify_csrf,
+    AuthContext, CookieSameSite, build_clear_cookie, build_clear_cookie_with_same_site,
+    build_set_cookie, build_set_cookie_with_same_site, extract_cookie, pending_2fa_cookie_name,
+    sanitize_user_agent, session_cookie_name, sha256_bytes, verify_csrf,
+    verify_optional_same_origin,
 };
 use crate::client_ip::ResolvedClientIp;
 use crate::error::WebError;
@@ -203,9 +205,13 @@ pub async fn login_get(
 pub async fn login_post(
     State(state): State<AppState>,
     Extension(nonce): Extension<CspNonce>,
+    Extension(auth): Extension<AuthContext>,
     ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
     Form(form): Form<LoginForm>,
 ) -> Result<Response, WebError> {
+    verify_optional_same_origin(&state, &headers)?;
+    let user_agent = sanitize_user_agent(&headers);
     let settings = SettingsRepo::load_all(&state.pool).await?;
     let ident = form.identifier.trim().to_string();
     let lower_ident = ident.to_ascii_lowercase();
@@ -415,6 +421,11 @@ pub async fn login_post(
         );
     }
 
+    // Revoke any pre-existing session on this browser before issuing a new auth challenge/session.
+    if let Some(ref existing) = auth.session {
+        let _ = UserRepo::delete_session(&state.pool, &existing.session_id_hash).await;
+    }
+
     // 2FA enforcement check
     if let Some(totp_rec) = AuthRepo::get_user_totp(&state.pool, user.user_id()).await?
         && totp_rec.enabled
@@ -431,8 +442,15 @@ pub async fn login_post(
         )
         .await?;
 
+        let pending_name = pending_2fa_cookie_name(&state.urls);
         let mut res = Redirect::to(&state.urls.url_for("/2fa")).into_response();
-        let cookie_val = build_set_cookie(&state.urls, PENDING_2FA_COOKIE, &raw_challenge, 300);
+        let cookie_val = build_set_cookie_with_same_site(
+            &state.urls,
+            pending_name,
+            &raw_challenge,
+            300,
+            CookieSameSite::Strict,
+        );
         if let Ok(hv) = HeaderValue::from_str(&cookie_val) {
             res.headers_mut().append(header::SET_COOKIE, hv);
         }
@@ -447,13 +465,23 @@ pub async fn login_post(
             true,
             remember_me,
             client_ip,
+            &user_agent,
             &state.urls.url_for("/settings/account/2fa-setup"),
         )
         .await;
     }
 
     let target = next_url.unwrap_or_else(|| state.urls.url_for("/"));
-    create_session_response(&state, &user, false, remember_me, client_ip, &target).await
+    create_session_response(
+        &state,
+        &user,
+        false,
+        remember_me,
+        client_ip,
+        &user_agent,
+        &target,
+    )
+    .await
 }
 
 pub async fn logout_post(
@@ -486,7 +514,8 @@ pub async fn two_factor_get(
     Extension(nonce): Extension<CspNonce>,
     headers: HeaderMap,
 ) -> Result<Response, WebError> {
-    let Some(raw) = extract_cookie(&headers, PENDING_2FA_COOKIE) else {
+    let pending_name = pending_2fa_cookie_name(&state.urls);
+    let Some(raw) = extract_cookie(&headers, pending_name) else {
         return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
     };
     let hash = sha256_bytes(&raw);
@@ -494,11 +523,26 @@ pub async fn two_factor_get(
         .await?
         .is_none()
     {
-        return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
+        let mut res = Redirect::to(&state.urls.url_for("/login")).into_response();
+        if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie_with_same_site(
+            &state.urls,
+            pending_name,
+            CookieSameSite::Strict,
+        )) {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+        return Ok(res);
     }
     let settings = SettingsRepo::load_all(&state.pool).await?;
     let html = render_two_fa(&state, &settings.site_name, nonce.0, None)?;
-    Ok(Html(html).into_response())
+    let mut res = Html(html).into_response();
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    res.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Cookie"));
+    Ok(res)
 }
 
 pub async fn two_factor_post(
@@ -508,6 +552,7 @@ pub async fn two_factor_post(
     headers: HeaderMap,
     Form(form): Form<TwoFaForm>,
 ) -> Result<Response, WebError> {
+    verify_optional_same_origin(&state, &headers)?;
     if let Some(retry) = state.rate_limiter.check_and_record_ip_2fa(client_ip) {
         return Err(WebError::TooManyRequests {
             retry_after: retry,
@@ -515,20 +560,37 @@ pub async fn two_factor_post(
         });
     }
 
-    let Some(raw) = extract_cookie(&headers, PENDING_2FA_COOKIE) else {
+    let pending_name = pending_2fa_cookie_name(&state.urls);
+    let Some(raw) = extract_cookie(&headers, pending_name) else {
         return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
     };
     let challenge_hash = sha256_bytes(&raw);
     let Some(challenge) = AuthRepo::get_active_pending_2fa(&state.pool, &challenge_hash).await?
     else {
-        return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
+        let mut res = Redirect::to(&state.urls.url_for("/login")).into_response();
+        if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie_with_same_site(
+            &state.urls,
+            pending_name,
+            CookieSameSite::Strict,
+        )) {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+        return Ok(res);
     };
 
     let settings = SettingsRepo::load_all(&state.pool).await?;
     let uid = UserId(challenge.user_id);
     let Some(totp_rec) = AuthRepo::get_user_totp(&state.pool, uid).await? else {
         AuthRepo::delete_pending_2fa(&state.pool, &challenge_hash).await?;
-        return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
+        let mut res = Redirect::to(&state.urls.url_for("/login")).into_response();
+        if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie_with_same_site(
+            &state.urls,
+            pending_name,
+            CookieSameSite::Strict,
+        )) {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+        return Ok(res);
     };
     let (secret, needs_reencrypt) =
         decrypt_totp_secret_with_keyring(&state.totp_keyring, uid, &totp_rec.secret_encrypted)
@@ -575,9 +637,11 @@ pub async fn two_factor_post(
                 "Too many invalid 2FA codes; please sign in again.",
             )
                 .into_response();
-            if let Ok(hv) =
-                HeaderValue::from_str(&build_clear_cookie(&state.urls, PENDING_2FA_COOKIE))
-            {
+            if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie_with_same_site(
+                &state.urls,
+                pending_name,
+                CookieSameSite::Strict,
+            )) {
                 res.headers_mut().append(header::SET_COOKIE, hv);
             }
             return Ok(res);
@@ -588,7 +652,14 @@ pub async fn two_factor_post(
             nonce.0,
             Some("Invalid authenticator or recovery code.".to_string()),
         )?;
-        return Ok((StatusCode::UNAUTHORIZED, Html(html)).into_response());
+        let mut res = (StatusCode::UNAUTHORIZED, Html(html)).into_response();
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        res.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Cookie"));
+        return Ok(res);
     }
 
     AuthRepo::delete_pending_2fa(&state.pool, &challenge_hash).await?;
@@ -596,6 +667,7 @@ pub async fn two_factor_post(
         return Err(WebError::Unauthorized("Account unavailable".to_string()));
     };
 
+    let user_agent = sanitize_user_agent(&headers);
     let target = challenge
         .next_url
         .filter(|n| state.urls.is_safe_next_url(n))
@@ -606,10 +678,15 @@ pub async fn two_factor_post(
         false,
         challenge.remember_me,
         client_ip,
+        &user_agent,
         &target,
     )
     .await?;
-    if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie(&state.urls, PENDING_2FA_COOKIE)) {
+    if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie_with_same_site(
+        &state.urls,
+        pending_name,
+        CookieSameSite::Strict,
+    )) {
         res.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(res)
@@ -695,14 +772,25 @@ pub async fn totp_setup_post(
         .collect();
     AuthRepo::enable_user_totp(&state.pool, uid, matched_step, &hashes).await?;
 
-    // Rotate session so `is_2fa_enrollment_only` clears cleanly (anti-session-fixation).
+    // Rotate session so `is_2fa_enrollment_only` clears cleanly (anti-session-fixation),
+    // preserving the user's `remember_me` choice and device `User-Agent`.
+    let user_agent = sanitize_user_agent(&headers);
     UserRepo::delete_session(&state.pool, &sess.session_id_hash).await?;
-    let (_new_sess_cookie_val, new_csrf_token, cookie_header) =
-        mint_session(&state, uid, false, false, client_ip).await?;
-    let _ = _new_sess_cookie_val;
+    let minted = mint_session(
+        &state,
+        MintSessionOptions {
+            user_id: uid,
+            is_2fa_enrollment_only: false,
+            remember_me: sess.remember_me,
+            client_ip,
+            user_agent: &user_agent,
+        },
+    )
+    .await?;
 
     let mut updated_sess = sess;
-    updated_sess.csrf_token = new_csrf_token;
+    updated_sess.session_id_hash = minted.session_id_hash;
+    updated_sess.csrf_token = minted.csrf_token;
     updated_sess.is_2fa_enrollment_only = false;
 
     let html = render_totp_setup(
@@ -716,7 +804,7 @@ pub async fn totp_setup_post(
         Some(recovery_codes),
     )?;
     let mut res = Html(html).into_response();
-    if let Ok(hv) = HeaderValue::from_str(&cookie_header) {
+    if let Ok(hv) = HeaderValue::from_str(&minted.cookie_header) {
         res.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(res)
@@ -753,8 +841,11 @@ pub async fn register_post(
     State(state): State<AppState>,
     Extension(nonce): Extension<CspNonce>,
     ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
     Form(form): Form<RegisterForm>,
 ) -> Result<Response, WebError> {
+    verify_optional_same_origin(&state, &headers)?;
+    let user_agent = sanitize_user_agent(&headers);
     let settings = SettingsRepo::load_all(&state.pool).await?;
     if settings.registration_mode == RegistrationMode::Closed {
         return Err(WebError::Forbidden(
@@ -985,6 +1076,7 @@ pub async fn register_post(
         false,
         false,
         client_ip,
+        &user_agent,
         &state.urls.url_for("/"),
     )
     .await
@@ -1156,45 +1248,60 @@ fn render_status_blocked(
     Ok((StatusCode::FORBIDDEN, Html(html)).into_response())
 }
 
+pub(crate) struct MintSessionOptions<'a> {
+    pub user_id: UserId,
+    pub is_2fa_enrollment_only: bool,
+    pub remember_me: bool,
+    pub client_ip: std::net::IpAddr,
+    pub user_agent: &'a str,
+}
+
+pub(crate) struct MintedSession {
+    pub session_id_hash: Vec<u8>,
+    pub csrf_token: String,
+    pub cookie_header: String,
+}
+
 async fn create_session_response(
     state: &AppState,
     user: &UserRecord,
     enrollment_only: bool,
     remember_me: bool,
     client_ip: std::net::IpAddr,
+    user_agent: &str,
     redirect_to: &str,
 ) -> Result<Response, WebError> {
-    let (_raw_tok, _csrf_tok, cookie_header) = mint_session(
+    let minted = mint_session(
         state,
-        user.user_id(),
-        enrollment_only,
-        remember_me,
-        client_ip,
+        MintSessionOptions {
+            user_id: user.user_id(),
+            is_2fa_enrollment_only: enrollment_only,
+            remember_me,
+            client_ip,
+            user_agent,
+        },
     )
     .await?;
     let _ = UserRepo::update_last_login(&state.pool, user.user_id()).await;
 
     let mut res = Redirect::to(redirect_to).into_response();
-    if let Ok(hv) = HeaderValue::from_str(&cookie_header) {
+    if let Ok(hv) = HeaderValue::from_str(&minted.cookie_header) {
         res.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(res)
 }
 
-async fn mint_session(
+pub(crate) async fn mint_session(
     state: &AppState,
-    user_id: UserId,
-    enrollment_only: bool,
-    remember_me: bool,
-    client_ip: std::net::IpAddr,
-) -> Result<(String, String, String), WebError> {
+    opts: MintSessionOptions<'_>,
+) -> Result<MintedSession, WebError> {
     let raw_token = random_token_b64();
     let token_hash = sha256_bytes(&raw_token);
     let mut csrf_secret = [0u8; 32];
     OsRng.fill_bytes(&mut csrf_secret);
     let csrf_token = URL_SAFE_NO_PAD.encode(csrf_secret);
 
-    let (idle_days, hard_days, max_age_secs) = if remember_me {
+    let (idle_days, hard_days, max_age_secs) = if opts.remember_me {
         (30i64, 90i64, 30 * 86_400)
     } else {
         (1i64, 7i64, 86_400)
@@ -1203,20 +1310,24 @@ async fn mint_session(
     UserRepo::create_session(
         &state.pool,
         &token_hash,
-        user_id,
+        opts.user_id,
         &csrf_secret,
-        enrollment_only,
-        remember_me,
-        Some(IpNetwork::from(client_ip)),
-        "",
+        opts.is_2fa_enrollment_only,
+        opts.remember_me,
+        Some(IpNetwork::from(opts.client_ip)),
+        opts.user_agent,
         now + Duration::days(idle_days),
         now + Duration::days(hard_days),
     )
     .await?;
 
     let cookie_name = session_cookie_name(&state.urls);
-    let cookie_val = build_set_cookie(&state.urls, cookie_name, &raw_token, max_age_secs);
-    Ok((raw_token, csrf_token, cookie_val))
+    let cookie_header = build_set_cookie(&state.urls, cookie_name, &raw_token, max_age_secs);
+    Ok(MintedSession {
+        session_id_hash: token_hash,
+        csrf_token,
+        cookie_header,
+    })
 }
 
 fn default_theme_meta(state: &AppState) -> ThemeViewMeta {
@@ -1532,8 +1643,18 @@ pub async fn dev_switch_user_post(
         )));
     }
 
-    let (_raw_tok, _csrf_tok, cookie_header) =
-        mint_session(&state, user.user_id(), false, true, client_ip).await?;
+    let user_agent = sanitize_user_agent(&headers);
+    let minted = mint_session(
+        &state,
+        MintSessionOptions {
+            user_id: user.user_id(),
+            is_2fa_enrollment_only: false,
+            remember_me: true,
+            client_ip,
+            user_agent: &user_agent,
+        },
+    )
+    .await?;
     let _ = UserRepo::update_last_login(&state.pool, user.user_id()).await;
 
     let is_admin = user.primary_group_id == 1;
@@ -1547,7 +1668,7 @@ pub async fn dev_switch_user_post(
     };
 
     let mut res = Redirect::to(&final_redirect).into_response();
-    if let Ok(hv) = HeaderValue::from_str(&cookie_header) {
+    if let Ok(hv) = HeaderValue::from_str(&minted.cookie_header) {
         res.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(res)

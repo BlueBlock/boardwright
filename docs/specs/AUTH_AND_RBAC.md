@@ -84,7 +84,7 @@ User accounts carry both a lifecycle `status` and ban state (`is_banned` / activ
 
 ### 3.3 Pending 2FA Challenge & Enforcement
 - **Pre-Auth Challenge (`/2fa`):**
-  - After valid password login on a 2FA-enabled account, issue a `bw_2fa_pending` `HttpOnly` cookie backed by a short-lived server record (`expires_at = NOW() + 5 minutes`, `attempts = 0`).
+  - After valid password login on a 2FA-enabled account, issue a short-lived `HttpOnly; SameSite=Strict` host-only pending challenge cookie (`__Host-bw_2fa_pending` on HTTPS root, `__Secure-bw_2fa_pending` on HTTPS subpath, `bw_2fa_pending` on HTTP dev) backed by a server record (`expires_at = NOW() + 5 minutes`, `attempts = 0`). Clear the cookie immediately on completion, lockout, or expired/invalid challenge.
   - Maximum `5` failed TOTP/recovery attempts per pending challenge before the challenge is invalidated and the user must re-enter their password.
 - **Per-Group Enforcement (`groups.require_2fa`):**
   - Admins can flag any group (e.g., `Administrators`, `Global Moderators`) with `require_2fa = true`.
@@ -101,13 +101,14 @@ User accounts carry both a lifecycle `status` and ban state (`is_banned` / activ
 - **Token Generation:** 32 random CSPRNG bytes (`256` bits), base64url-encoded in the `bw_session` cookie.
 - **Database Storage:** `sessions.id` stores `SHA-256(raw_cookie_token)` as `BYTEA` PK—never the raw token, so read-only DB dumps cannot hijack active sessions.
 - **Cookie Attributes:**
-  - `Name`: `bw_session` (or `__Host-bw_session` when `base_path == ""` and HTTPS is enabled).
-  - `HttpOnly = true`, `SameSite = Lax`, `Secure = true` (auto-enabled when canonical public URL is `https://`).
-  - `Path = "{base_path}/"` (or `"/"` when `base_path == ""`).
+  - `Name`: `__Host-bw_session` when `base_path == ""` and HTTPS is enabled, `__Secure-bw_session` when deployed on an HTTPS subpath (e.g. `/forum`), or `bw_session` on plain HTTP local dev.
+  - Strictly host-only (never emits a `Domain=` attribute), `HttpOnly = true`, `SameSite = Lax`, `Secure = true` (auto-enabled when canonical public URL is `https://`), `Path = "{base_path}/"` (or `"/"` when `base_path == ""`).
+  - Cookie clearing emits both `Max-Age=0` and `Expires=Thu, 01 Jan 1970 00:00:00 GMT` with matching `Path`/`SameSite`/`Secure` attributes, and never overrides a fresh `Set-Cookie` issued by the same response.
+  - Every response carrying `Set-Cookie` unconditionally emits `Cache-Control: private, no-store` and `Vary: Cookie` (even in public-forum mode).
 - **Lifetimes & Rolling Refresh:**
   - Standard login: `24 hours` idle TTL, `7 days` absolute max lifetime (`hard_expires_at`).
   - "Remember me" checked: `30 days` idle TTL, `90 days` absolute max lifetime (`hard_expires_at`).
-  - **Write-Amplification Guard:** Refresh `sessions.expires_at` and `sessions.last_seen_at` in PostgreSQL only when `last_seen_at` is older than `1 hour` (and update `users.last_active_at` at most once per `5 minutes` for online tracking).
+  - **Write-Amplification Guard:** Refresh `sessions.expires_at` and `sessions.last_seen_at` in PostgreSQL at most once per `1 hour`, and re-emit `Set-Cookie` with updated `Max-Age` capped at `hard_expires_at` so active browser cookies stay in sync with sliding DB expiry (and update `users.last_active_at` at most once per `5 minutes` for online tracking).
 - **Rotation & Immediate Revocation:**
   - Always mint a fresh session ID on login, 2FA completion, and password change (anti-session-fixation).
   - Immediately delete/revoke matching `sessions` rows on: explicit logout, user deactivation, `full` ban creation, password change/reset ("revoke all other sessions" on change; revoke all on reset), and admin 2FA reset.

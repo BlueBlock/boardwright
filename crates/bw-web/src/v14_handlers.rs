@@ -73,6 +73,12 @@ pub async fn search_save_post(
         ));
     };
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let (settings, _) = state.load_site_metadata().await?;
+    if !settings.feature_saved_searches {
+        return Err(WebError::NotFound(
+            "Saved searches feature is disabled.".to_string(),
+        ));
+    }
     SavedSearchRepo::create(
         &state.pool,
         sess.user.user_id(),
@@ -98,6 +104,12 @@ pub async fn search_saved_delete_post(
         ));
     };
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let (settings, _) = state.load_site_metadata().await?;
+    if !settings.feature_saved_searches {
+        return Err(WebError::NotFound(
+            "Saved searches feature is disabled.".to_string(),
+        ));
+    }
     SavedSearchRepo::delete(&state.pool, id, sess.user.user_id()).await?;
     Ok(Redirect::to(&state.urls.url_for("/search")).into_response())
 }

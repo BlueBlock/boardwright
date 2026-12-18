@@ -701,6 +701,7 @@ async fn webauthn_passkey_registration_and_passwordless_login_end_to_end(pool: P
 
     // 4. Finish passwordless login -> 200 OK with Set-Cookie session
     let fin_login = app
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -722,10 +723,37 @@ async fn webauthn_passkey_registration_and_passwordless_login_end_to_end(pool: P
         .await
         .expect("res");
     assert_eq!(fin_login.status(), StatusCode::OK);
+    assert_eq!(
+        fin_login
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-store")
+    );
     let set_cookie = fin_login
         .headers()
         .get(header::SET_COOKIE)
         .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_string();
     assert!(set_cookie.contains("__Host-bw_session="));
+    let session_pair = set_cookie
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .trim()
+        .to_string();
+
+    // Regression: passkey login MUST grant a normal authenticated session (not 2FA-enrollment-only!).
+    let home_after_passkey = app
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::COOKIE, session_pair.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(home_after_passkey.status(), StatusCode::OK);
 }

@@ -999,6 +999,8 @@ pub async fn board_view_get(
             },
         )?
     };
+    let enable_solutions = ctx.settings.feature_solutions && enable_solutions;
+    let enable_topic_ratings = ctx.settings.feature_topic_ratings && enable_topic_ratings;
     let hide_avatars = auth.session.as_ref().is_some_and(|s| s.user.hide_avatars);
     let viewer_is_staff_board = auth
         .session
@@ -1563,6 +1565,18 @@ pub async fn topic_view_get(
     let topic_rating = topic_rating_map.get(&topic.id).copied().unwrap_or_default();
     let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
 
+    let enable_solutions = ctx.settings.feature_solutions && enable_solutions;
+    let enable_topic_ratings = ctx.settings.feature_topic_ratings && enable_topic_ratings;
+    let threadmarks = if ctx.settings.feature_threadmarks {
+        threadmarks
+    } else {
+        Vec::new()
+    };
+    let backlinks = if ctx.settings.feature_backlinks {
+        backlinks
+    } else {
+        Vec::new()
+    };
     let is_topic_op = auth
         .session
         .as_ref()
@@ -1571,7 +1585,7 @@ pub async fn topic_view_get(
         .session
         .as_ref()
         .is_some_and(|s| eval.can_moderate_board(&s.identity, board_id));
-    let can_manage_threadmarks = is_topic_op || is_board_mod;
+    let can_manage_threadmarks = ctx.settings.feature_threadmarks && (is_topic_op || is_board_mod);
     let can_mark_solution = enable_solutions && (is_topic_op || is_board_mod);
 
     let threadmark_map: HashMap<i64, (String, String)> = threadmarks
@@ -1653,7 +1667,11 @@ pub async fn topic_view_get(
         HashMap::new()
     };
 
-    let topic_tags = TagRepo::list_for_topic(&state.pool, topic_id).await?;
+    let topic_tags = if ctx.settings.feature_tags {
+        TagRepo::list_for_topic(&state.pool, topic_id).await?
+    } else {
+        Vec::new()
+    };
     let topic_tags_csv = topic_tags
         .iter()
         .map(|t| t.slug.as_str())
@@ -2333,7 +2351,9 @@ pub async fn search_get(
         .await?
     };
 
-    let saved_searches = if let Some(ref sess) = auth.session {
+    let saved_searches = if ctx.settings.feature_saved_searches
+        && let Some(ref sess) = auth.session
+    {
         SavedSearchRepo::list_for_user(&state.pool, sess.user.user_id()).await?
     } else {
         Vec::new()

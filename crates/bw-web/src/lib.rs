@@ -10,6 +10,7 @@ pub mod composer_handlers;
 pub mod config;
 pub mod ecosystem_handlers;
 pub mod error;
+pub mod feature_handlers;
 pub mod feed_handlers;
 pub mod forum_handlers;
 pub mod legacy_redirect;
