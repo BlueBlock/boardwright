@@ -638,6 +638,35 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
   - Change the default of `site.hide_stats_from_guests` from `false` to `true` in `crates/bw-db/src/settings.rs` (`SiteSettings::default()`), align `bw-core::features` metadata/pack defaults and `docs/specs/DATABASE_SCHEMA.md`, and keep explicit saved database overrides (`settings` row `false`) respected on existing installations.
   - Update affected integration tests that relied on the old `false` default (explicitly configuring `site.hide_stats_from_guests = false` where testing public guest stats, and adding a regression assertion verifying fresh instances hide stats from guests by default).
 
+### `IDEA-022` — Full Threadiverse ActivityPub Alignment (`FEP-1b12` Group `Announce` & `FEP-7888` Thread Context)
+- **Type:** Federation / Interoperability (`P3`)
+- **Status:** `Under Review`
+- **Problem:** Boardwright already exposes opt-in per-board ActivityPub `Group` actors and moderated remote replies, but full cross-platform forum interoperability with NodeBB, Discourse, Lemmy, and PieFed relies on the newer Threadiverse FEPs (`FEP-1b12` group `Announce` wrapping and `FEP-7888` canonical topic `context` collections).
+- **Proposed Scope:**
+  - Emit `FEP-1b12`-compliant `Announce` activities from board `Group` actors for new topics/replies on public federated boards and expose `FEP-7888` `context` collection URLs per topic so remote Threadiverse servers (and `Bridgy Fed` bridges) preserve full thread structure cleanly.
+  - Keep federation strictly opt-in, disabled by default, hard-blocked in Private Forum Mode or restricted boards, and gated via `/admin/features` (`Federation & External Integrations` pack).
+
+### `IDEA-023` — Opt-In "Subscribed Federated Board" (Allowlisted Remote `Group` Actor Mirror)
+- **Type:** Federation / Feature (`P3`)
+- **Status:** `Under Review`
+- **Problem:** New public forums face a cold-start problem, sister communities sometimes want to share a common announcements/classifieds board without merging servers, and self-hosters may want a clean chronological classic-forum view of curated external Threadiverse communities.
+- **Proposed Scope:**
+  - Allow admins to optionally subscribe a specific Boardwright board to one or more explicitly allowlisted remote ActivityPub `Group` actors (e.g., another Boardwright, NodeBB, Discourse, or Lemmy community).
+  - Render ingested discussions inside Boardwright's classic chronological numbered-page UI with a clear **`Federated`** / remote-origin badge, full PostgreSQL FTS search, and cutoff-safe unread tracking.
+  - **Safety & operational guardrails:**
+    - Strictly admin-allowlisted actors/domains only (never an open Fediverse firehose); honor existing `ap_domain_blocks` (`suspend`/`silence`).
+    - Default to read-only or local-replies-only mode (optional per-board opt-in for federating local replies back).
+    - Enforce per-board rate limits, remote-topic retention/pruning caps (preventing unbounded DB/FTS bloat), `ammonia` sanitization, and external-image mirroring disabled for untrusted remote posts by default.
+
+### `IDEA-024` — Optional RSS/Atom-to-Board Feed Importer & Bluesky/ATProto Cross-Post Plugins
+- **Type:** Plugin / Ecosystem (`P3`)
+- **Status:** `Under Review`
+- **Problem:** Many communities want to pull external release notes, project blogs, or other forums into a read-only/discussion board—or syndicate public announcements to Bluesky/ATProto—without taking on full two-way federation complexity in core.
+- **Proposed Scope:**
+  - Build as **optional plugins** (first-party or `.bwp` WASM / webhook extensions, keeping core lean):
+    - **RSS/Atom-to-Board plugin:** Periodically polls admin-configured SSRF-checked RSS/Atom URLs on a background job schedule, deduplicating by feed item GUID/URL to create clean discussion topics in a designated board.
+    - **Bluesky / ATProto Cross-Poster plugin:** Opt-in outbound syndication of new public board topics (title + excerpt + canonical link) to an admin-configured Bluesky/ATProto account via app password/token, strictly disabled for private/restricted boards.
+
 ---
 
 ## Deferred (Post-Beta)
