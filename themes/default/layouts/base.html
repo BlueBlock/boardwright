@@ -124,7 +124,13 @@
       <div id="bw-flash" class="bw-flash">
         {% block flash %}{% endblock %}
       </div>
+      {% if theme.live.sponsor_header_html -%}
+      <div class="bw-sponsor-slot bw-sponsor-slot--header">{{ theme.live.sponsor_header_html | safe }}</div>
+      {% endif -%}
       {% block content %}{% endblock %}
+      {% if theme.live.sponsor_footer_html -%}
+      <div class="bw-sponsor-slot bw-sponsor-slot--footer">{{ theme.live.sponsor_footer_html | safe }}</div>
+      {% endif -%}
     </div>
   </main>
 

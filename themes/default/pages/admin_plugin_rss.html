@@ -1,0 +1,110 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  <span aria-hidden="true">›</span>
+  <span>RSS/Atom Feed Importer</span>
+</nav>
+
+{% set admin_tab = "plugins" %}
+{% include "partials/admin_nav.html" %}
+
+{% if flash_msg -%}
+<div class="bw-alert bw-alert--info" style="margin-bottom: 12px;">{{ flash_msg }}</div>
+{% endif -%}
+{% if flash_err -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">{{ flash_err }}</div>
+{% endif -%}
+
+{% if not plugin_enabled -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">
+  <strong>Plugin currently disabled.</strong> Feeds configured below are preserved non-destructively and will begin polling once you enable <code>rss_importer</code> in <a href="{{ url_for('/admin/plugins') }}">Manage Plugins</a> or <a href="{{ url_for('/admin/features') }}">Feature Packs</a>.
+</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">RSS/Atom-to-Board Feed Importer (<code>PLG-001</code>)</h1>
+  <p class="bw-text-muted" style="margin-top: 0;">Subscribes to SSRF-checked RSS 2.0 / Atom 1.0 feeds and publishes deduplicated, <code>ammonia</code>-sanitized topics on the <code>rss_importer_poll</code> background schedule.</p>
+  <form method="post" action="{{ url_for('/admin/plugins/rss-importer/feeds/create') }}" style="display: grid; gap: 10px; max-width: 680px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div style="display: grid; gap: 8px; grid-template-columns: 1fr 1fr;">
+      <label>Feed Name
+        <input type="text" name="name" required placeholder="e.g. Project Release Notes" style="width: 100%; padding: 6px;">
+      </label>
+      <label>Target Board
+        <select name="board_id" required style="width: 100%; padding: 6px;">
+          {% for b in boards -%}
+          <option value="{{ b.id }}">{{ b.name }}</option>
+          {% endfor -%}
+        </select>
+      </label>
+    </div>
+    <label>Feed URL (https:// or http://, SSRF-checked)
+      <input type="url" name="feed_url" required placeholder="https://example.org/feed.xml" style="width: 100%; padding: 6px;">
+    </label>
+    <div style="display: grid; gap: 8px; grid-template-columns: 1fr 1fr;">
+      <label>Poll Interval (minutes, min 5)
+        <input type="number" name="poll_interval_minutes" value="60" min="5" max="10080" style="width: 100%; padding: 6px;">
+      </label>
+      <label>Max New Items Per Poll (1–50)
+        <input type="number" name="max_items_per_poll" value="10" min="1" max="50" style="width: 100%; padding: 6px;">
+      </label>
+    </div>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add RSS/Atom Feed</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Configured Feeds</h2>
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th>Feed</th>
+        <th>Target Board</th>
+        <th>Schedule</th>
+        <th>Last Poll</th>
+        <th>Imported</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for f in feeds -%}
+      <tr>
+        <td>
+          <strong>{{ f.name }}</strong><br>
+          <code style="font-size: 0.78rem; word-break: break-all;">{{ f.feed_url }}</code>
+        </td>
+        <td>{{ f.board_name }}</td>
+        <td>Every {{ f.poll_interval_minutes }}m (max {{ f.max_items_per_poll }})<br><small>{% if f.enabled %}Active{% else %}Paused{% endif %}</small></td>
+        <td>
+          {{ f.last_polled_label }}<br>
+          <small>Status: <strong>{{ f.last_status }}</strong>{% if f.last_error %} — {{ f.last_error }}{% endif %}</small>
+        </td>
+        <td>{{ f.items_imported_total }}</td>
+        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+          {% if plugin_enabled -%}
+          <form method="post" action="{{ url_for('/admin/plugins/rss-importer/feeds/' ~ f.id ~ '/poll') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Poll Now</button>
+          </form>
+          {% endif -%}
+          <form method="post" action="{{ url_for('/admin/plugins/rss-importer/feeds/' ~ f.id ~ '/toggle') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">{% if f.enabled %}Pause{% else %}Resume{% endif %}</button>
+          </form>
+          <form method="post" action="{{ url_for('/admin/plugins/rss-importer/feeds/' ~ f.id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="6" class="bw-text-muted">No RSS/Atom feeds configured yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

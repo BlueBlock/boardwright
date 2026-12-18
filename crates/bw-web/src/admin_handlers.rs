@@ -2431,12 +2431,19 @@ pub async fn admin_plugins_get(
     for p in state.plugins.plugins() {
         let m = p.metadata();
         let enabled = state.is_plugin_enabled(m.id).await;
+        let config_url = match m.id {
+            "rss_importer" => Some(state.urls.url_for("/admin/plugins/rss-importer")),
+            "bluesky_crosspost" => Some(state.urls.url_for("/admin/plugins/bluesky")),
+            "sponsors" => Some(state.urls.url_for("/admin/plugins/sponsors")),
+            _ => None,
+        };
         plugins_vm.push(serde_json::json!({
             "id": m.id,
             "name": m.name,
             "version": m.version,
             "description": m.description,
             "enabled": enabled,
+            "config_url": config_url,
         }));
     }
     let fetch_meta = SettingsRepo::get_raw(&state.pool, "plugin.embeds.fetch_metadata")

@@ -598,6 +598,63 @@ pub fn build_router(state: AppState) -> Router {
             post(admin_themes_board_override_post),
         )
         .route("/admin/plugins", get(admin_plugins_get))
+        // Optional Plugin Ecosystem — Phase 1 (`PLG-001`, `PLG-002`, `PLG-006`)
+        .route(
+            "/admin/plugins/rss-importer",
+            get(crate::plugin_ecosystem_handlers::admin_rss_importer_get),
+        )
+        .route(
+            "/admin/plugins/rss-importer/feeds/create",
+            post(crate::plugin_ecosystem_handlers::admin_rss_feed_create_post),
+        )
+        .route(
+            "/admin/plugins/rss-importer/feeds/{id}/toggle",
+            post(crate::plugin_ecosystem_handlers::admin_rss_feed_toggle_post),
+        )
+        .route(
+            "/admin/plugins/rss-importer/feeds/{id}/delete",
+            post(crate::plugin_ecosystem_handlers::admin_rss_feed_delete_post),
+        )
+        .route(
+            "/admin/plugins/rss-importer/feeds/{id}/poll",
+            post(crate::plugin_ecosystem_handlers::admin_rss_feed_poll_now_post),
+        )
+        .route(
+            "/admin/plugins/bluesky",
+            get(crate::plugin_ecosystem_handlers::admin_bluesky_get),
+        )
+        .route(
+            "/admin/plugins/bluesky/config/save",
+            post(crate::plugin_ecosystem_handlers::admin_bluesky_config_post),
+        )
+        .route(
+            "/admin/plugins/sponsors",
+            get(crate::plugin_ecosystem_handlers::admin_sponsors_get),
+        )
+        .route(
+            "/admin/plugins/sponsors/banners/create",
+            post(crate::plugin_ecosystem_handlers::admin_sponsor_create_post),
+        )
+        .route(
+            "/admin/plugins/sponsors/banners/{id}/toggle",
+            post(crate::plugin_ecosystem_handlers::admin_sponsor_toggle_post),
+        )
+        .route(
+            "/admin/plugins/sponsors/banners/{id}/delete",
+            post(crate::plugin_ecosystem_handlers::admin_sponsor_delete_post),
+        )
+        .route(
+            "/admin/plugins/sponsors/banners/{id}/reset",
+            post(crate::plugin_ecosystem_handlers::admin_sponsor_reset_post),
+        )
+        .route(
+            "/plugins/sponsors/go/{id}",
+            get(crate::plugin_ecosystem_handlers::sponsor_click_redirect_get),
+        )
+        .route(
+            "/plugins/sponsors/media/{id}",
+            get(crate::plugin_ecosystem_handlers::sponsor_media_get),
+        )
         .route(
             "/admin/plugins/registry/config",
             post(admin_registry_config_post),

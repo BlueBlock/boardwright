@@ -21,11 +21,14 @@
         <td>{{ p.version }}</td>
         <td>{{ p.description }}</td>
         <td>{% if p.enabled %}Enabled{% else %}Disabled{% endif %}</td>
-        <td>
+        <td style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
           <form method="post" action="{{ url_for('/admin/plugins/' ~ p.id ~ '/toggle') }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <button class="bw-btn bw-btn--sm" type="submit">{% if p.enabled %}Disable{% else %}Enable{% endif %}</button>
           </form>
+          {% if p.config_url -%}
+          <a class="bw-btn bw-btn--sm" href="{{ p.config_url }}">Configure</a>
+          {% endif -%}
         </td>
       </tr>
       {% endfor -%}

@@ -1,0 +1,140 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  <span aria-hidden="true">›</span>
+  <span>Sponsor &amp; Banner Slots</span>
+</nav>
+
+{% set admin_tab = "plugins" %}
+{% include "partials/admin_nav.html" %}
+
+{% if flash_msg -%}
+<div class="bw-alert bw-alert--info" style="margin-bottom: 12px;">{{ flash_msg }}</div>
+{% endif -%}
+{% if flash_err -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">{{ flash_err }}</div>
+{% endif -%}
+
+{% if not plugin_enabled -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">
+  <strong>Plugin currently disabled.</strong> Banners saved here will not render until <code>sponsors</code> is enabled in <a href="{{ url_for('/admin/plugins') }}">Manage Plugins</a> or <a href="{{ url_for('/admin/features') }}">Feature Packs</a>.
+</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Privacy-First Sponsor &amp; Banner Slots (<code>PLG-006</code>)</h1>
+  <p class="bw-text-muted" style="margin-top: 0;">Self-hosted sponsor cards in <code>header</code>, <code>footer</code>, and <code>between_posts</code> slots. Strictly zero third-party ad scripts, zero cross-site tracking cookies, and zero AdBlock-nag overlays. Uploaded images are EXIF-stripped and served locally.</p>
+
+  <form method="post" action="{{ url_for('/admin/plugins/sponsors/banners/create') }}" enctype="multipart/form-data" style="display: grid; gap: 10px; max-width: 700px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div style="display: grid; gap: 8px; grid-template-columns: 2fr 1fr;">
+      <label>Banner Title
+        <input type="text" name="title" required placeholder="e.g. Support Our Community Host" style="width: 100%; padding: 6px;">
+      </label>
+      <label>UI Slot
+        <select name="slot_key" style="width: 100%; padding: 6px;">
+          <option value="header">Header (Top of Main)</option>
+          <option value="between_posts">Between Posts (Topic View)</option>
+          <option value="footer">Footer (Bottom of Main)</option>
+        </select>
+      </label>
+    </div>
+    <label>Short Description (optional)
+      <input type="text" name="body_text" placeholder="Privacy-friendly community sponsor message" style="width: 100%; padding: 6px;">
+    </label>
+    <div style="display: grid; gap: 8px; grid-template-columns: 2fr 1fr 90px;">
+      <label>Target URL (<code>https://</code>, <code>http://</code>, or relative <code>/...</code>)
+        <input type="text" name="target_url" required placeholder="https://sponsor.example.org" style="width: 100%; padding: 6px;">
+      </label>
+      <label>CTA Label
+        <input type="text" name="cta_label" value="Learn more" style="width: 100%; padding: 6px;">
+      </label>
+      <label>Sort Order
+        <input type="number" name="sort_order" value="0" style="width: 100%; padding: 6px;">
+      </label>
+    </div>
+    <div style="display: grid; gap: 8px; grid-template-columns: 1fr 1fr;">
+      <label>Optional Self-Hosted Image (JPEG/PNG/WebP/GIF, EXIF-stripped)
+        <input type="file" name="image" accept="image/jpeg,image/png,image/webp,image/gif" style="width: 100%;">
+      </label>
+      <label>Image Alt Text
+        <input type="text" name="alt_text" placeholder="Sponsor logo description" style="width: 100%; padding: 6px;">
+      </label>
+    </div>
+
+    <fieldset style="border: 1px solid var(--bw-border-subtle); padding: 10px;">
+      <legend style="font-weight: 600;">Group Exemptions (Hide Banner For These Groups)</legend>
+      <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+        {% for g in groups -%}
+        <label style="display: inline-flex; gap: 6px; align-items: center;">
+          <input type="checkbox" name="exempt_group_ids" value="{{ g.id }}">
+          <span>{{ g.name }}</span>
+        </label>
+        {% endfor -%}
+      </div>
+    </fieldset>
+
+    <label><input type="checkbox" name="track_counters" value="1" checked> Enable optional local-only impression &amp; click counters (aggregate counts only — zero IP/cookie tracking)</label>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Sponsor Banner</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Configured Banners</h2>
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th>Banner</th>
+        <th>Slot</th>
+        <th>Exempt Groups</th>
+        <th>Local Counters</th>
+        <th>Status</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for b in banners -%}
+      <tr>
+        <td>
+          <strong>{{ b.title }}</strong><br>
+          <span class="bw-text-muted">{{ b.body_text }}</span><br>
+          <code style="font-size: 0.78rem;">{{ b.target_url }}</code>
+        </td>
+        <td><code>{{ b.slot_key }}</code></td>
+        <td>{% if b.exempt_labels %}{{ b.exempt_labels }}{% else %}<span class="bw-text-muted">None</span>{% endif %}</td>
+        <td>
+          {% if b.track_counters -%}
+          {{ b.impression_count }} views &middot; {{ b.click_count }} clicks
+          {% else -%}
+          <span class="bw-text-muted">Counters off</span>
+          {% endif -%}
+        </td>
+        <td>{% if b.enabled %}Active{% else %}Paused{% endif %}</td>
+        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+          <form method="post" action="{{ url_for('/admin/plugins/sponsors/banners/' ~ b.id ~ '/toggle') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">{% if b.enabled %}Pause{% else %}Enable{% endif %}</button>
+          </form>
+          {% if b.track_counters -%}
+          <form method="post" action="{{ url_for('/admin/plugins/sponsors/banners/' ~ b.id ~ '/reset') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Reset Counts</button>
+          </form>
+          {% endif -%}
+          <form method="post" action="{{ url_for('/admin/plugins/sponsors/banners/' ~ b.id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="6" class="bw-text-muted">No sponsor banners configured yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

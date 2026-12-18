@@ -359,6 +359,30 @@ pub const FEATURE_CATALOG: &[FeatureDefinition] = &[
         default_enabled: true,
         outbound_network: false,
     },
+    FeatureDefinition {
+        id: "plugin.rss_importer.enabled",
+        label: "RSS/Atom-to-Board Feed Importer (PLG-001)",
+        description: "Periodically polls admin-configured SSRF-checked RSS/Atom feeds and imports deduplicated discussion topics into designated boards.",
+        category: FeatureCategory::Integrations,
+        default_enabled: false,
+        outbound_network: true,
+    },
+    FeatureDefinition {
+        id: "plugin.bluesky_crosspost.enabled",
+        label: "Bluesky / ATProto Outbound Cross-Poster (PLG-002)",
+        description: "Syndicates new public board topics to an admin-configured Bluesky/ATProto account (encrypted credentials, strictly blocked on private boards and Private Forum Mode).",
+        category: FeatureCategory::Integrations,
+        default_enabled: false,
+        outbound_network: true,
+    },
+    FeatureDefinition {
+        id: "plugin.sponsors.enabled",
+        label: "Privacy-First Sponsor & Banner Slots (PLG-006)",
+        description: "Renders self-hosted sponsor banners in header, footer, and between-posts slots with group exemptions and local-only counters (zero external ad scripts).",
+        category: FeatureCategory::CommunityAndSocial,
+        default_enabled: false,
+        outbound_network: false,
+    },
 ];
 
 pub const FEATURE_PACKS: &[FeaturePackDefinition] = &[
@@ -432,7 +456,11 @@ pub const FEATURE_PACKS: &[FeaturePackDefinition] = &[
         tagline: "Signed webhooks, sandboxed WASM plugins & optional ActivityPub",
         description: "Connects your forum with bots, external automations, drop-in WASM extensions, and optional public ActivityPub federation.",
         included_features: &["feature.webhooks", "feature.wasm_plugins"],
-        optional_features: &["federation.enabled"],
+        optional_features: &[
+            "federation.enabled",
+            "plugin.rss_importer.enabled",
+            "plugin.bluesky_crosspost.enabled",
+        ],
     },
 ];
 
@@ -476,6 +504,16 @@ pub fn evaluate_feature_impacts(enabled: &HashSet<String>) -> Vec<FeatureCallout
             level: CalloutLevel::Warning,
             code: "conflict.private_federation",
             message: "Conflict: ActivityPub Federation is automatically blocked while Private Forum Mode is enabled.".to_string(),
+        });
+    }
+
+    if enabled.contains("plugin.bluesky_crosspost.enabled")
+        && enabled.contains("site.private_forum_mode")
+    {
+        out.push(FeatureCallout {
+            level: CalloutLevel::Warning,
+            code: "conflict.private_bluesky",
+            message: "Conflict: Bluesky / ATProto Cross-Poster is strictly blocked while Private Forum Mode is enabled.".to_string(),
         });
     }
 
@@ -555,6 +593,19 @@ mod tests {
         assert_eq!(pack_state(pack, &set), PackState::Partial);
         set.insert("plugin.embeds.enabled".to_string());
         assert_eq!(pack_state(pack, &set), PackState::Full);
+    }
+
+    #[test]
+    fn private_forum_and_bluesky_flags_conflict_warning() {
+        let mut set = HashSet::new();
+        set.insert("site.private_forum_mode".to_string());
+        set.insert("plugin.bluesky_crosspost.enabled".to_string());
+        let callouts = evaluate_feature_impacts(&set);
+        assert!(
+            callouts
+                .iter()
+                .any(|c| c.code == "conflict.private_bluesky" && c.level == CalloutLevel::Warning)
+        );
     }
 
     #[test]

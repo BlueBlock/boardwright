@@ -352,6 +352,9 @@
     </div>
     {% endif -%}
     {% include "partials/post_card.html" %}
+    {% if loop.first and sponsor_between_posts_html -%}
+    <div class="bw-sponsor-slot bw-sponsor-slot--between-posts">{{ sponsor_between_posts_html | safe }}</div>
+    {% endif -%}
   {% endfor -%}
 </div>
 

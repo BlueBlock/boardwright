@@ -1,0 +1,95 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  <span aria-hidden="true">›</span>
+  <span>Bluesky / ATProto Cross-Poster</span>
+</nav>
+
+{% set admin_tab = "plugins" %}
+{% include "partials/admin_nav.html" %}
+
+{% if flash_msg -%}
+<div class="bw-alert bw-alert--info" style="margin-bottom: 12px;">{{ flash_msg }}</div>
+{% endif -%}
+{% if flash_err -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">{{ flash_err }}</div>
+{% endif -%}
+
+{% if private_forum_mode -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">
+  <strong>Private Forum Mode is active:</strong> Outbound Bluesky/ATProto cross-posting is strictly blocked for all boards while guest access is disabled.
+</div>
+{% endif -%}
+
+{% if not plugin_enabled -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">
+  <strong>Plugin currently disabled.</strong> Enable <code>bluesky_crosspost</code> in <a href="{{ url_for('/admin/plugins') }}">Manage Plugins</a> or <a href="{{ url_for('/admin/features') }}">Feature Packs</a> to start syndicating newly created public topics.
+</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Bluesky / ATProto Outbound Cross-Poster (<code>PLG-002</code>)</h1>
+  <p class="bw-text-muted" style="margin-top: 0;">Syndicates newly published topics from explicitly selected <strong>public</strong> boards to your Bluesky/ATProto account. App passwords are encrypted at rest via Boardwright's <code>SecretKeyring</code> and never echoed back.</p>
+  <form method="post" action="{{ url_for('/admin/plugins/bluesky/config/save') }}" style="display: grid; gap: 10px; max-width: 680px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>PDS Base URL (HTTPS required)
+      <input type="url" name="pds_url" required value="{{ cfg.pds_url }}" placeholder="https://bsky.social" style="width: 100%; padding: 6px;">
+    </label>
+    <label>Account Handle / Identifier
+      <input type="text" name="handle" value="{{ cfg.handle }}" placeholder="forum.bsky.social" style="width: 100%; padding: 6px;">
+    </label>
+    <label>App Password ({% if cfg.has_password %}stored encrypted — leave blank to keep current{% else %}not configured{% endif %})
+      <input type="password" name="app_password" autocomplete="new-password" placeholder="xxxx-xxxx-xxxx-xxxx" style="width: 100%; padding: 6px;">
+    </label>
+    {% if cfg.has_password -%}
+    <label><input type="checkbox" name="clear_password" value="1"> Clear stored app password</label>
+    {% endif -%}
+    <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+      <label><input type="checkbox" name="include_excerpt" value="1"{% if cfg.include_excerpt %} checked{% endif %}> Include topic excerpt</label>
+      <label>Max Excerpt Characters
+        <input type="number" name="max_excerpt_chars" value="{{ cfg.max_excerpt_chars }}" min="40" max="240" style="width: 90px; padding: 4px;">
+      </label>
+    </div>
+
+    <fieldset style="border: 1px solid var(--bw-border-subtle); padding: 10px;">
+      <legend style="font-weight: 600;">Allowed Public Boards</legend>
+      <p class="bw-text-muted" style="margin-top: 0; font-size: 0.85rem;">Restricted / private boards cannot be selected and are always blocked at enqueue and delivery time.</p>
+      <div style="display: grid; gap: 6px;">
+        {% for b in boards -%}
+        <label style="display: flex; gap: 8px; align-items: center;{% if not b.is_public %} opacity: 0.55;{% endif %}">
+          <input type="checkbox" name="board_ids" value="{{ b.id }}"{% if b.selected and b.is_public %} checked{% endif %}{% if not b.is_public %} disabled{% endif %}>
+          <span>{{ b.name }}{% if not b.is_public %} <em>(Restricted — ineligible)</em>{% endif %}</span>
+        </label>
+        {% endfor -%}
+      </div>
+    </fieldset>
+
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Bluesky Configuration</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Cross-Post Deliveries</h2>
+  <table class="bw-table">
+    <thead>
+      <tr><th>Topic</th><th>Status</th><th>AT URI / Details</th><th>Timestamp</th></tr>
+    </thead>
+    <tbody>
+      {% for d in deliveries -%}
+      <tr>
+        <td><a href="{{ url_for('/topics/' ~ d.topic_id) }}">Topic #{{ d.topic_id }}</a></td>
+        <td><strong>{{ d.status }}</strong></td>
+        <td>{% if d.at_uri %}<code>{{ d.at_uri }}</code>{% else %}<span class="bw-text-muted">{{ d.error_message }}</span>{% endif %}</td>
+        <td>{{ d.created_label }}</td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="4" class="bw-text-muted">No cross-post deliveries recorded yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

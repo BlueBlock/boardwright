@@ -53,6 +53,8 @@ pub struct ViewerContext {
     pub nav_header_links: Vec<crate::themes::NavLinkVm>,
     pub nav_footer_links: Vec<crate::themes::NavLinkVm>,
     pub nav_hidden_items: Vec<String>,
+    pub sponsor_header_html: String,
+    pub sponsor_footer_html: String,
 }
 
 impl ViewerContext {
@@ -207,6 +209,19 @@ pub async fn load_viewer_context(
         }
     }
 
+    let (sponsor_header_html, sponsor_footer_html) = if state.is_plugin_enabled("sponsors").await {
+        tokio::join!(
+            crate::plugin_ecosystem_handlers::render_visible_sponsor_slot_html(
+                state, auth, "header",
+            ),
+            crate::plugin_ecosystem_handlers::render_visible_sponsor_slot_html(
+                state, auth, "footer",
+            ),
+        )
+    } else {
+        (String::new(), String::new())
+    };
+
     Ok(ViewerContext {
         settings,
         snapshot,
@@ -218,6 +233,8 @@ pub async fn load_viewer_context(
         nav_header_links,
         nav_footer_links,
         nav_hidden_items: nav_cfg.hidden_items,
+        sponsor_header_html,
+        sponsor_footer_html,
     })
 }
 
@@ -431,6 +448,8 @@ pub fn build_live_chrome_meta(
         nav_hide_search: ctx.nav_hidden_items.iter().any(|x| x == "search"),
         nav_hide_members: ctx.nav_hidden_items.iter().any(|x| x == "members"),
         nav_hide_watched: ctx.nav_hidden_items.iter().any(|x| x == "watched"),
+        sponsor_header_html: ctx.sponsor_header_html.clone(),
+        sponsor_footer_html: ctx.sponsor_footer_html.clone(),
     }
 }
 
@@ -2255,10 +2274,19 @@ pub async fn topic_view_get(
         None
     };
 
+    let sponsor_between_posts_html =
+        crate::plugin_ecosystem_handlers::render_visible_sponsor_slot_html(
+            &state,
+            &auth,
+            "between_posts",
+        )
+        .await;
+
     let html = state.themes.load().render(
         &tid,
         "pages/topic_view.html",
         serde_json::json!({
+            "sponsor_between_posts_html": sponsor_between_posts_html,
             "site": SiteChrome {
                 name: ctx.settings.site_name,
                 tagline: "Classic High-Density Bulletin Board".to_string(),

@@ -4,7 +4,7 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use bw_core::types::{PostId, UserId};
+use bw_core::types::{BoardId, PostId, TopicId, UserId};
 use bw_db::jobs::{JobRecord, JobsRepo};
 use bw_db::settings::SettingsRepo;
 use bw_db::v14::AutoLockRepo;
@@ -203,6 +203,7 @@ pub async fn execute_scheduled_task_key(
             .map_err(|e| e.to_string())?;
             Ok(format!("Hard-purged {n} aged Recycle Bin topic(s)."))
         }
+        "rss_importer_poll" => crate::plugin_ecosystem_handlers::poll_due_rss_feeds(state).await,
         other => Err(format!("Unknown scheduled task key '{other}'")),
     }
 }
@@ -483,6 +484,46 @@ pub async fn execute_claimed_job(state: &AppState, mailer: &SmtpMailer, job: Job
                 Err("invalid search.upsert_post payload".to_string())
             } else {
                 sync_post_to_meilisearch(&state.pool, &state.config.search, PostId(post_id)).await
+            }
+        }
+        "bluesky.crosspost" => {
+            let topic_id = job
+                .payload
+                .get("topic_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let board_id = job
+                .payload
+                .get("board_id")
+                .and_then(|v| v.as_i64())
+                .unwrap_or(0);
+            let title = job
+                .payload
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let excerpt = job
+                .payload
+                .get("excerpt")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let canonical_url = job
+                .payload
+                .get("canonical_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if topic_id <= 0 || board_id <= 0 || canonical_url.is_empty() {
+                Err("invalid bluesky.crosspost payload".to_string())
+            } else {
+                crate::plugin_ecosystem_handlers::execute_bluesky_crosspost_job(
+                    state,
+                    TopicId(topic_id),
+                    BoardId(board_id),
+                    title,
+                    excerpt,
+                    canonical_url,
+                )
+                .await
             }
         }
         other => {

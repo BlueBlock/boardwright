@@ -443,6 +443,13 @@ pub async fn new_topic_post(
             true,
         )
         .await;
+        let topic_canon_url = format!(
+            "{}{}",
+            state.urls.public_url.trim_end_matches('/'),
+            state
+                .urls
+                .url_for(&resource_path("topics", topic.id, &topic.slug))
+        );
         enqueue_domain_event(
             &state,
             "topic.created",
@@ -452,8 +459,18 @@ pub async fn new_topic_post(
                 "title": topic.title,
                 "author_id": sess.user.id,
                 "author_name": sess.user.display_name,
-                "url": format!("{}{}", state.urls.public_url, resource_path("topics", topic.id, &topic.slug)),
+                "url": topic_canon_url,
             }),
+        )
+        .await;
+        crate::plugin_ecosystem_handlers::maybe_enqueue_bluesky_crosspost(
+            &state,
+            &ctx,
+            bid,
+            TopicId(topic.id),
+            &topic.title,
+            &body_raw,
+            &topic_canon_url,
         )
         .await;
         maybe_enqueue_ap_post_fanout(&state, bid, PostId(first_post.id)).await;

@@ -123,6 +123,18 @@ async fn load_enabled_feature_set(
         "plugin.activity.enabled",
         state.is_plugin_enabled("activity").await,
     );
+    put(
+        "plugin.rss_importer.enabled",
+        state.is_plugin_enabled("rss_importer").await,
+    );
+    put(
+        "plugin.bluesky_crosspost.enabled",
+        state.is_plugin_enabled("bluesky_crosspost").await,
+    );
+    put(
+        "plugin.sponsors.enabled",
+        state.is_plugin_enabled("sponsors").await,
+    );
 
     let fed_enabled = SettingsRepo::get_raw(&state.pool, "federation.enabled")
         .await
@@ -358,6 +370,9 @@ pub async fn admin_features_post(
         "plugin.reactions.enabled",
         "plugin.bookmarks.enabled",
         "plugin.activity.enabled",
+        "plugin.rss_importer.enabled",
+        "plugin.bluesky_crosspost.enabled",
+        "plugin.sponsors.enabled",
         "federation.enabled",
     ];
 
