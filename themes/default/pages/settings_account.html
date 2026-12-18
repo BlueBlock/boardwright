@@ -101,6 +101,35 @@
     {% endif -%}
   </div>
 
+  {% if feature_oidc_login -%}
+  <div>
+    <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Linked OIDC / External Accounts</h2>
+    {% if oidc_identities and oidc_identities | length > 0 -%}
+    <ul style="margin: 0 0 10px 0; padding-left: 18px; display: grid; gap: 6px;">
+      {% for id in oidc_identities -%}
+      <li style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+        <strong>{{ id.provider_name }}</strong>
+        <small>({{ id.email | default(id.subject, true) }})</small>
+        <form method="post" action="{{ url_for('/settings/account/oidc/' ~ id.id ~ '/unlink') }}" style="display: inline;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Unlink</button>
+        </form>
+      </li>
+      {% endfor -%}
+    </ul>
+    {% else -%}
+    <p style="margin: 0 0 8px 0; opacity: 0.75;">No external OIDC accounts linked.</p>
+    {% endif -%}
+    {% if oidc_link_providers and oidc_link_providers | length > 0 -%}
+    <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+      {% for p in oidc_link_providers -%}
+      <a class="bw-btn bw-btn--sm" href="{{ p.link_url }}">Link {{ p.display_name }}</a>
+      {% endfor -%}
+    </div>
+    {% endif -%}
+  </div>
+  {% endif -%}
+
   {% if feature_ip_allowlist is not defined or feature_ip_allowlist -%}
   <div>
     <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Login IP Allowlist (Optional)</h2>

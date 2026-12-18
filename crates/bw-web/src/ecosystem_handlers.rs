@@ -732,8 +732,8 @@ pub async fn federation_board_outbox_get(
     if !is_board_guest_public(&state, bid).await? {
         return Err(WebError::NotFound("Outbox not found".to_string()));
     }
-    let rows: Vec<(i64, String, String, String, chrono::DateTime<Utc>)> = sqlx::query_as(
-        "SELECT p.id, p.subject, p.body_html_cache, p.author_name_snapshot, p.created_at
+    let rows: Vec<(i64, i64, String, String, String, chrono::DateTime<Utc>)> = sqlx::query_as(
+        "SELECT p.id, p.topic_id, p.subject, p.body_html_cache, p.author_name_snapshot, p.created_at
          FROM posts p
          JOIN topics t ON t.id = p.topic_id
          WHERE p.board_id = $1
@@ -751,25 +751,37 @@ pub async fn federation_board_outbox_get(
     let followers_url = abs_url(&state, &format!("/federation/boards/{board_id}/followers"));
     let items: Vec<serde_json::Value> = rows
         .into_iter()
-        .map(|(pid, subject, html, author, ts)| {
+        .map(|(pid, tid, subject, html, author, ts)| {
             let note_id = abs_url(&state, &format!("/federation/posts/{pid}"));
             let post_url = abs_url(&state, &format!("/posts/{pid}"));
+            let context_url = abs_url(&state, &format!("/federation/topics/{tid}/context"));
+            // FEP-1b12 Group Announce wrapping Create(Note) + FEP-7888 topic context
             serde_json::json!({
-                "id": format!("{note_id}#create"),
-                "type": "Create",
+                "id": format!("{note_id}#announce"),
+                "type": "Announce",
                 "actor": actor_id,
                 "published": ts.to_rfc3339(),
                 "to": ["https://www.w3.org/ns/activitystreams#Public"],
                 "cc": [followers_url],
                 "object": {
-                    "id": note_id,
-                    "type": "Note",
-                    "attributedTo": actor_id,
-                    "name": subject,
-                    "content": format!("<p><strong>{}</strong></p>{}", author, html),
-                    "url": post_url,
+                    "id": format!("{note_id}#create"),
+                    "type": "Create",
+                    "actor": actor_id,
                     "published": ts.to_rfc3339(),
                     "to": ["https://www.w3.org/ns/activitystreams#Public"],
+                    "cc": [followers_url],
+                    "object": {
+                        "id": note_id,
+                        "type": "Note",
+                        "attributedTo": actor_id,
+                        "audience": actor_id,
+                        "context": context_url,
+                        "name": subject,
+                        "content": format!("<p><strong>{}</strong></p>{}", author, html),
+                        "url": post_url,
+                        "published": ts.to_rfc3339(),
+                        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+                    }
                 }
             })
         })
@@ -825,6 +837,10 @@ pub async fn federation_post_object_get(
         return Err(WebError::NotFound("Post not found".to_string()));
     }
     let actor_id = abs_url(&state, &format!("/federation/boards/{}", post.board_id));
+    let context_url = abs_url(
+        &state,
+        &format!("/federation/topics/{}/context", post.topic_id),
+    );
     Ok(json_with_ct(
         ACTIVITY_JSON_CT,
         serde_json::json!({
@@ -832,11 +848,59 @@ pub async fn federation_post_object_get(
             "id": abs_url(&state, &format!("/federation/posts/{post_id}")),
             "type": "Note",
             "attributedTo": actor_id,
+            "audience": actor_id,
+            "context": context_url,
             "name": post.subject,
             "content": post.body_html_cache,
             "url": abs_url(&state, &format!("/posts/{post_id}")),
             "published": post.created_at.to_rfc3339(),
             "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        }),
+    ))
+}
+
+/// `GET /federation/topics/{id}/context` — `FEP-7888` `OrderedCollection` of posts in a public topic (`BP-060`).
+pub async fn federation_topic_context_get(
+    State(state): State<AppState>,
+    Path(topic_id): Path<i64>,
+) -> Result<Response, WebError> {
+    require_federation_enabled(&state).await?;
+    let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(topic_id)).await? else {
+        return Err(WebError::NotFound("Topic context not found".to_string()));
+    };
+    if !topic.is_approved || topic.deleted_at.is_some() {
+        return Err(WebError::NotFound("Topic context not found".to_string()));
+    }
+    if !is_board_guest_public(&state, BoardId(topic.board_id)).await? {
+        return Err(WebError::NotFound("Topic context not found".to_string()));
+    }
+    let post_ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM posts
+         WHERE topic_id = $1 AND is_approved = TRUE AND deleted_at IS NULL
+         ORDER BY id ASC
+         LIMIT 200",
+    )
+    .bind(topic_id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+
+    let actor_id = abs_url(&state, &format!("/federation/boards/{}", topic.board_id));
+    let items: Vec<String> = post_ids
+        .into_iter()
+        .map(|pid| abs_url(&state, &format!("/federation/posts/{pid}")))
+        .collect();
+    Ok(json_with_ct(
+        ACTIVITY_JSON_CT,
+        serde_json::json!({
+            "@context": "https://www.w3.org/ns/activitystreams",
+            "id": abs_url(&state, &format!("/federation/topics/{topic_id}/context")),
+            "type": "OrderedCollection",
+            "name": topic.title,
+            "attributedTo": actor_id,
+            "audience": actor_id,
+            "totalItems": items.len(),
+            "orderedItems": items,
         }),
     ))
 }
@@ -985,16 +1049,46 @@ async fn handle_inbox_post(
                 FederationRepo::remove_follower(&state.pool, board_id, actor_uri).await?;
             }
         }
-        "Create" if FederationRepo::allow_remote_replies(&state.pool).await? => {
-            ingest_remote_ap_reply(
-                state,
-                board_id,
-                actor_uri,
-                &remote_domain,
-                block_policy.as_deref(),
-                &activity,
-            )
-            .await?;
+        "Announce" => {
+            if let Some(bid) = board_id {
+                ingest_subscribed_federated_activity(
+                    state,
+                    bid,
+                    actor_uri,
+                    &remote_domain,
+                    block_policy.as_deref(),
+                    &activity,
+                )
+                .await?;
+            }
+        }
+        "Create" => {
+            if let Some(bid) = board_id
+                && activity
+                    .get("object")
+                    .and_then(|o| o.get("inReplyTo"))
+                    .is_none()
+            {
+                ingest_subscribed_federated_activity(
+                    state,
+                    bid,
+                    actor_uri,
+                    &remote_domain,
+                    block_policy.as_deref(),
+                    &activity,
+                )
+                .await?;
+            } else if FederationRepo::allow_remote_replies(&state.pool).await? {
+                ingest_remote_ap_reply(
+                    state,
+                    board_id,
+                    actor_uri,
+                    &remote_domain,
+                    block_policy.as_deref(),
+                    &activity,
+                )
+                .await?;
+            }
         }
         _ => {}
     }
@@ -1197,23 +1291,43 @@ pub async fn maybe_enqueue_ap_post_fanout(state: &AppState, board_id: BoardId, p
         return;
     };
     let actor_id = abs_url(state, &format!("/federation/boards/{}", board_id.0));
+    let followers_url = abs_url(
+        state,
+        &format!("/federation/boards/{}/followers", board_id.0),
+    );
     let note_id = abs_url(state, &format!("/federation/posts/{}", post.id));
+    let context_url = abs_url(
+        state,
+        &format!("/federation/topics/{}/context", post.topic_id),
+    );
+    // FEP-1b12 board Group Announce(Create(Note)) + FEP-7888 topic context (`BP-060`)
     let activity = serde_json::json!({
         "@context": "https://www.w3.org/ns/activitystreams",
-        "id": format!("{note_id}#create"),
-        "type": "Create",
+        "id": format!("{note_id}#announce"),
+        "type": "Announce",
         "actor": actor_id,
         "published": post.created_at.to_rfc3339(),
         "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "cc": [followers_url],
         "object": {
-            "id": note_id,
-            "type": "Note",
-            "attributedTo": actor_id,
-            "name": post.subject,
-            "content": post.body_html_cache,
-            "url": abs_url(state, &format!("/posts/{}", post.id)),
+            "id": format!("{note_id}#create"),
+            "type": "Create",
+            "actor": actor_id,
             "published": post.created_at.to_rfc3339(),
             "to": ["https://www.w3.org/ns/activitystreams#Public"],
+            "cc": [followers_url],
+            "object": {
+                "id": note_id,
+                "type": "Note",
+                "attributedTo": actor_id,
+                "audience": actor_id,
+                "context": context_url,
+                "name": post.subject,
+                "content": post.body_html_cache,
+                "url": abs_url(state, &format!("/posts/{}", post.id)),
+                "published": post.created_at.to_rfc3339(),
+                "to": ["https://www.w3.org/ns/activitystreams#Public"],
+            }
         }
     });
     for f in followers {
@@ -1556,4 +1670,303 @@ pub async fn user_mention_suggest_get(
         .map(|(u, d)| serde_json::json!({ "username": u, "display_name": d }))
         .collect();
     Ok(Json(serde_json::json!({ "users": users })).into_response())
+}
+
+// ---------------------------------------------------------------------------
+// BP-061: Allowlist-Only Opt-In Subscribed Federated Boards
+// ---------------------------------------------------------------------------
+
+async fn ingest_subscribed_federated_activity(
+    state: &AppState,
+    board_id: BoardId,
+    actor_uri: &str,
+    remote_domain: &str,
+    block_policy: Option<&str>,
+    activity: &serde_json::Value,
+) -> Result<(), WebError> {
+    let settings = SettingsRepo::load_all(&state.pool).await?;
+    if !settings.feature_subscribed_boards {
+        return Ok(());
+    }
+    if block_policy == Some("suspend") {
+        return Ok(());
+    }
+    // Strictly allowlist-only: actor_uri MUST match an active subscription on this board.
+    let Some(sub) =
+        FederationRepo::find_active_subscription(&state.pool, board_id, actor_uri).await?
+    else {
+        return Ok(());
+    };
+    let recent_cnt = FederationRepo::count_recent_ingested_topics(&state.pool, board_id).await?;
+    if recent_cnt >= i64::from(sub.hourly_rate_limit) {
+        return Ok(());
+    }
+
+    // Unwrap Announce(Create(Note)) or Announce(Note) or Create(Note)
+    let inner_obj = match activity.get("object") {
+        Some(o) if o.get("type").and_then(|v| v.as_str()) == Some("Create") => o.get("object"),
+        other => other,
+    };
+    let Some(note) = inner_obj else {
+        return Ok(());
+    };
+    let note_type = note.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if !matches!(note_type, "Note" | "Page" | "Article") {
+        return Ok(());
+    }
+
+    let activity_id = note
+        .get("id")
+        .or_else(|| activity.get("id"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if activity_id.is_empty()
+        || FederationRepo::has_remote_activity(&state.pool, activity_id).await?
+    {
+        return Ok(());
+    }
+
+    let raw_html = note
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim();
+    if raw_html.is_empty() {
+        return Ok(());
+    }
+    // Strictly sanitize via ammonia; NEVER enqueue external image mirroring on federated posts.
+    let safe_html = sanitize_html(raw_html);
+    let plain = strip_html_tags_plain(&safe_html);
+    if plain.trim().is_empty() {
+        return Ok(());
+    }
+    let title: String = note
+        .get("name")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(180).collect())
+        .unwrap_or_else(|| plain.chars().take(80).collect());
+    let slug = crate::url::slugify(&title);
+    let origin_url = note
+        .get("url")
+        .or_else(|| note.get("id"))
+        .and_then(|v| v.as_str())
+        .filter(|u| u.starts_with("https://"))
+        .unwrap_or("")
+        .to_string();
+    let author_label = format!("@{remote_domain} (Federated)");
+    let is_approved = block_policy != Some("silence");
+
+    let mut tx = state
+        .pool
+        .begin()
+        .await
+        .map_err(bw_db::error::DbError::from)?;
+    let topic_id: i64 = sqlx::query_scalar(
+        "INSERT INTO topics (
+            board_id, author_id, author_name_snapshot, title, slug,
+            is_approved, is_federated, remote_origin_url
+         )
+         VALUES ($1, NULL, $2, $3, $4, $5, TRUE, $6)
+         RETURNING id",
+    )
+    .bind(board_id.0)
+    .bind(&author_label)
+    .bind(&title)
+    .bind(&slug)
+    .bind(is_approved)
+    .bind(&origin_url)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+
+    let post_id: i64 = sqlx::query_scalar(
+        "INSERT INTO posts (
+            topic_id, board_id, author_id, author_name_snapshot, subject,
+            body_raw, body_format, body_html_cache, render_version, is_approved, search_tsv
+         )
+         VALUES ($1, $2, NULL, $3, $4, $5, 'markdown', $6, 1, $7, to_tsvector('english', $5))
+         RETURNING id",
+    )
+    .bind(topic_id)
+    .bind(board_id.0)
+    .bind(&author_label)
+    .bind(&title)
+    .bind(&plain)
+    .bind(&safe_html)
+    .bind(is_approved)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+
+    sqlx::query(
+        "UPDATE topics SET first_post_id = $2, last_post_id = $2, last_post_at = NOW() WHERE id = $1",
+    )
+    .bind(topic_id)
+    .bind(post_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+
+    if is_approved {
+        sqlx::query(
+            "UPDATE boards SET topic_count = topic_count + 1, post_count = post_count + 1, last_post_id = $2 WHERE id = $1",
+        )
+        .bind(board_id.0)
+        .bind(post_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(bw_db::error::DbError::from)?;
+    }
+    sqlx::query("UPDATE ap_board_subscriptions SET last_synced_at = NOW() WHERE id = $1")
+        .bind(sub.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(bw_db::error::DbError::from)?;
+    tx.commit().await.map_err(bw_db::error::DbError::from)?;
+
+    FederationRepo::record_remote_post(
+        &state.pool,
+        activity_id,
+        actor_uri,
+        remote_domain,
+        PostId(post_id),
+    )
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminBoardSubCreateForm {
+    pub _csrf: Option<String>,
+    pub board_id: i64,
+    pub remote_actor_uri: String,
+    pub remote_inbox_uri: Option<String>,
+    pub mode: Option<String>,
+    pub max_retained_topics: Option<i32>,
+    pub hourly_rate_limit: Option<i32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AdminBoardSubDeleteForm {
+    pub _csrf: Option<String>,
+}
+
+pub async fn admin_federation_sub_create_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
+    headers: HeaderMap,
+    Form(form): Form<AdminBoardSubCreateForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    if !sess.identity.is_admin {
+        return Err(WebError::Forbidden(
+            "Administrator access required.".to_string(),
+        ));
+    }
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let actor = form.remote_actor_uri.trim();
+    if !actor.starts_with("https://") {
+        return Err(WebError::BadRequest(
+            "Remote Group actor URI must start with https://.".to_string(),
+        ));
+    }
+    let domain = url::Url::parse(actor)
+        .ok()
+        .and_then(|u| u.host_str().map(FederationRepo::normalize_domain))
+        .ok_or_else(|| WebError::BadRequest("Invalid remote actor URI.".to_string()))?;
+    if FederationRepo::domain_block_policy(&state.pool, &domain)
+        .await?
+        .as_deref()
+        == Some("suspend")
+    {
+        return Err(WebError::Forbidden(
+            "Cannot subscribe to a suspended federation domain.".to_string(),
+        ));
+    }
+    let inbox = form
+        .remote_inbox_uri
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| s.starts_with("https://"))
+        .map_or_else(
+            || format!("{}/inbox", actor.trim_end_matches('/')),
+            ToOwned::to_owned,
+        );
+    let sub_id = FederationRepo::upsert_board_subscription(
+        &state.pool,
+        BoardId(form.board_id),
+        actor,
+        &inbox,
+        &domain,
+        form.mode.as_deref().unwrap_or("read_only"),
+        form.max_retained_topics.unwrap_or(200),
+        form.hourly_rate_limit.unwrap_or(30),
+    )
+    .await?;
+
+    // Enqueue outbound Follow activity via existing signed ap.deliver job pipeline
+    let local_actor = abs_url(&state, &format!("/federation/boards/{}", form.board_id));
+    let follow_act = serde_json::json!({
+        "@context": "https://www.w3.org/ns/activitystreams",
+        "id": format!("{local_actor}#follow-{sub_id}"),
+        "type": "Follow",
+        "actor": local_actor,
+        "object": actor,
+    });
+    let _ = JobsRepo::enqueue(
+        &state.pool,
+        "ap.deliver",
+        serde_json::json!({
+            "actor_key": format!("board:{}", form.board_id),
+            "inbox_url": inbox,
+            "activity": follow_act,
+        }),
+        3,
+        None,
+        3,
+    )
+    .await;
+
+    let _ = AuditRepo::record(
+        &state.pool,
+        Some(sess.user.user_id()),
+        &sess.user.display_name,
+        "admin.federation_sub_created",
+        "board_subscription",
+        Some(sub_id),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({ "board_id": form.board_id, "remote_actor": actor }),
+    )
+    .await;
+    Ok(Redirect::to(&state.urls.url_for("/admin/settings#section-federation")).into_response())
+}
+
+pub async fn admin_federation_sub_delete_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(sub_id): Path<i64>,
+    Form(form): Form<AdminBoardSubDeleteForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    if !sess.identity.is_admin {
+        return Err(WebError::Forbidden(
+            "Administrator access required.".to_string(),
+        ));
+    }
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    FederationRepo::delete_board_subscription(&state.pool, sub_id).await?;
+    Ok(Redirect::to(&state.urls.url_for("/admin/settings#section-federation")).into_response())
 }

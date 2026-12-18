@@ -36,6 +36,7 @@ pub mod url;
 pub mod v14_handlers;
 pub mod v156_handlers;
 pub mod v159_admin_handlers;
+pub mod v159_oidc_handlers;
 pub mod v159_pages_seo_handlers;
 pub mod v15_handlers;
 pub mod wave2_handlers;

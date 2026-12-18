@@ -365,3 +365,138 @@ impl FederationRepo {
         Ok(n)
     }
 }
+
+#[derive(Debug, Clone, FromRow, serde::Serialize)]
+pub struct ApBoardSubscriptionRecord {
+    pub id: i64,
+    pub board_id: i64,
+    pub board_name: String,
+    pub remote_actor_uri: String,
+    pub remote_inbox_uri: String,
+    pub remote_domain: String,
+    pub mode: String,
+    pub max_retained_topics: i32,
+    pub hourly_rate_limit: i32,
+    pub status: String,
+    pub last_synced_at: Option<DateTime<Utc>>,
+    pub last_error: Option<String>,
+    pub created_at: DateTime<Utc>,
+}
+
+impl FederationRepo {
+    pub async fn list_board_subscriptions(
+        pool: &PgPool,
+    ) -> Result<Vec<ApBoardSubscriptionRecord>, DbError> {
+        let rows = sqlx::query_as::<_, ApBoardSubscriptionRecord>(
+            "SELECT s.id, s.board_id, b.name AS board_name, s.remote_actor_uri, s.remote_inbox_uri,
+                    s.remote_domain, s.mode, s.max_retained_topics, s.hourly_rate_limit, s.status,
+                    s.last_synced_at, s.last_error, s.created_at
+             FROM ap_board_subscriptions s
+             JOIN boards b ON b.id = s.board_id
+             ORDER BY s.id ASC",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn upsert_board_subscription(
+        pool: &PgPool,
+        board_id: BoardId,
+        remote_actor_uri: &str,
+        remote_inbox_uri: &str,
+        remote_domain: &str,
+        mode: &str,
+        max_retained_topics: i32,
+        hourly_rate_limit: i32,
+    ) -> Result<i64, DbError> {
+        let clean_mode = match mode.trim() {
+            "local_discussion" => "local_discussion",
+            "two_way" => "two_way",
+            _ => "read_only",
+        };
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO ap_board_subscriptions (
+                board_id, remote_actor_uri, remote_inbox_uri, remote_domain,
+                mode, max_retained_topics, hourly_rate_limit, status
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'active')
+             ON CONFLICT (board_id, remote_actor_uri) DO UPDATE
+             SET remote_inbox_uri = EXCLUDED.remote_inbox_uri,
+                 mode = EXCLUDED.mode,
+                 max_retained_topics = EXCLUDED.max_retained_topics,
+                 hourly_rate_limit = EXCLUDED.hourly_rate_limit,
+                 status = 'active',
+                 last_error = NULL
+             RETURNING id",
+        )
+        .bind(board_id.0)
+        .bind(remote_actor_uri.trim())
+        .bind(remote_inbox_uri.trim())
+        .bind(Self::normalize_domain(remote_domain))
+        .bind(clean_mode)
+        .bind(max_retained_topics.clamp(10, 5000))
+        .bind(hourly_rate_limit.clamp(1, 500))
+        .fetch_one(pool)
+        .await?;
+        Ok(id)
+    }
+
+    pub async fn delete_board_subscription(pool: &PgPool, sub_id: i64) -> Result<(), DbError> {
+        sqlx::query("DELETE FROM ap_board_subscriptions WHERE id = $1")
+            .bind(sub_id)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn find_active_subscription(
+        pool: &PgPool,
+        board_id: BoardId,
+        remote_actor_uri: &str,
+    ) -> Result<Option<ApBoardSubscriptionRecord>, DbError> {
+        let row = sqlx::query_as::<_, ApBoardSubscriptionRecord>(
+            "SELECT s.id, s.board_id, b.name AS board_name, s.remote_actor_uri, s.remote_inbox_uri,
+                    s.remote_domain, s.mode, s.max_retained_topics, s.hourly_rate_limit, s.status,
+                    s.last_synced_at, s.last_error, s.created_at
+             FROM ap_board_subscriptions s
+             JOIN boards b ON b.id = s.board_id
+             WHERE s.board_id = $1 AND s.remote_actor_uri = $2 AND s.status = 'active'",
+        )
+        .bind(board_id.0)
+        .bind(remote_actor_uri.trim())
+        .fetch_optional(pool)
+        .await?;
+        Ok(row)
+    }
+
+    pub async fn board_has_read_only_federated_subscription(
+        pool: &PgPool,
+        board_id: BoardId,
+    ) -> Result<bool, DbError> {
+        let ro: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM ap_board_subscriptions
+                WHERE board_id = $1 AND status = 'active' AND mode = 'read_only'
+             )",
+        )
+        .bind(board_id.0)
+        .fetch_one(pool)
+        .await?;
+        Ok(ro)
+    }
+
+    pub async fn count_recent_ingested_topics(
+        pool: &PgPool,
+        board_id: BoardId,
+    ) -> Result<i64, DbError> {
+        let cnt: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM topics
+             WHERE board_id = $1 AND is_federated = TRUE AND created_at > NOW() - INTERVAL '1 hour'",
+        )
+        .bind(board_id.0)
+        .fetch_one(pool)
+        .await?;
+        Ok(cnt)
+    }
+}

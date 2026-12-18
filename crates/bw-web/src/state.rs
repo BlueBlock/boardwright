@@ -139,6 +139,7 @@ pub struct AppState {
     pub live_tx: broadcast::Sender<LiveEvent>,
     pub sse_active_subscribers: Arc<std::sync::atomic::AtomicUsize>,
     pub sse_lagged_events: Arc<std::sync::atomic::AtomicU64>,
+    pub allow_loopback_oidc_for_tests: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -245,6 +246,7 @@ impl AppState {
             live_tx,
             sse_active_subscribers: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             sse_lagged_events: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            allow_loopback_oidc_for_tests: Arc::new(AtomicBool::new(false)),
         })
     }
 

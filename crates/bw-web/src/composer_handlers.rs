@@ -156,6 +156,17 @@ pub async fn new_topic_get(
     if !eval.can_board(Some(&sess.identity), "topic.create", bid) {
         return Err(WebError::Forbidden("Cannot create topics here".to_string()));
     }
+    if bw_db::federation::FederationRepo::board_has_read_only_federated_subscription(
+        &state.pool,
+        bid,
+    )
+    .await
+    .unwrap_or(false)
+    {
+        return Err(WebError::Forbidden(
+            "This board is a read-only subscribed federated mirror.".to_string(),
+        ));
+    }
     let Some(board) = ForumRepo::get_board(&state.pool, bid).await? else {
         return Err(WebError::NotFound("Board not found".to_string()));
     };
@@ -243,6 +254,17 @@ pub async fn new_topic_post(
     let bid = BoardId(board_id);
     if !eval.can_board(Some(&sess.identity), "topic.create", bid) {
         return Err(WebError::Forbidden("Cannot create topics here".to_string()));
+    }
+    if bw_db::federation::FederationRepo::board_has_read_only_federated_subscription(
+        &state.pool,
+        bid,
+    )
+    .await
+    .unwrap_or(false)
+    {
+        return Err(WebError::Forbidden(
+            "This board is a read-only subscribed federated mirror.".to_string(),
+        ));
     }
 
     let title = form.title.trim().to_string();
@@ -585,6 +607,17 @@ pub async fn reply_post(
     ) {
         return Err(WebError::Forbidden(
             "You are not permitted to reply in this topic.".to_string(),
+        ));
+    }
+    if bw_db::federation::FederationRepo::board_has_read_only_federated_subscription(
+        &state.pool,
+        bid,
+    )
+    .await
+    .unwrap_or(false)
+    {
+        return Err(WebError::Forbidden(
+            "Replies are disabled on read-only subscribed federated boards.".to_string(),
         ));
     }
 

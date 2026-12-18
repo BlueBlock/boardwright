@@ -226,6 +226,52 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/nav/update",
             post(crate::v159_pages_seo_handlers::admin_nav_update_post),
         )
+        // v1.5.9 Phase 4: Strictly opt-in generic OIDC/OAuth2 Login (BP-059)
+        .route(
+            "/auth/oidc/{slug}/start",
+            get(crate::v159_oidc_handlers::oidc_start_get),
+        )
+        .route(
+            "/auth/oidc/{slug}/callback",
+            get(crate::v159_oidc_handlers::oidc_callback_get),
+        )
+        .route(
+            "/settings/account/oidc/{id}/unlink",
+            post(crate::v159_oidc_handlers::account_oidc_unlink_post),
+        )
+        .route(
+            "/admin/oidc",
+            get(crate::v159_oidc_handlers::admin_oidc_get),
+        )
+        .route(
+            "/admin/oidc/toggle",
+            post(crate::v159_oidc_handlers::admin_oidc_toggle_global_post),
+        )
+        .route(
+            "/admin/oidc/create",
+            post(crate::v159_oidc_handlers::admin_oidc_create_post),
+        )
+        .route(
+            "/admin/oidc/{id}/toggle",
+            post(crate::v159_oidc_handlers::admin_oidc_toggle_provider_post),
+        )
+        .route(
+            "/admin/oidc/{id}/delete",
+            post(crate::v159_oidc_handlers::admin_oidc_delete_post),
+        )
+        // v1.5.9 Phase 4: Threadiverse FEP-7888 topic context & Subscribed Federated Boards (BP-060, BP-061)
+        .route(
+            "/federation/topics/{id}/context",
+            get(crate::ecosystem_handlers::federation_topic_context_get),
+        )
+        .route(
+            "/admin/federation/subscriptions/create",
+            post(crate::ecosystem_handlers::admin_federation_sub_create_post),
+        )
+        .route(
+            "/admin/federation/subscriptions/{sub_id}/delete",
+            post(crate::ecosystem_handlers::admin_federation_sub_delete_post),
+        )
         .route("/unread", get(unread_get))
         .route("/unread/replies", get(unread_replies_get))
         .route("/mark-read", post(mark_read_post))

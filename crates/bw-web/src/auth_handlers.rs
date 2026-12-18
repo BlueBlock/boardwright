@@ -57,6 +57,13 @@ struct SiteChrome {
 }
 
 #[derive(Debug, Serialize)]
+struct OidcLoginButton {
+    slug: String,
+    display_name: String,
+    start_url: String,
+}
+
+#[derive(Debug, Serialize)]
 struct LoginCtx {
     site: SiteChrome,
     theme: ThemeViewMeta,
@@ -68,6 +75,7 @@ struct LoginCtx {
     error: Option<String>,
     next_url: Option<String>,
     registration_open: bool,
+    oidc_providers: Vec<OidcLoginButton>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -197,13 +205,28 @@ pub async fn login_get(
     }
     let settings = SettingsRepo::load_all(&state.pool).await?;
     let next_url = q.next.filter(|n| state.urls.is_safe_next_url(n));
-    let html = render_login(
+    let oidc_providers = if settings.feature_oidc_login {
+        bw_db::v159_oidc::OidcRepo::list_enabled_providers(&state.pool)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|p| OidcLoginButton {
+                start_url: state.urls.url_for(&format!("/auth/oidc/{}/start", p.slug)),
+                slug: p.slug,
+                display_name: p.display_name,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let html = render_login_with_oidc(
         &state,
         &settings.site_name,
         nonce.0,
         None,
         next_url,
         settings.registration_mode != RegistrationMode::Closed,
+        oidc_providers,
     )?;
     Ok(Html(html).into_response())
 }
@@ -1521,6 +1544,26 @@ fn render_login(
     next_url: Option<String>,
     registration_open: bool,
 ) -> Result<String, WebError> {
+    render_login_with_oidc(
+        state,
+        site_name,
+        csp_nonce,
+        error,
+        next_url,
+        registration_open,
+        Vec::new(),
+    )
+}
+
+fn render_login_with_oidc(
+    state: &AppState,
+    site_name: &str,
+    csp_nonce: String,
+    error: Option<String>,
+    next_url: Option<String>,
+    registration_open: bool,
+    oidc_providers: Vec<OidcLoginButton>,
+) -> Result<String, WebError> {
     let theme = default_theme_meta(state);
     let tid = theme.id.clone();
     Ok(state.themes.load().render(
@@ -1544,6 +1587,7 @@ fn render_login(
             error,
             next_url,
             registration_open,
+            oidc_providers,
         },
     )?)
 }

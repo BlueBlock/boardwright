@@ -186,6 +186,7 @@
       <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub / FEP-1b12 / FEP-7888 federation for public boards (automatically blocked in Private Forum Mode)</label>
       <label><input type="checkbox" name="federation_allow_remote_replies" value="1"{% if federation and federation.allow_remote_replies %} checked{% endif %}> Allow federated remote replies on unlocked public topics</label>
       <label><input type="checkbox" name="federation_moderate_remote_replies" value="1"{% if federation and federation.moderate_remote_replies %} checked{% endif %}> Hold federated remote replies in the approval queue before publishing (recommended)</label>
+      <label><input type="checkbox" name="feature_subscribed_boards" value="1"{% if federation and federation.subscribed_boards_enabled %} checked{% endif %}> Enable allowlist-only Subscribed Federated Boards (opt-in Group ingestion, <code>BP-061</code>)</label>
       <small style="opacity: 0.8;">Active remote followers: {{ federation.followers | default(0) }} &middot; Discovery: <code>/.well-known/webfinger</code> &amp; <code>/.well-known/nodeinfo</code></small>
     </fieldset>
 
@@ -246,6 +247,47 @@
     {% endfor -%}
   {% else -%}
     <p style="margin: 0; font-size: 0.85rem; opacity: 0.75;">No blocked federation domains.</p>
+  {% endif -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-top: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Subscribed Federated Boards (Allowlist-Only)</h2>
+  <p class="bw-text-muted" style="font-size: 0.85rem;">Map a local Boardwright board to an explicitly allowlisted remote FEP-1b12 <code>Group</code> actor (Lemmy, NodeBB, Discourse, PieFed). Unlisted remote actors are always ignored.</p>
+  <form method="post" action="{{ url_for('/admin/federation/subscriptions/create') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <select name="board_id">{% for b in all_boards -%}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor -%}</select>
+    <input type="url" name="remote_actor_uri" placeholder="https://lemmy.example/c/rust" required style="padding: 6px; min-width: 240px;">
+    <select name="mode">
+      <option value="read_only">Read-only mirror (default)</option>
+      <option value="local_discussion">Local discussion</option>
+      <option value="two_way">Two-way federation</option>
+    </select>
+    <input type="number" name="max_retained_topics" value="200" min="10" max="5000" title="Max retained topics" style="width: 80px; padding: 6px;">
+    <input type="number" name="hourly_rate_limit" value="30" min="1" max="500" title="Max topics/hour" style="width: 70px; padding: 6px;">
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Subscribe Board</button>
+  </form>
+  {% if federation and federation.subscriptions and federation.subscriptions | length > 0 -%}
+  <table class="bw-table">
+    <thead><tr><th>Local Board</th><th>Remote Group Actor</th><th>Mode</th><th>Retention / Rate</th><th>Action</th></tr></thead>
+    <tbody>
+      {% for s in federation.subscriptions -%}
+      <tr>
+        <td><strong>{{ s.board_name }}</strong></td>
+        <td><code>{{ s.remote_actor_uri }}</code></td>
+        <td><span class="bw-badge">{{ s.mode }}</span></td>
+        <td>{{ s.max_retained_topics }} topics &middot; {{ s.hourly_rate_limit }}/hr</td>
+        <td>
+          <form method="post" action="{{ url_for('/admin/federation/subscriptions/' ~ s.id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Unsubscribe</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+  {% else -%}
+  <p style="margin: 0; font-size: 0.85rem; opacity: 0.75;">No subscribed federated boards configured.</p>
   {% endif -%}
 </section>
 {% endblock %}

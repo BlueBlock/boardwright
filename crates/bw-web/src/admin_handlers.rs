@@ -106,6 +106,7 @@ pub struct AdminSettingsForm {
     pub federation_enabled: Option<String>,
     pub federation_allow_remote_replies: Option<String>,
     pub federation_moderate_remote_replies: Option<String>,
+    pub feature_subscribed_boards: Option<String>,
     pub presence_settings_present: Option<String>,
     pub guest_display_mode: Option<String>,
     pub guest_display_spider_label: Option<String>,
@@ -509,6 +510,16 @@ pub async fn admin_settings_get(
     let federation_moderate_remote = FederationRepo::moderate_remote_replies(&state.pool).await?;
     let federation_followers = FederationRepo::count_followers(&state.pool, None).await?;
     let federation_blocks = FederationRepo::list_domain_blocks(&state.pool).await?;
+    let federation_subs = FederationRepo::list_board_subscriptions(&state.pool)
+        .await
+        .unwrap_or_default();
+    let (_, all_boards_for_subs) = ForumRepo::list_categories_and_boards(&state.pool)
+        .await
+        .unwrap_or_default();
+    let boards_sub_vm: Vec<serde_json::Value> = all_boards_for_subs
+        .into_iter()
+        .map(|b| serde_json::json!({ "id": b.id, "name": b.name }))
+        .collect();
     let qa_challenges = bw_db::v159_admin::AdminControlRepo::list_qa_challenges(&state.pool)
         .await
         .unwrap_or_default();
@@ -558,9 +569,12 @@ pub async fn admin_settings_get(
                 "enabled": federation_enabled,
                 "allow_remote_replies": federation_allow_remote,
                 "moderate_remote_replies": federation_moderate_remote,
+                "subscribed_boards_enabled": ctx.settings.feature_subscribed_boards,
                 "followers": federation_followers,
                 "domain_blocks": federation_blocks,
+                "subscriptions": federation_subs,
             },
+            "all_boards": boards_sub_vm,
         }),
     )?;
     Ok(Html(html).into_response())
@@ -683,6 +697,13 @@ pub async fn admin_settings_post(
             &state.pool,
             "federation.moderate_remote_replies",
             serde_json::json!(form.federation_moderate_remote_replies.is_some()),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "feature.subscribed_boards",
+            serde_json::json!(form.feature_subscribed_boards.is_some()),
             uid,
         )
         .await?;

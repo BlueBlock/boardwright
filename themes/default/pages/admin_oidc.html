@@ -1,0 +1,78 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>OIDC / OAuth2 Login</span>
+</nav>
+
+{% set admin_tab = "oidc" %}
+{% include "partials/admin_nav.html" %}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Generic OIDC / OAuth2 Login (Strictly Opt-In)</h1>
+  <p class="bw-text-muted" style="font-size: 0.85rem;">Disabled by default. Local accounts and WebAuthn passkeys remain primary. Supports any standards-compliant OIDC provider (Authentik, Authelia, Pocket ID, Keycloak, GitHub, Discord, Google) with PKCE (<code>S256</code>) and encrypted client secrets.</p>
+  <form method="post" action="{{ url_for('/admin/oidc/toggle') }}" style="display: flex; gap: 10px; align-items: center;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label><input type="checkbox" name="feature_oidc_login" value="1"{% if feature_oidc_login %} checked{% endif %}> Enable OIDC Login on <code>/login</code> and <code>/settings/account</code></label>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Setting</button>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Add OIDC Provider</h2>
+  <form method="post" action="{{ url_for('/admin/oidc/create') }}" style="display: grid; gap: 8px; max-width: 720px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+      <label>Slug (URL identifier)<br><input type="text" name="slug" placeholder="authentik" required pattern="[a-z0-9-]+" style="width: 100%; padding: 6px;"></label>
+      <label>Display Name<br><input type="text" name="display_name" placeholder="Sign in with Authentik" required style="width: 100%; padding: 6px;"></label>
+    </div>
+    <label>Issuer URL<br><input type="url" name="issuer_url" required placeholder="https://id.example.com/application/o/forum/" style="width: 100%; padding: 6px;"></label>
+    <label>Authorization Endpoint<br><input type="url" name="authorization_endpoint" required placeholder="https://id.example.com/application/o/authorize/" style="width: 100%; padding: 6px;"></label>
+    <label>Token Endpoint<br><input type="url" name="token_endpoint" required placeholder="https://id.example.com/application/o/token/" style="width: 100%; padding: 6px;"></label>
+    <label>Userinfo Endpoint<br><input type="url" name="userinfo_endpoint" required placeholder="https://id.example.com/application/o/userinfo/" style="width: 100%; padding: 6px;"></label>
+    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+      <label>Client ID<br><input type="text" name="client_id" required style="width: 100%; padding: 6px;"></label>
+      <label>Client Secret (stored AEAD-encrypted)<br><input type="password" name="client_secret" required style="width: 100%; padding: 6px;"></label>
+    </div>
+    <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+      <label>Scopes: <input type="text" name="scopes" value="openid profile email" style="padding: 6px;"></label>
+      <label><input type="checkbox" name="allow_registration" value="1" checked> Allow new registrations (honors site registration mode)</label>
+    </div>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Provider</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Configured Providers ({{ providers | length }})</h2>
+  {% if providers | length == 0 -%}
+  <p class="bw-text-muted">No OIDC providers configured.</p>
+  {% else -%}
+  <table class="bw-table">
+    <thead><tr><th>Provider</th><th>Callback URL</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for p in providers -%}
+      <tr>
+        <td><strong>{{ p.display_name }}</strong> (<code>{{ p.slug }}</code>)<br><small class="bw-text-muted">{{ p.issuer_url }}</small></td>
+        <td><code>{{ p.callback_url }}</code></td>
+        <td>{% if p.enabled %}Enabled{% else %}Disabled{% endif %}{% if p.allow_registration %} &middot; Auto-Reg{% endif %}</td>
+        <td>
+          <form method="post" action="{{ url_for('/admin/oidc/' ~ p.id ~ '/toggle') }}" style="display: inline-flex; gap: 6px; align-items: center;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <label><input type="checkbox" name="enabled" value="1"{% if p.enabled %} checked{% endif %}> On</label>
+            <label><input type="checkbox" name="allow_registration" value="1"{% if p.allow_registration %} checked{% endif %}> Reg</label>
+            <button class="bw-btn bw-btn--sm" type="submit">Update</button>
+          </form>
+          <form method="post" action="{{ url_for('/admin/oidc/' ~ p.id ~ '/delete') }}" style="display: inline;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+  {% endif -%}
+</section>
+{% endblock %}

@@ -2090,6 +2090,15 @@ pub async fn topic_view_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
 
+    let (is_federated, remote_origin_url): (bool, String) =
+        sqlx::query_as("SELECT is_federated, remote_origin_url FROM topics WHERE id = $1")
+            .bind(topic.id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or((false, String::new()));
+
     let topic_vm = serde_json::json!({
         "id": topic.id,
         "board_id": topic.board_id,
@@ -2100,6 +2109,8 @@ pub async fn topic_view_get(
         "author_name": topic.author_name_snapshot,
         "is_sticky": topic.is_sticky,
         "is_locked": topic.is_locked,
+        "is_federated": is_federated,
+        "remote_origin_url": remote_origin_url,
         "is_deleted": topic.deleted_at.is_some(),
         "is_approved": topic.is_approved,
         "view_count": topic.view_count,

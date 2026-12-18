@@ -185,6 +185,39 @@ async fn render_settings_account_with_codes(
             .map_err(bw_db::error::DbError::from)?;
     let allowed_login_cidrs =
         bw_db::v15::IpAllowlistRepo::get_allowed_cidrs(&state.pool, sess.user.user_id()).await?;
+    let (oidc_identities_vm, oidc_link_providers_vm) = if ctx.settings.feature_oidc_login {
+        let linked =
+            bw_db::v159_oidc::OidcRepo::list_user_identities(&state.pool, sess.user.user_id())
+                .await
+                .unwrap_or_default();
+        let enabled = bw_db::v159_oidc::OidcRepo::list_enabled_providers(&state.pool)
+            .await
+            .unwrap_or_default();
+        let linked_vms: Vec<serde_json::Value> = linked
+            .iter()
+            .map(|id| {
+                serde_json::json!({
+                    "id": id.id,
+                    "provider_name": id.provider_name,
+                    "subject": id.subject,
+                    "email": id.email,
+                })
+            })
+            .collect();
+        let prov_vms: Vec<serde_json::Value> = enabled
+            .into_iter()
+            .map(|p| {
+                serde_json::json!({
+                    "slug": p.slug,
+                    "display_name": p.display_name,
+                    "link_url": state.urls.url_for(&format!("/auth/oidc/{}/start?mode=link", p.slug)),
+                })
+            })
+            .collect();
+        (linked_vms, prov_vms)
+    } else {
+        (Vec::new(), Vec::new())
+    };
 
     let theme = resolve_page_theme(state, &ctx, &auth_ctx, None, None, None);
     let tid = theme.id.clone();
@@ -213,6 +246,9 @@ async fn render_settings_account_with_codes(
             "current_client_ip": client_ip.to_string(),
             "allowed_login_cidrs_text": allowed_login_cidrs.join("\n"),
             "feature_ip_allowlist": ctx.settings.feature_ip_allowlist,
+            "feature_oidc_login": ctx.settings.feature_oidc_login,
+            "oidc_identities": oidc_identities_vm,
+            "oidc_link_providers": oidc_link_providers_vm,
             "notice": notice,
             "error": error,
         }),

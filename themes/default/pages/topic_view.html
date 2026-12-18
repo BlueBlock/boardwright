@@ -18,6 +18,7 @@
     <div class="bw-toolbar-group">
       {% if topic.is_sticky %}{{ ui.badge("Sticky", "mod") }}{% endif %}
       {% if topic.is_locked %}{{ ui.badge("Locked", "warn") }}{% endif %}
+      {% if topic.is_federated %}{{ ui.badge("Federated", "new") }}{% if topic.remote_origin_url %} <a class="bw-btn bw-btn--sm" href="{{ topic.remote_origin_url }}" target="_blank" rel="noopener noreferrer">Origin</a>{% endif %}{% endif %}
       {% if topic.solution_post_id %}{{ ui.badge("Solved", "member") }}{% endif %}
       {% if topic.slow_mode_seconds and topic.slow_mode_seconds > 0 %}{{ ui.badge("Slow Mode: " ~ topic.slow_mode_seconds ~ "s", "warn") }}{% endif %}
       {% if topic.is_deleted %}{{ ui.badge("Soft-Deleted", "warn") }}{% endif %}

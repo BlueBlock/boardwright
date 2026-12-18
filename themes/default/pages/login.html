@@ -32,6 +32,16 @@
       </div>
       <p data-bw-passkey-status style="margin: 0; font-size: 0.85rem; opacity: 0.85;"></p>
     </form>
+    {% if oidc_providers and oidc_providers | length > 0 -%}
+    <div style="margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--bw-border-subtle); max-width: 380px;">
+      <p style="margin: 0 0 8px 0; font-size: 0.85rem; opacity: 0.85;">Or sign in with an external identity provider:</p>
+      <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+        {% for p in oidc_providers -%}
+        <a class="bw-btn" href="{{ p.start_url }}">{{ p.display_name }}</a>
+        {% endfor -%}
+      </div>
+    </div>
+    {% endif -%}
   </div>
 </section>
 {% endblock %}
