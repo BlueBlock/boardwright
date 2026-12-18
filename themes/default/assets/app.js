@@ -480,7 +480,13 @@
       if (!textarea || !csrfInput) return;
 
       let timer = null;
-      if (draftUrl && !form.getAttribute("data-edit-post-id")) {
+      if (draftUrl && !form.getAttribute("data-edit-post-id") && (topicId || boardId)) {
+        form.addEventListener("submit", () => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+        });
         textarea.addEventListener("input", () => {
           clearTimeout(timer);
           timer = setTimeout(async () => {

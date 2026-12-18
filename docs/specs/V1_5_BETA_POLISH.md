@@ -650,7 +650,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ---
 
-## Approved (`v1.5.9` — Admin Control Tower, Streaming Media & Embeds v3, SEO/Pages/Emoji/PMs, Opt-In OIDC & Threadiverse Federation)
+## Implemented (`v1.5.9` — Admin Control Tower, Streaming Media & Embeds v3, SEO/Pages/Emoji/PMs, Opt-In OIDC & Threadiverse Federation)
 
 > **Promoted from:** `IDEA-022`, `IDEA-023`, and `IDEA-025` through `IDEA-039`  
 > **Execution Milestones:**
@@ -663,7 +663,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-045` (`IDEA-030`) — Admin Navigation Parity & Quick Admin UI Bug Fixes
 - **Type:** Bug / Admin UX (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Standardize all 12 admin templates (`admin_dashboard`, `admin_settings`, `admin_features`, `admin_boards`, `admin_permissions`, `admin_users`, `admin_fields`, `admin_announcements`, `admin_themes`, `admin_plugins`, `admin_webhooks`, `admin_maintenance`) onto `partials/admin_nav.html` with accurate `admin_tab` highlighting (and add `Pages & Nav` / `OIDC` tabs cleanly).
   - Pre-check currently assigned topic prefixes per board on `/admin/boards` so saving board settings never silently wipes existing prefix assignments.
@@ -674,7 +674,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-046` (`IDEA-031`) — Complete Admin CRUD: Boards/Categories, Permissions Matrix, Users, Reactions & Announcements
 - **Type:** Feature / Admin UX (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - **Categories & Boards (`/admin/boards`):** Category rename/reorder/delete (guarding non-empty categories), sub-board creation & re-parenting (`parent_board_id` with cycle check), redirect board URL (`redirect_url`), safe board delete/move-topics flow, and visible assigned board moderators list with **Remove** buttons.
   - **Groups & Permissions Matrix (`/admin/permissions`):** Group edit/delete (name, badge color, `min_posts`, `is_staff`, `is_admin`, `require_2fa`, protecting system groups), permission profile rename/delete (guarding system/in-use profiles), and visual **Allow / Deny / Inherit** batch matrix per group/profile.
@@ -685,7 +685,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-047` (`IDEA-032`) — Admin Maintenance Mode Gate, Upload Limits Policy UI & Anti-Spam Q&A / Email-Domain Blocklist
 - **Type:** Feature / Security & Ops (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - **Maintenance Mode (`site.maintenance_mode`, `site.maintenance_message`):** Middleware gate returning `503 Service Unavailable` + `Retry-After: 300` to guests and non-admin members while keeping `/login`, `/healthz`, `/readyz`, `/assets/*`, and full admin access operational (with a visible top admin warning banner *"Maintenance Mode Active"*).
   - **Upload & Attachment Policy UI:** Configurable max upload MB, max attachments per post, allowed extension groups, and max avatar upload KB in `/admin/settings` wired to upload validation.
@@ -696,7 +696,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-048` (`IDEA-033`) — Actionable Admin Overview Dashboard & Sectioned Site Settings
 - **Type:** UX / Admin Polish (`P3`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Upgrade `/admin` (`admin_dashboard.html`) with an **"Action Needed"** strip (*Pending User Approvals*, *Open Reports*, *Mod Approval Queue*, *Dead Background Jobs*, *Quarantined WASM Plugins*), a **System Health** summary card (version, DB size, storage backend, SMTP status, active SSE count), and a **Recent Admin Audit Log** snippet linking to `/mod/audit`.
   - Organize `/admin/settings` into clear navigable sections (*General · Posting & Uploads · Presence & Stats · Anti-Spam & Security · Media & Embeds · Federation*) preserving single-form / no-JS accessibility.
@@ -705,7 +705,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-049` (`IDEA-028`) — Unified Admin Control Tower (Subsystem Stats, Health Checks & Operator Controls)
 - **Type:** Ops / Admin UX (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Upgrade `/admin/maintenance` (using `partials/admin_nav.html`) into a unified Control Tower with:
     - **Storage & Media Breakdown Card:** Active backend (`Local` vs. `S3/R2`), 1-click **Test Storage Connection** (never exposing credentials), byte/object breakdown by category (*Attachments · Avatars · Mirrored Images · Embed Thumbnails · Smileys/GIFs · Data Exports*), and **Prune Orphan Blobs**.
@@ -718,7 +718,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-050` (`IDEA-029`) — PostgreSQL DB Maintenance, Health Diagnostics & Configurable Scheduled Jobs
 - **Type:** Ops / Database Reliability (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Add migration `0018_v159_admin_control_tower_and_schedules.sql` creating `scheduled_tasks` (id, name, description, enabled, interval_seconds, last_run_at, last_duration_ms, last_status, last_error, next_run_at) coordinated safely via `FOR UPDATE SKIP LOCKED` / advisory lock so multi-instance setups never double-run.
   - Seed built-in recurring tasks: stale-lock reaper + auto-lock, presence sampling, activity rollups/heatmap, auth/session/draft/orphan-attachment pruning, completed/dead jobs retention pruning, expired data-export ZIP + blob pruning, LRU cache budget enforcement (external image mirror + embed thumbnails), subscribed federated board retention pruning, safe non-blocking `ANALYZE` (never `VACUUM FULL`), and opt-in (disabled by default) old read-notifications / Recycle Bin purge.
@@ -730,7 +730,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-051` (`IDEA-027`) — External Object Storage CLI Parity, Local ↔ S3/R2 Migration Tool & Presign Parity
 - **Type:** Ops / Storage (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Add shared `BlobStore` builder in `bw-cli` honoring `storage.s3` vs. `storage.data_dir` from `boardwright.toml` across `import {smf,phpbb,mybb,discourse,xenforo}`, `maintain mirror-external-images`, and `archive export`.
   - Add `boardwright storage migrate --from local|s3 --to s3|local [--config ...] [--database-url ...] [--dry-run] [--verify]` and `boardwright storage verify` checking all referenced attachments, thumbnails, avatars, mirrored external images, embed thumbnails, and data exports with SHA-256 integrity verification.
@@ -740,7 +740,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-052` (`IDEA-034`) — Streaming Inline Video/Audio Playback, Zero-FFmpeg Poster Thumbnails & Separate Media Upload Policies
 - **Type:** Feature / Media & Performance (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Add chunked `get_range(key, start, end_inclusive)` on `BlobStore` / `LocalBlobStore` (using `tokio::fs::File` seek + bounded `take` reads, zero full-file RAM buffering) for HTTP `206 Partial Content` streaming on `/attachments/{id}`.
   - Support optional client-captured raw video frame poster upload alongside video uploads (browser `<video>` + `<canvas>` at `min(1.0s, duration * 0.1)`, strictly raw decoded video pixels, zero server `ffmpeg`). Server validates JPEG/PNG/WebP magic bytes, strips EXIF/metadata, enforces `<= 256 KB`, and stores in `BlobStore` (`thumbnail_storage_key`); gracefully falls back when absent/no-JS.
@@ -750,7 +750,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-053` (`IDEA-025`) — Privacy-First Rich Video, Audio & Social Embeds v3 (Two-Click Facades & Local Cached Thumbnails)
 - **Type:** Feature / Privacy / Media (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Enforce strict zero-third-party-request page loads: never emit external `<iframe>`, third-party widget `<script>`, or hotlinked remote thumbnail URLs (`i.ytimg.com`, `pbs.twimg.com`, etc.); external hosts load only on explicit click with host disclosure label.
   - Add `plugin.embeds.mode = cached_thumbnails | text_only | offline` (default `cached_thumbnails`, `256 MB` default LRU thumbnail budget, configurable provider allowlist) in `SiteSettings`, `/admin/features`, and `/admin/settings`.
@@ -762,7 +762,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-054` (`IDEA-026`) — Legacy `[youtube]` / `[vimeo]` / `[media]` BBCode Tag Normalization to Privacy-First Embed Facades
 - **Type:** Migration / Classic Parity (`P3`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Normalize `[youtube]ID|URL[/youtube]`, `[vimeo]ID|URL[/vimeo]`, and `[media=youtube|vimeo|twitch|streamable|soundcloud|spotify]ID|URL[/media]` during `bw-bbcode` / `bw-embeds` rendering without ever mutating `posts.body_raw` (`NON_GOALS.md` #4), emitting the same click-to-load `.bw-embed-card` privacy facades.
 - **Acceptance Criteria:**
@@ -772,9 +772,9 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-055` (`IDEA-035`) — Built-In SEO & Social-Share Meta (`sitemap.xml`, `robots.txt`, OpenGraph & JSON-LD)
 - **Type:** Feature / Discoverability (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
-  - Serve `/sitemap.xml` (and `/sitemap-topics-{page}.xml` index when large) listing strictly guest-readable public boards and topics (returning `404` / empty in Private Forum Mode).
+  - Serve `/sitemap.xml` (and `/sitemap/topics/{page}` index when large) listing strictly guest-readable public boards and topics (returning `404` / empty in Private Forum Mode).
   - Serve dynamic `/robots.txt` (admin-customizable in `/admin/settings`, emitting `User-agent: *\nDisallow: /` automatically in Private Forum Mode and disallowing `/search`, `/login`, `/register`, `/mod`, `/admin` on public forums).
   - Emit `<link rel="canonical">`, `<meta name="description">`, OpenGraph (`og:title`, `og:description`, `og:type`, `og:url`), and `DiscussionForumPosting` JSON-LD on public board/topic pages (strictly suppressed in Private Forum Mode).
 - **Acceptance Criteria:**
@@ -782,7 +782,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-056` (`IDEA-036`) — Simple Custom Markdown Pages (`/pages/{slug}`) & Admin Navigation Menu Editor
 - **Type:** Feature / Admin UX (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Add `custom_pages` table (`slug`, `title`, `body_raw`, `body_html_cache`, `visibility = public|members_only|staff_only`, `pin_header`, `pin_footer`, `sort_order`) rendered via `pulldown-cmark` + `ammonia` (zero arbitrary HTML/JS) at `GET /pages/{slug}` with RBAC + Private Forum Mode checks.
   - Add `/admin/pages` for Custom Pages CRUD and **Navigation Menu Editor** (`nav.custom_links` / `nav.hidden_items` in `settings` JSONB) allowing admins to add, reorder, or hide custom internal/external links in the header and footer across `default` and `retro-bbs`.
@@ -791,7 +791,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-057` (`IDEA-037`) — Zero-CDN Built-In Searchable Unicode Emoji Picker
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Bundle a compact self-hosted Unicode emoji dataset (`themes/default/assets/emoji-data.js`, zero CDNs) with category tabs, keyword search, skin-tone selector, and `localStorage` recent-emoji history wired into both Visual and Source composer modes alongside Custom Smileys and Local GIFs.
 - **Acceptance Criteria:**
@@ -799,7 +799,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-058` (`IDEA-038`) — PM Conversation Polish (PM Attachments, Starred/Pinned PMs & Lock/Leave Controls)
 - **Type:** Feature / Messaging (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Add `pm_message_id` support on `attachments` (plus `pm_participants.is_starred`, `pm_participants.is_pinned`, `pm_conversations.is_locked`) in migration.
   - Allow uploading images/files in PM new/reply forms via existing EXIF-stripped `BlobStore` pipeline; enforce strict **participant-only + `joined_at_pm_id` fence** on `/attachments/{id}` so non-participants and later-joined participants can never access earlier PM attachments.
@@ -811,7 +811,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-059` (`IDEA-039`) — Strictly Opt-In Generic OIDC / OAuth2 Login (Self-Hosted & Social Providers)
 - **Type:** Auth / Integration (`P2`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Add `oidc_providers` (slug, display_name, issuer_url, authorization_endpoint, token_endpoint, userinfo_endpoint, client_id, client_secret_encrypted via `SecretKeyring`, scopes, enabled, allow_registration) and `user_oidc_identities` (user_id, provider_id, subject, email, created_at) tables, disabled by default (`feature.oidc_login = false`).
   - Implement PKCE (`S256`) + signed/hashed `state` & `nonce` CSRF cookies (`GET /auth/oidc/{slug}/start`, `GET /auth/oidc/{slug}/callback`), strict SSRF checks on token/userinfo endpoints (with optional admin-configured loopback allowance only in test harnesses via explicit config), honoring `registration_mode` (`open`/`approval`/`invite_only`/`closed`) and `allowed_login_cidrs`.
@@ -821,7 +821,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-060` (`IDEA-022`) — Full Threadiverse ActivityPub Alignment (`FEP-1b12` Group `Announce` & `FEP-7888` Thread Context)
 - **Type:** Federation / Interoperability (`P3`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Expose `FEP-7888` canonical topic `context` OrderedCollection (`GET /federation/topics/{id}/context`) on public federated boards and attach `context` + `audience` to emitted `Note` / `Page` objects.
   - Wrap new topics and approved replies on public federated boards in `FEP-1b12`-compliant `Announce(Create(Note))` activities emitted from the board's `Group` actor to followers via `"ap.deliver"`.
@@ -831,7 +831,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-061` (`IDEA-023`) — Opt-In "Subscribed Federated Board" (Allowlisted Remote `Group` Actor Mirror)
 - **Type:** Federation / Feature (`P3`)
-- **Status:** `Approved (v1.5.9)`
+- **Status:** `Implemented (v1.5.9)`
 - **Specification:**
   - Add `ap_board_subscriptions` (board_id, remote_actor_uri, remote_inbox_uri, remote_domain, mode = `read_only | local_discussion | two_way`, max_retained_topics, hourly_rate_limit, status, last_synced_at, last_error) and `topics.is_federated` / `topics.remote_origin_url` metadata.
   - Admin UI in `/admin/settings` (Federation section) to subscribe/unsubscribe a board to explicitly allowlisted remote ActivityPub `Group` actors (sending signed `Follow`/`Undo` activities and honoring `ap_domain_blocks`).

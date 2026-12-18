@@ -1,4 +1,4 @@
-<div class="bw-toolbar" style="margin-bottom: 12px;">
+<nav class="bw-toolbar bw-admin-nav" aria-label="Admin navigation" style="margin-bottom: 12px;">
   <div class="bw-toolbar-group" style="flex-wrap: wrap;">
     <a class="bw-btn{% if admin_tab == 'overview' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin') }}">Overview</a>
     <a class="bw-btn{% if admin_tab == 'features' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/features') }}">Feature Packs</a>
@@ -15,4 +15,4 @@
     <a class="bw-btn{% if admin_tab == 'oidc' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/oidc') }}">OIDC</a>
     <a class="bw-btn{% if admin_tab == 'maintenance' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/maintenance') }}">Maintenance</a>
   </div>
-</div>
+</nav>

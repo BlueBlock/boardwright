@@ -740,7 +740,10 @@ async fn first_party_plugins_embeds_ssrf_and_bookmarks_rbac_and_migrations(pool:
         .expect("res");
     let yt_html = body_text(yt_view).await;
     assert!(yt_html.contains("data-bw-embed=\"youtube\""));
-    assert!(yt_html.contains("youtube-nocookie.com/embed/dQw4w9WgXcQ"));
+    assert!(yt_html.contains("data-bw-yt-id=\"dQw4w9WgXcQ\""));
+    assert!(yt_html.contains("data-bw-embed-host=\"youtube-nocookie.com\""));
+    assert!(yt_html.contains("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+    assert!(!yt_html.contains("<iframe"));
 
     // 3. Alice bookmarks a VIP post, sees it on /plugins/bookmarks & owner profile tab
     let (_vip_t, vip_p) = ForumRepo::create_topic(

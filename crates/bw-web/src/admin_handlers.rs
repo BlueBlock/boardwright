@@ -1959,18 +1959,40 @@ pub async fn admin_create_invite_post(
         AdminGate::Authorized(s, t, u) => (s, t, u),
         AdminGate::Redirect(r) => return Ok(r),
     };
-    let (users, groups, invites) = tokio::try_join!(
-        AdminRepo::list_users_admin(&state.pool, None, 100),
+    let ((users, total_users), groups, invites) = tokio::try_join!(
+        bw_db::v159_admin::AdminControlRepo::list_users_filtered(&state.pool, None, "all", 50, 0),
         AdminRepo::list_groups(&state.pool),
         AdminRepo::list_invite_codes(&state.pool),
+    )?;
+    let total_pages = ((total_users + 49) / 50).max(1);
+    let user_ids: Vec<i64> = users.iter().map(|u| u.id).collect();
+    let (ip_allow_counts, secondary_map) = tokio::try_join!(
+        bw_db::v15::IpAllowlistRepo::count_by_user_ids(&state.pool, &user_ids),
+        bw_db::v159_admin::AdminControlRepo::list_secondary_groups_for_users(
+            &state.pool,
+            &user_ids
+        ),
     )?;
     let users_vm: Vec<serde_json::Value> = users
         .into_iter()
         .map(|u| {
+            let ip_lock_count = ip_allow_counts.get(&u.id).copied().unwrap_or(0);
+            let sec_groups = secondary_map.get(&u.id).cloned().unwrap_or_default();
             serde_json::json!({
-                "id": u.id, "username": u.username, "display_name": u.display_name,
-                "email": u.email, "status": u.status, "primary_group_id": u.primary_group_id,
-                "primary_group_name": u.primary_group_name, "post_count": u.post_count,
+                "id": u.id,
+                "username": u.username,
+                "display_name": u.display_name,
+                "email": u.email,
+                "status": u.status,
+                "primary_group_id": u.primary_group_id,
+                "primary_group_name": u.primary_group_name,
+                "secondary_group_ids": sec_groups,
+                "is_bot": u.is_bot,
+                "totp_enabled": u.totp_enabled,
+                "passkey_count": u.passkey_count,
+                "last_active_label": u.last_active_at.map(|ts| fmt_time(ts).1).unwrap_or_else(|| "Never".to_string()),
+                "allowed_ip_count": ip_lock_count,
+                "post_count": u.post_count,
                 "created_label": fmt_time(u.created_at).1,
             })
         })
@@ -2007,6 +2029,11 @@ pub async fn admin_create_invite_post(
             "viewer_is_staff": true,
             "unread_badge": ctx.unread_badge,
             "search_query": "",
+            "active_filter": "all",
+            "page": 1,
+            "total_pages": total_pages,
+            "total_users": total_users,
+            "notice": Option::<String>::None,
             "created_invite_code": raw_code,
             "users": users_vm,
             "groups": groups_vm,

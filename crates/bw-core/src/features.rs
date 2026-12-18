@@ -179,6 +179,22 @@ pub const FEATURE_CATALOG: &[FeatureDefinition] = &[
         default_enabled: false,
         outbound_network: true,
     },
+    FeatureDefinition {
+        id: "uploads.video_enabled",
+        label: "Inline Video Attachment Uploads",
+        description: "Allows members to upload MP4/WebM/Ogg videos with zero-FFmpeg client-captured posters and chunked byte-range streaming.",
+        category: FeatureCategory::ComposerAndMedia,
+        default_enabled: true,
+        outbound_network: false,
+    },
+    FeatureDefinition {
+        id: "uploads.audio_enabled",
+        label: "Inline Audio Attachment Uploads",
+        description: "Allows members to upload MP3/Ogg/WAV/FLAC/AAC audio clips with inline HTML5 players.",
+        category: FeatureCategory::ComposerAndMedia,
+        default_enabled: true,
+        outbound_network: false,
+    },
     // Community & Social
     FeatureDefinition {
         id: "plugin.reactions.enabled",
@@ -261,6 +277,14 @@ pub const FEATURE_CATALOG: &[FeatureDefinition] = &[
         default_enabled: true,
         outbound_network: false,
     },
+    FeatureDefinition {
+        id: "feature.custom_pages",
+        label: "Custom Markdown Pages (/pages/{slug})",
+        description: "Allows administrators to publish Markdown pages (Rules, FAQ, About, Privacy) with visibility controls and header/footer pinning.",
+        category: FeatureCategory::KnowledgeAndNavigation,
+        default_enabled: true,
+        outbound_network: false,
+    },
     // Security & Privacy
     FeatureDefinition {
         id: "site.private_forum_mode",
@@ -298,7 +322,23 @@ pub const FEATURE_CATALOG: &[FeatureDefinition] = &[
     FeatureDefinition {
         id: "federation.enabled",
         label: "ActivityPub Federation Bridge",
-        description: "Exposes public boards over ActivityPub/WebFinger/NodeInfo (automatically blocked when Private Forum Mode is enabled).",
+        description: "Exposes public boards over ActivityPub/WebFinger/NodeInfo/FEP-1b12/FEP-7888 (automatically blocked when Private Forum Mode is enabled).",
+        category: FeatureCategory::Integrations,
+        default_enabled: false,
+        outbound_network: true,
+    },
+    FeatureDefinition {
+        id: "feature.subscribed_boards",
+        label: "Subscribed Federated Boards (Allowlist-Only)",
+        description: "Allows mapping local boards to explicitly allowlisted remote FEP-1b12 Group actors with retention caps and read-only defaults.",
+        category: FeatureCategory::Integrations,
+        default_enabled: false,
+        outbound_network: true,
+    },
+    FeatureDefinition {
+        id: "feature.oidc_login",
+        label: "Generic OIDC / OAuth2 External Login",
+        description: "Strictly opt-in external OIDC sign-in with PKCE (S256) and encrypted client secrets alongside primary local password & passkey auth.",
         category: FeatureCategory::Integrations,
         default_enabled: false,
         outbound_network: true,

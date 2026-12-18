@@ -85,6 +85,14 @@ async fn load_enabled_feature_set(
     put("feature.threadmarks", settings.feature_threadmarks);
     put("feature.backlinks", settings.feature_backlinks);
     put("feature.saved_searches", settings.feature_saved_searches);
+    put("feature.custom_pages", settings.feature_custom_pages);
+    put("feature.oidc_login", settings.feature_oidc_login);
+    put(
+        "feature.subscribed_boards",
+        settings.feature_subscribed_boards,
+    );
+    put("uploads.video_enabled", settings.upload_video_enabled);
+    put("uploads.audio_enabled", settings.upload_audio_enabled);
     put("feature.ip_allowlist", settings.feature_ip_allowlist);
     put("feature.webhooks", settings.feature_webhooks);
     put("feature.wasm_plugins", settings.feature_wasm_plugins);
@@ -337,6 +345,11 @@ pub async fn admin_features_post(
         "feature.threadmarks",
         "feature.backlinks",
         "feature.saved_searches",
+        "feature.custom_pages",
+        "feature.oidc_login",
+        "feature.subscribed_boards",
+        "uploads.video_enabled",
+        "uploads.audio_enabled",
         "feature.ip_allowlist",
         "feature.webhooks",
         "feature.wasm_plugins",

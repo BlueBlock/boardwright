@@ -2,9 +2,10 @@
 //! - Built-in SEO (`BP-055`): RBAC-safe `/robots.txt`, `/sitemap.xml`, `/sitemap-topics-{page}.xml`
 //! - Custom Markdown Pages & Admin Nav Menu Editor (`BP-056`): `/pages/{slug}`, `/admin/pages`, `/admin/nav/update`
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
-use axum::extract::{Extension, Path, State};
+use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use bw_bbcode::{RenderContext, render_markdown};
@@ -247,6 +248,7 @@ pub async fn custom_page_get(
     Extension(nonce): Extension<CspNonce>,
     Extension(auth): Extension<AuthContext>,
     Path(slug): Path<String>,
+    Query(params): Query<HashMap<String, String>>,
 ) -> Result<Response, WebError> {
     let ctx = load_viewer_context(&state, &auth).await?;
     if !ctx.settings.feature_custom_pages {
@@ -271,7 +273,14 @@ pub async fn custom_page_get(
         _ => {}
     }
 
-    let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+    let theme = resolve_page_theme(
+        &state,
+        &ctx,
+        &auth,
+        params.get("preview_theme").map(String::as_str),
+        params.get("preview_scheme").map(String::as_str),
+        None,
+    );
     let tid = theme.id.clone();
     let is_public_seo =
         state.allow_guest_access.load(Ordering::Relaxed) && page.visibility == "public";

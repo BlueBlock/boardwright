@@ -984,3 +984,18 @@ CREATE TABLE installed_plugins (
 | `0002_wave2_interactive_mod.sql` | **Wave 2 (`v0.5`)** | `user_totp`, `user_totp_recovery_codes`, `sessions`, `pending_2fa_challenges`, `auth_tokens`, `auth_lockouts`, `invite_codes`, `user_feed_tokens`, `user_ignores`, `bans`, `ban_rules`, `board_moderators`, `board_moderator_groups`, `poll_votes`, `topic_reply_bans`, `post_revisions`, `topic_read_state`, `board_read_state`, `board_subscriptions`, `topic_subscriptions`, `pm_*`, `notifications`, `user_drafts`, `reports`, `report_comments`, `warnings`, `audit_log` |
 | `0003_wave3_jobs_webhooks.sql` | **Wave 3 (`v1.0`)** | `jobs`, `webhooks`, `webhook_deliveries`, `_plugin_migrations`, `plg_kv_store`, `installed_plugins` + default seed/index polish |
 | `plugin_migrations/` | **W1–W3** | Isolated plugin-owned tables prefixed with `plg_<plugin_id>_*` (managed via `BoardwrightPlugin::plugin_migrations()` in Spec #7) |
+
+| `0018_v159_admin_control_tower_and_schedules.sql` | **v1.5.9 (Phase 1)** | `registration_qa_challenges`, `scheduled_tasks` (11 seeded recurring DB-backed jobs using `FOR UPDATE SKIP LOCKED`), admin maintenance/upload/QA/retention settings keys (`BP-045`–`BP-050`) |
+| `0019_v159_embeds_v3_and_media_posters.sql` | **v1.5.9 (Phase 2)** | `plg_embeds_cache` thumbnail LRU columns (`thumbnail_byte_size`, `thumbnail_content_type`, `last_accessed_at`) & LRU index (`BP-051`–`BP-054`) |
+| `0020_v159_pages_and_pm_polish.sql` | **v1.5.9 (Phase 3)** | `custom_pages` (`/pages/{slug}` + header/footer pinning), `attachments.pm_message_id` (`joined_at_pm_id` fenced PM attachments), `pm_participants.is_starred`/`is_pinned`, `pm_conversations.is_locked` (`BP-055`–`BP-058`) |
+| `0021_v159_oidc_and_threadiverse.sql` | **v1.5.9 (Phase 4)** | `oidc_providers`, `user_oidc_identities`, `ap_board_subscriptions`, `topics.is_federated`, `topics.remote_origin_url` (`BP-059`–`BP-061`) |
+
+### 8.1 v1.5.9 Additional `settings` Keys
+- `site.maintenance_mode` (`bool`, default `false`) & `site.maintenance_message` (`string`)
+- `uploads.max_mb` (`i32`, `10`), `uploads.max_per_post` (`i32`, `10`), `uploads.allowed_extensions` (`string`), `uploads.avatar_max_kb` (`i32`, `512`), `uploads.video_enabled` (`bool`, `true`), `uploads.audio_enabled` (`bool`, `true`), `uploads.video_max_mb` (`i32`, `50`), `uploads.audio_max_mb` (`i32`, `25`)
+- `registration.blocked_email_domains` (`string`)
+- `embeds.mode` (`string`: `cached_thumbnails` | `text_only` | `offline`), `embeds.thumbnail_budget_mb` (`i64`, `256`), `embeds.allowed_providers` (`string`), `embeds.allow_social_iframes` (`bool`, `false`)
+- `seo.robots_txt` (`string`)
+- `nav.custom_links` (`jsonb[]`), `nav.hidden_items` (`jsonb[]`)
+- `feature.custom_pages` (`bool`, `true`), `feature.oidc_login` (`bool`, `false`), `feature.subscribed_boards` (`bool`, `false`)
+- `retention.audit_log_days`, `retention.notifications_days`, `retention.recycle_bin_days`, `retention.job_history_days` (`i32`)

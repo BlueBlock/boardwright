@@ -485,7 +485,7 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await page.goto("/admin/settings", { waitUntil: "load" });
     await expect(page.locator("select[name='mirror_external_images']")).toBeVisible();
     await page.goto("/admin/maintenance", { waitUntil: "load" });
-    await expect(page.locator("input[name='target']")).toBeVisible();
+    await expect(page.locator("form[action='/admin/maintenance/purge-external-image'] input[name='target']")).toBeVisible();
 
     inv.assertClean();
     await ctx.close();
@@ -677,6 +677,77 @@ test.describe("Boardwright real-browser E2E suite", () => {
     );
     expect(featOverflow, "/admin/features mobile should not overflow horizontally").toBeLessThanOrEqual(8);
     await snap(page, "28-v158-admin-features-mobile.png", "v1.5.8 Admin Feature Packs (Mobile 390x844)", "mobile");
+
+    inv.assertClean();
+    await ctx.close();
+  });
+
+  test("11. v1.5.9 Admin Parity, Control Tower, Custom Pages, Emoji Picker, PM Polish & Embeds v3", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // 1. Admin Navigation Parity & Unified Control Tower (/admin, /admin/maintenance, /admin/pages, /admin/oidc)
+    for (const adminPath of ["/admin", "/admin/settings", "/admin/boards", "/admin/permissions", "/admin/users", "/admin/pages", "/admin/oidc", "/admin/maintenance"]) {
+      await page.goto(adminPath, { waitUntil: "load" });
+      await expect(page.locator(".bw-admin-nav a[href='/admin/maintenance']")).toBeVisible();
+      await expect(page.locator(".bw-admin-nav a[href='/admin/pages']")).toBeVisible();
+      await expect(page.locator(".bw-admin-nav a[href='/admin/oidc']")).toBeVisible();
+    }
+    await page.goto("/admin/maintenance", { waitUntil: "load" });
+    await expect(page.locator("body")).toContainText("Configurable Scheduled Maintenance Jobs");
+    await snap(page, "29-v159-admin-control-tower-desktop.png", "v1.5.9 Admin Control Tower (Desktop)", "desktop");
+
+    // 2. Create a Custom Markdown Page pinned to header + footer and view it
+    await page.goto("/admin/pages", { waitUntil: "load" });
+    const slug = `e2e-rules-${Date.now()}`;
+    await page.fill("form[action='/admin/pages/create'] input[name='slug']", slug);
+    await page.fill("form[action='/admin/pages/create'] input[name='title']", "Community Rules");
+    await page.check("form[action='/admin/pages/create'] input[name='pin_header']");
+    await page.fill("form[action='/admin/pages/create'] textarea[name='body_raw']", "# Be Kind\n\nRespect fellow members.");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("form[action='/admin/pages/create'] button[type='submit']"),
+    ]);
+    await page.goto(`/pages/${slug}`, { waitUntil: "load" });
+    await expect(page.locator("h1").first()).toContainText("Community Rules");
+    await expect(page.locator(".bw-nav-links")).toContainText("Community Rules");
+    await snap(page, "30-v159-custom-page-desktop.png", "v1.5.9 Custom Markdown Page (Desktop)", "desktop");
+
+    // 3. Zero-CDN Searchable Unicode Emoji Picker in composer (Visual & Source)
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    const emojiBtn = page.locator("[data-bw-emoji-toggle]").first();
+    await expect(emojiBtn).toBeVisible();
+    await emojiBtn.click();
+    const emojiPop = page.locator("[data-bw-emoji-popover]").first();
+    await expect(emojiPop).toBeVisible();
+    await emojiPop.locator(".bw-emoji-search").fill("rocket");
+    await expect(emojiPop.locator("[data-bw-emoji-char='🚀']")).toBeVisible();
+    await emojiPop.locator("[data-bw-emoji-char='🚀']").click();
+    await expect(emojiPop).toBeHidden();
+    await snap(page, "31-v159-emoji-picker-composer.png", "v1.5.9 Composer with Unicode Emoji Picker", "desktop");
+
+    // 4. Privacy-First Embeds v3 zero-third-party-request guarantee + Light & Retro-BBS mobile check
+    await page.goto("/robots.txt", { waitUntil: "load" });
+    await expect(page.locator("body")).toContainText("Sitemap:");
+    await page.goto(`/pages/${slug}?preview_theme=default&preview_scheme=light`, { waitUntil: "load" });
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "light");
+    await snap(page, "32-v159-custom-page-light.png", "v1.5.9 Custom Page (Light Scheme)", "desktop");
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`/pages/${slug}?preview_theme=retro-bbs&preview_scheme=amber-crt`, { waitUntil: "load" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme-id", "retro-bbs");
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(overflow, "v1.5.9 retro-bbs mobile should not overflow").toBeLessThanOrEqual(8);
+    await snap(page, "33-v159-retro-bbs-mobile.png", "v1.5.9 Custom Page (Retro-BBS Mobile 390x844)", "mobile");
 
     inv.assertClean();
     await ctx.close();

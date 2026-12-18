@@ -25,7 +25,7 @@
   <form method="post" action="{{ url_for('/admin/oidc/create') }}" style="display: grid; gap: 8px; max-width: 720px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-      <label>Slug (URL identifier)<br><input type="text" name="slug" placeholder="authentik" required pattern="[a-z0-9-]+" style="width: 100%; padding: 6px;"></label>
+      <label>Slug (URL identifier)<br><input type="text" name="slug" placeholder="authentik" required pattern="[a-z0-9\-]+" style="width: 100%; padding: 6px;"></label>
       <label>Display Name<br><input type="text" name="display_name" placeholder="Sign in with Authentik" required style="width: 100%; padding: 6px;"></label>
     </div>
     <label>Issuer URL<br><input type="url" name="issuer_url" required placeholder="https://id.example.com/application/o/forum/" style="width: 100%; padding: 6px;"></label>

@@ -253,8 +253,9 @@ fn renders_member_youtube_video_pdf_and_hide_tags_safely() {
     );
     assert!(
         out.html
-            .contains("href=\"https://www.youtube.com/watch?v=abcDEF123_-\"")
+            .contains("href=\"https://www.youtube.com/watch?v=abcDEF123_-&amp;t=10s\"")
     );
+    assert!(out.html.contains("data-bw-start=\"10\""));
     assert!(out.html.contains("data-bw-embed=\"youtube\""));
     assert!(out.html.contains("href=\"https://example.org/clip.mp4\""));
     assert!(out.html.contains("href=\"https://example.org/doc.pdf\""));

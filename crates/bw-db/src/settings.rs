@@ -181,7 +181,7 @@ impl Default for SiteSettings {
             upload_max_mb: 10,
             upload_max_per_post: 10,
             upload_allowed_extensions:
-                "jpg,jpeg,png,webp,gif,pdf,txt,zip,mp4,webm,mp3,ogg,wav,m4a,flac,aac".to_string(),
+                "jpg,jpeg,png,webp,gif,svg,pdf,txt,zip,mp4,webm,mp3,ogg,wav,m4a,flac,aac".to_string(),
             upload_avatar_max_kb: 2048,
             upload_video_enabled: true,
             upload_audio_enabled: true,
