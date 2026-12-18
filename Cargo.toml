@@ -36,7 +36,7 @@ arc-swap = "1"
 argon2 = "0.5"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["macros", "multipart"] }
-base64 = "0.22"
+base64 = "0.23"
 bcrypt = "0.16"
 bytes = "1"
 chacha20poly1305 = "0.10"
