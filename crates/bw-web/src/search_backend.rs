@@ -46,7 +46,10 @@ pub async fn execute_structured_search(
     if allowed_boards.is_empty() || !parsed.has_any_criteria() {
         return Ok(Vec::new());
     }
-    if cfg.backend.eq_ignore_ascii_case("meilisearch") && !cfg.meilisearch_url.trim().is_empty() {
+    if cfg.backend.eq_ignore_ascii_case("meilisearch")
+        && !cfg.meilisearch_url.trim().is_empty()
+        && parsed.min_rating.is_none()
+    {
         match search_meilisearch(cfg, allowed_boards, parsed, limit, offset).await {
             Ok(hits) => return Ok(hits),
             Err(err) => {

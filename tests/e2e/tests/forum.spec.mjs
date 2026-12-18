@@ -298,4 +298,61 @@ test.describe("Boardwright real-browser E2E suite", () => {
     inv.assertClean();
     await ctx.close();
   });
+
+  test("5. Batch B parity: Topic ratings, Thread Tools declutter, IP Allowlist & opt-in GIF picker", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // Switch back to Midnight so screenshots showcase flagship dark theme
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.fill("input[name='color_scheme']", "midnight");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+
+    // 1. Enable 1-5 star topic ratings on the first board
+    await page.goto("/admin/boards", { waitUntil: "load" });
+    const ratingsForm = page.locator("form[action*='/ratings']").first();
+    await ratingsForm.locator("input[name='enable_topic_ratings']").check();
+    await Promise.all([
+      page.waitForLoadState("load"),
+      ratingsForm.locator("button[type='submit']").click(),
+    ]);
+
+    // 2. Visit a topic in that board -> verify Thread Tools declutter menu & click 5-star rating via AJAX
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a[href*='/boards/']").first().click();
+    await page.waitForLoadState("load");
+    await page.locator("a[href*='/topics/']").first().click();
+    await page.waitForLoadState("load");
+
+    await expect(page.locator(".bw-more-tools > summary")).toContainText("Thread Tools");
+    await expect(page.locator("[data-bw-rating-bar]")).toBeVisible();
+    await page.locator("[data-bw-star='5']").click();
+    await expect(page.locator("[data-bw-rating-summary]")).toContainText("5.0");
+    await expect(page.locator("[data-bw-star-clear]")).toBeVisible();
+    await snap(page, "13-topic-ratings-midnight-desktop.png", "Topic Rating Bar & Thread Tools (Midnight)", "desktop");
+
+    // 3. Verify Account IP Allowlist UI and self-lockout protection in browser
+    await page.goto("/settings/account", { waitUntil: "load" });
+    await expect(page.locator("textarea[name='allowed_login_cidrs']")).toBeVisible();
+    await page.fill("textarea[name='allowed_login_cidrs']", "203.0.113.0/24");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.locator("form:has(input[value='update_ip_allowlist']) button[type='submit']").click(),
+    ]);
+    await expect(page.locator("main")).toContainText("Self-lockout protection");
+    await snap(page, "14-account-ip-allowlist-desktop.png", "Account IP Allowlist Self-Lockout Guard", "desktop");
+
+    // 4. Verify search rating filter dropdown renders cleanly
+    await page.goto("/search?min_rating=4", { waitUntil: "load" });
+    await expect(page.locator("select[name='min_rating']")).toHaveValue("4");
+
+    inv.assertClean();
+    await ctx.close();
+  });
 });

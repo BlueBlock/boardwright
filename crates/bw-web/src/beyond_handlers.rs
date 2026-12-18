@@ -569,6 +569,26 @@ pub async fn passkey_login_finish_post(
         return Err(WebError::Forbidden("Account is not active.".to_string()));
     }
 
+    let allowed_cidrs =
+        bw_db::v15::IpAllowlistRepo::get_allowed_cidrs(&state.pool, user.user_id()).await?;
+    if !bw_core::ip_allowlist::ip_matches_allowlist(client_ip, &allowed_cidrs) {
+        let _ = AuditRepo::record(
+            &state.pool,
+            Some(user.user_id()),
+            &user.display_name,
+            "auth.passkey.ip_blocked",
+            "user",
+            Some(user.id),
+            Some(IpNetwork::from(client_ip)),
+            serde_json::json!({ "client_ip": client_ip.to_string() }),
+        )
+        .await;
+        return Err(WebError::Forbidden(
+            "Sign-in from this IP address is not permitted by your account IP allowlist."
+                .to_string(),
+        ));
+    }
+
     PasskeyRepo::update_sign_count(&state.pool, passkey.id, verified.new_sign_count).await?;
 
     let mut raw_bytes = [0u8; 32];

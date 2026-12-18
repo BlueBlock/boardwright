@@ -333,6 +333,31 @@ pub async fn login_post(
     }
     drop(password);
 
+    // Check per-user login IP allowlist (BP-010) before granting session.
+    let allowed_cidrs =
+        bw_db::v15::IpAllowlistRepo::get_allowed_cidrs(&state.pool, user.user_id()).await?;
+    if !bw_core::ip_allowlist::ip_matches_allowlist(client_ip, &allowed_cidrs) {
+        let _ = bw_db::moderation::AuditRepo::record(
+            &state.pool,
+            Some(user.user_id()),
+            &user.display_name,
+            "auth.login.ip_blocked",
+            "user",
+            Some(user.id),
+            Some(IpNetwork::from(client_ip)),
+            serde_json::json!({ "client_ip": client_ip.to_string() }),
+        )
+        .await;
+        return render_status_blocked(
+            &state,
+            &settings.site_name,
+            nonce.0,
+            "Sign-in from this IP address is not permitted by your account IP allowlist.",
+            next_url,
+            settings.registration_mode != RegistrationMode::Closed,
+        );
+    }
+
     // Check lifecycle status & active full bans ONLY after password verification succeeds
     match user.account_status() {
         AccountStatus::PendingEmail => {

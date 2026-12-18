@@ -46,21 +46,46 @@
       {% endif -%}
     </div>
   </div>
+  {% if topic.enable_topic_ratings -%}
+  <div class="bw-rating-bar" data-bw-rating-bar data-rate-url="{{ url_for('/topics/' ~ topic.id ~ '/rate') }}" data-csrf="{{ csrf_token }}" data-user-rating="{{ topic.user_rating | default(0) }}">
+    <span class="bw-rating-summary" data-bw-rating-summary>
+      {% if topic.rating_count and topic.rating_count > 0 -%}
+        <span class="bw-rating-star-icon" aria-hidden="true">&#9733;</span> <strong>{{ topic.rating_avg_label }}</strong> <span class="bw-rating-count">({{ topic.rating_count }} {% if topic.rating_count == 1 %}rating{% else %}ratings{% endif %})</span>
+      {% else -%}
+        <span class="bw-rating-count">No ratings yet</span>
+      {% endif -%}
+    </span>
+    {% if viewer_authenticated -%}
+    <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/rate') }}" class="bw-rating-stars" aria-label="Rate this topic">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% for star in [1, 2, 3, 4, 5] -%}
+      <button type="submit" name="rating" value="{{ star }}" class="bw-star-btn{% if topic.user_rating and star <= topic.user_rating %} is-active{% endif %}" data-bw-star="{{ star }}" aria-label="Rate {{ star }} out of 5" title="Rate {{ star }} / 5">&#9733;</button>
+      {% endfor -%}
+      <button type="submit" name="rating" value="0" class="bw-btn bw-btn--sm bw-rating-clear" data-bw-star-clear{% if not topic.user_rating or topic.user_rating == 0 %} hidden{% endif %}>Clear</button>
+    </form>
+    {% endif -%}
+  </div>
+  {% endif -%}
   <div class="bw-toolbar bw-thread-nav" style="margin-top: 10px; margin-bottom: 0; flex-wrap: wrap; gap: 6px;">
     <div class="bw-toolbar-group" style="flex-wrap: wrap; gap: 6px;">
       <a class="bw-btn bw-btn--sm{% if not reader_mode and not gallery_mode and not author_filter and not topic_search_q %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}">All Posts</a>
-      {% if threadmarks | length > 0 -%}
-      <a class="bw-btn bw-btn--sm{% if reader_mode %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?reader=1">Reader Mode ({{ threadmarks | length }})</a>
-      {% endif -%}
       {% if topic.author_id -%}
       <a class="bw-btn bw-btn--sm{% if author_filter == topic.author_id %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?author={{ topic.author_id }}">OP Only</a>
       {% endif -%}
-      <a class="bw-btn bw-btn--sm{% if gallery_mode %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?gallery=1">Thread Gallery</a>
     </div>
-    <form method="get" action="{{ topic.base_url }}" style="display: inline-flex; gap: 4px; align-items: center;">
-      <input type="search" name="q" value="{{ topic_search_q }}" placeholder="Search this topic..." style="padding: 4px 8px; font-size: 0.85rem;">
-      <button class="bw-btn bw-btn--sm" type="submit">Find</button>
-    </form>
+    <details class="bw-more-tools"{% if reader_mode or gallery_mode or topic_search_q %} open{% endif %}>
+      <summary class="bw-btn bw-btn--sm">Thread Tools</summary>
+      <div class="bw-more-tools-panel">
+        {% if threadmarks | length > 0 -%}
+        <a class="bw-btn bw-btn--sm{% if reader_mode %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?reader=1">Reader Mode ({{ threadmarks | length }})</a>
+        {% endif -%}
+        <a class="bw-btn bw-btn--sm{% if gallery_mode %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?gallery=1">Thread Gallery</a>
+        <form method="get" action="{{ topic.base_url }}" style="display: inline-flex; gap: 4px; align-items: center;">
+          <input type="search" name="q" value="{{ topic_search_q }}" placeholder="Search this topic..." style="padding: 4px 8px; font-size: 0.85rem;">
+          <button class="bw-btn bw-btn--sm" type="submit">Find</button>
+        </form>
+      </div>
+    </details>
   </div>
 </section>
 
@@ -529,8 +554,11 @@
 <section id="quick-reply" class="bw-panel" style="padding: 16px;">
   <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; flex-wrap: wrap;">
     <h2 style="margin: 0; font-size: 1rem;">Quick Reply</h2>
-    <div style="display: flex; gap: 6px; align-items: center;">
+    <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
       <span data-bw-draft-status style="font-size: 0.8rem; opacity: 0.75;"></span>
+      {% if gif_picker_enabled -%}
+      <button class="bw-btn bw-btn--sm" type="button" data-bw-gif-open data-target-textarea="#bw-quick-reply-body">GIF / Sticker</button>
+      {% endif -%}
       <button class="bw-btn bw-btn--sm" type="button" data-bw-insert-quotes hidden>Insert Quotes (<span data-bw-quote-count>0</span>)</button>
       <a class="bw-btn bw-btn--sm" href="{{ url_for('/topics/' ~ topic.id ~ '/reply') }}">Full Composer</a>
     </div>
@@ -547,7 +575,7 @@
       </select>
     </label>
     {% endif -%}
-    <textarea name="body_raw" rows="6" required placeholder="Write your reply... (Paste or drop images to upload — EXIF/GPS metadata is stripped automatically)">{{ quick_reply_draft }}</textarea>
+    <textarea id="bw-quick-reply-body" name="body_raw" rows="6" required placeholder="Write your reply... (Paste or drop images to upload — EXIF/GPS metadata is stripped automatically)">{{ quick_reply_draft }}</textarea>
     <div style="display: flex; gap: 8px; align-items: center;">
       <button class="bw-btn bw-btn--primary" type="submit">Post Reply</button>
       <span data-bw-upload-status style="font-size: 0.85rem; opacity: 0.8;"></span>
@@ -570,4 +598,5 @@
     </div>
   </div>
 </div>
+{% include "partials/gif_dialog.html" %}
 {% endblock %}

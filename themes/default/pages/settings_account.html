@@ -80,6 +80,21 @@
   </div>
 
   <div>
+    <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Login IP Allowlist (Optional)</h2>
+    <p style="margin: 0 0 8px 0;">Restrict password and passkey sign-ins for your account to specific IP addresses or CIDR ranges (one per line or comma-separated). Leave blank to allow logins from any IP.</p>
+    <p style="margin: 0 0 8px 0; font-size: 0.88rem;">Your current detected IP: <code>{{ current_client_ip }}</code></p>
+    <form method="post" action="{{ url_for('/settings/account') }}" style="display: grid; gap: 8px; max-width: 480px;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="action" value="update_ip_allowlist">
+      <label>
+        <span>Allowed IPs / CIDRs (e.g. <code>{{ current_client_ip }}</code> or <code>198.51.100.0/24</code>)</span>
+        <textarea name="allowed_login_cidrs" rows="4" placeholder="Leave empty to disable IP restriction" style="width: 100%; padding: 8px; margin-top: 4px; font-family: monospace;">{{ allowed_login_cidrs_text }}</textarea>
+      </label>
+      <div><button class="bw-btn bw-btn--primary" type="submit">Save IP Allowlist</button></div>
+    </form>
+  </div>
+
+  <div>
     <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Private RSS / Atom Feed Token</h2>
     {% if new_feed_token -%}
       <p>Your new feed token: <code>{{ new_feed_token }}</code> (use <code>?token={{ new_feed_token }}</code> on <code>/feed</code>)</p>

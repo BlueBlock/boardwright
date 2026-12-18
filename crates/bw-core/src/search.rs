@@ -9,6 +9,7 @@
 //! - `in:title`
 //! - `before:YYYY-MM-DD`
 //! - `after:YYYY-MM-DD`
+//! - `rating:>=N` / `min-rating:N` (`1`..=`5`)
 
 use chrono::{DateTime, NaiveDate, TimeZone as _, Utc};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,7 @@ pub struct ParsedSearchQuery {
     pub in_title_only: bool,
     pub after: Option<DateTime<Utc>>,
     pub before: Option<DateTime<Utc>>,
+    pub min_rating: Option<u8>,
 }
 
 impl ParsedSearchQuery {
@@ -37,6 +39,7 @@ impl ParsedSearchQuery {
             || self.has_attachment
             || self.after.is_some()
             || self.before.is_some()
+            || self.min_rating.is_some()
     }
 }
 
@@ -107,6 +110,15 @@ pub fn parse_search_query(raw: &str) -> ParsedSearchQuery {
                         continue;
                     }
                 }
+                "rating" | "min-rating" | "min_rating" => {
+                    let num_str = v.trim_start_matches(">=").trim_start_matches('>');
+                    if let Ok(n) = num_str.parse::<u8>()
+                        && (1..=5).contains(&n)
+                    {
+                        out.min_rating = Some(n);
+                        continue;
+                    }
+                }
                 _ => {}
             }
         }
@@ -146,7 +158,7 @@ mod tests {
     #[test]
     fn parses_operators_and_preserves_quoted_phrases() {
         let q = parse_search_query(
-            r#"author:@Alice board:homelab tag:#rust is:solved has:attachment in:title after:2025-01-01 before:2026-12-31 "nvme raid" tuning"#,
+            r#"author:@Alice board:homelab tag:#rust is:solved has:attachment in:title after:2025-01-01 before:2026-12-31 rating:>=4 "nvme raid" tuning"#,
         );
         assert_eq!(q.author.as_deref(), Some("alice"));
         assert_eq!(q.board_slug.as_deref(), Some("homelab"));
@@ -156,6 +168,7 @@ mod tests {
         assert!(q.in_title_only);
         assert!(q.after.is_some());
         assert!(q.before.is_some());
+        assert_eq!(q.min_rating, Some(4));
         assert_eq!(q.text_terms, r#""nvme raid" tuning"#);
     }
 }

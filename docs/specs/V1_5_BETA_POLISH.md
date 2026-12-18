@@ -66,11 +66,11 @@
 
 ---
 
-## Approved — Batch A (`v1.5.2` — Visual Polish, Profile Posts, Inline Media & Rich Embeds)
+## Shipped (`v1.5.2` — Visual Polish, Profile Posts, Inline Media, Rich Embeds & Wave 10 Activity/Presence)
 
 ### `BP-006` — Flagship Tasteful Colorful Dark Mode (`midnight`), `graphite` Scheme & Zero-Noise Nav Badges
 - **Type:** UX / Theme (`P2`)
-- **Status:** `Approved (v1.5.2)`
+- **Status:** `Shipped (v1.5.2)`
 - **Problem:** The default `dark` scheme is monochrome gray, and navigation badges (`PMs`, `Alerts`, `Unread`) display colored `0` circles even when the user has zero unread items.
 - **Specification:**
   - Add `midnight` (deep ink-navy canvas, layered slate-indigo surfaces, royal-indigo → deep-teal gradient header, crisp sky-cobalt links, warm amber-gold unread/sticky cues, emerald online/solved status, soft violet staff badges, warm-white body copy) and `graphite` (low-glare neutral charcoal) to `themes/default/theme.toml` (`color_schemes = ["midnight", "auto", "light", "dark", "graphite"]`, `default_color_scheme = "midnight"`).
@@ -84,7 +84,7 @@
 
 ### `BP-005` — Render Full Post Bodies on Member Profile → **Posts** Tab
 - **Type:** Feature / Classic Parity (`P2`)
-- **Status:** `Approved (v1.5.2)`
+- **Status:** `Shipped (v1.5.2)`
 - **Problem:** `/users/{id}-{slug}?tab=posts` currently renders only a one-line link list (`Topic Title in Board · Date`), preventing members from skimming another member's recent posts directly.
 - **Specification:**
   - Use `body_html_cache` (already sanitized via `ammonia`) from `UserRepo::list_user_posts`, add `UserRepo::count_user_posts` for numbered pagination (`15` posts/page), and keep strict RBAC filtering (`allowed_board_ids`) and soft-delete/approval checks.
@@ -96,7 +96,7 @@
 
 ### `BP-007` — Inline Attachment Thumbnails, Lightbox & `<audio>`/`<video>` Playback Under Posts
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.2)`
+- **Status:** `Shipped (v1.5.2)`
 - **Problem:** Under posts in `topic_view.html`, all attachments render as plain download buttons rather than inline photo thumbnails with lightbox zoom or native audio/video players.
 - **Specification:**
   - Populate `is_image`, `is_audio`, `is_video`, `mime_type`, `thumbnail_url`, and `can_view_inline` (`attachment.view_inline`) in the topic view attachment model.
@@ -109,7 +109,7 @@
 
 ### `BP-008` — Rich Media & X/Twitter Post Embeds (`bw-embeds` v2) & Historical Backfill
 - **Type:** Feature / Plugin (`P2`)
-- **Status:** `Approved (v1.5.2)`
+- **Status:** `Shipped (v1.5.2)`
 - **Problem:** `bw-embeds` currently emits basic text links for YouTube and plain OpenGraph text cards, lacks X/Twitter fallback card caching, and does not backfill imported historical posts.
 - **Specification:**
   - **YouTube:** Privacy-enhanced click-to-load card (`youtube-nocookie.com`) that loads an inline `<iframe>` only upon explicit user click (zero third-party requests on initial page render).
@@ -122,34 +122,34 @@
 
 ---
 
-## Approved — Batch B (`v1.5.3` — Classic Community Parity Mods)
+## Shipped (`v1.5.3` — Classic Community Parity Mods)
 
 ### `BP-009` — Per-Board 1–5 Star Topic Rating Bar & Search Filter
 - **Type:** Feature / Classic Parity (`P2`)
-- **Status:** `Approved (v1.5.3)`
+- **Status:** `Shipped (v1.5.3)`
 - **Specification:**
   - Migration adding `boards.enable_topic_ratings`, `topic_ratings (topic_id, user_id, rating 1..5)`, and denormalized `topics.rating_avg` / `topics.rating_count`.
   - Interactive CSRF-protected `POST /topics/{id}/rate` control on enabled boards, compact star badge on board topic rows, and `rating:>=N` / `min-rating:N` structured Search operator (`bw-core::search` + PG FTS + `/search` UI).
 
 ### `BP-010` — Per-User Login IP Allowlist
 - **Type:** Security / Classic Parity (`P2`)
-- **Status:** `Approved (v1.5.3)`
+- **Status:** `Shipped (v1.5.3)`
 - **Specification:**
-  - Migration adding per-user allowed login IP/CIDR entries (`user_allowed_ips` or `users.allowed_login_cidrs`), editable in `/settings/account` with current-IP display and self-lockout guard.
+  - Migration adding per-user allowed login IP/CIDR entries (`users.allowed_login_cidrs`), editable in `/settings/account` with current-IP display and self-lockout guard.
   - Enforced on password and passkey login against trusted client IP (`client_ip.rs`), audit-logged on rejection, with admin emergency clear in `/admin/users`.
 
 ### `BP-011` — Privacy-First Opt-In Composer GIF & Sticker Picker
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.3)`
+- **Status:** `Shipped (v1.5.3)`
 - **Specification:**
-  - Self-hosted GIF/sticker packs managed under `/admin/smileys` (served from `/assets/gifs/{filename}`, zero external calls) plus strictly opt-in admin-configured external search provider (`composer.gif_provider = none|giphy|tenor`, disabled by default) proxied server-side via rate-limited authenticated `GET /api/gifs/search` so member IPs never contact third-party trackers.
+  - Self-hosted GIF/sticker packs managed under `/admin/fields` (served from `/assets/gifs/{filename}`, zero external calls) plus strictly opt-in admin-configured external search provider (`composer.gif_provider = none|giphy|tenor`, disabled by default) proxied server-side via authenticated `GET /api/gifs/search` so member IPs never contact third-party trackers.
   - Picker button stays hidden when both local packs are empty and external provider is `none`.
 
 ### `BP-006b` — Classic Familiarity & Secondary Toolbar Decluttering
 - **Type:** UX / Theme (`P2`)
-- **Status:** `Approved (v1.5.3)`
+- **Status:** `Shipped (v1.5.3)`
 - **Specification:**
-  - Group secondary thread tools (Reader Mode, Threadmarks, Gallery, Slow Mode) into a compact **More Tools** disclosure menu on narrow viewports while keeping Reply, Quote, Unread, and Pagination prominent.
+  - Group secondary thread tools (Reader Mode, Thread Gallery, in-thread search) into a compact **Thread Tools** disclosure menu while keeping All Posts, OP Only, Reply, and Pagination prominent.
 
 ---
 

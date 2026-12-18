@@ -2,6 +2,14 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.3] - 2026-12-18
+
+### Added / Improved
+- **Per-Board 1–5 Star Topic Rating Bar & Search Filter (`BP-009`):** Added migration `0013_topic_ratings_ip_allowlist_and_gifs.sql` (`boards.enable_topic_ratings`, `topic_ratings`, `topics.rating_avg` / `rating_count`), per-board admin enable toggle in `/admin/boards`, interactive CSRF-protected 1–5 star topic rating bar (`POST /topics/{id}/rate` with progressive AJAX + plain HTTP fallback and clear button), compact star badges on board topic rows, and structured Search filtering via `rating:>=N` / `min-rating:N` and the `/search` minimum-rating selector.
+- **Per-User Login IP Allowlist (`BP-010`):** Added optional per-user allowed login IPv4/IPv6 CIDR restrictions (`users.allowed_login_cidrs`) in `/settings/account` with current detected IP display and self-lockout protection, enforced on both password and WebAuthn passkey logins against trusted client IP (`audit_log` recorded on denial), with an admin emergency **Clear IP Lock** control in `/admin/users`.
+- **Privacy-First Opt-In Composer GIF & Sticker Picker (`BP-011`):** Added self-hosted GIF/WebP/PNG sticker & `.zip` pack uploads under `/admin/fields` served locally via `/assets/gifs/{filename}` (`X-Content-Type-Options: nosniff`, EXIF/metadata stripped, zero third-party requests), plus a strictly opt-in server-proxied external provider option (`composer.gif_provider = none|giphy|tenor`, disabled by default) under `/admin/settings` and authenticated `GET /api/gifs/search`. The composer `GIF / Sticker` button stays hidden unless at least one local sticker or external provider is configured.
+- **Secondary Thread Toolbar Decluttering (`BP-006b`):** Grouped secondary thread utilities (`Reader Mode`, `Thread Gallery`, in-thread search) into a compact **Thread Tools** disclosure menu on `topic_view.html` (auto-expanded when any secondary mode is active) while keeping primary reading and reply controls clean and uncluttered.
+
 ## [1.5.2] - 2026-12-17
 
 ### Added / Improved

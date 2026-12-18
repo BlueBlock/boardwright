@@ -318,6 +318,7 @@ impl AdvancedSearchRepo {
                )
                AND ($11::timestamptz IS NULL OR p.created_at >= $11)
                AND ($12::timestamptz IS NULL OR p.created_at <= $12)
+               AND ($15::smallint IS NULL OR (t.rating_count > 0 AND t.rating_avg >= $15::real))
              ORDER BY rank DESC, p.created_at DESC, p.id DESC
              LIMIT $13 OFFSET $14",
         )
@@ -335,6 +336,7 @@ impl AdvancedSearchRepo {
         .bind(q.before)
         .bind(limit)
         .bind(offset)
+        .bind(q.min_rating.map(i16::from))
         .fetch_all(pool)
         .await?;
         Ok(rows)

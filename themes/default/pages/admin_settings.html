@@ -71,6 +71,23 @@
       <label><input type="checkbox" name="activity_show_registers" value="1"{% if settings.activity_show_registers %} checked{% endif %}> Display new-member registration counts in Activity Statistics &amp; CSV exports</label>
     </fieldset>
     <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">Composer GIF &amp; Sticker Picker (Opt-In)</legend>
+      <input type="hidden" name="gif_settings_present" value="1">
+      <label>
+        External GIF Search Provider (server-proxied; disabled by default)
+        <select name="gif_provider" style="padding: 6px;">
+          <option value="none"{% if not gif_picker or gif_picker.provider == 'none' %} selected{% endif %}>None (Self-hosted GIF/Sticker packs only)</option>
+          <option value="giphy"{% if gif_picker and gif_picker.provider == 'giphy' %} selected{% endif %}>Giphy API (server-proxied)</option>
+          <option value="tenor"{% if gif_picker and gif_picker.provider == 'tenor' %} selected{% endif %}>Tenor API v2 (server-proxied)</option>
+        </select>
+      </label>
+      <label>
+        External Provider API Key{% if gif_picker and gif_picker.has_api_key %} <small>(configured &mdash; leave blank to keep existing key)</small>{% endif %}
+        <input type="password" name="gif_api_key" autocomplete="off" placeholder="{% if gif_picker and gif_picker.has_api_key %}••••••••{% else %}Optional API key{% endif %}" style="width: 100%; padding: 6px;">
+      </label>
+      <small style="opacity: 0.8;">To offer zero-external-call GIFs/stickers, upload self-hosted packs under <a href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>. The composer GIF button stays hidden unless at least one local pack or external provider is configured.</small>
+    </fieldset>
+    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
       <legend style="font-weight: 600;">ActivityPub Federation Bridge (Opt-In)</legend>
       <input type="hidden" name="federation_settings_present" value="1">
       <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub federation for guest-readable public boards (automatically blocked in Private Forum Mode)</label>

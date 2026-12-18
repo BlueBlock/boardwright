@@ -139,6 +139,7 @@ pub struct BoardViewQuery {
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
     pub q: Option<String>,
+    pub min_rating: Option<String>,
     pub page: Option<String>,
 }
 
@@ -531,6 +532,8 @@ struct TopicRowVm {
     prefix_url: Option<String>,
     reply_count: i32,
     view_count: i64,
+    rating_avg_label: String,
+    rating_count: i32,
     created_iso: String,
     created_label: String,
     last_post_iso: String,
@@ -689,11 +692,13 @@ pub async fn board_view_get(
         })
         .collect();
 
-    let (enable_solutions, solved_set) = {
+    let (enable_solutions, solved_set, enable_topic_ratings, rating_map) = {
         let tids_i64: Vec<i64> = topics.iter().map(|t| t.id).collect();
         tokio::try_join!(
             SolutionRepo::board_solutions_enabled(&state.pool, board_id),
             SolutionRepo::solved_topic_ids(&state.pool, &tids_i64),
+            bw_db::v15::TopicRatingRepo::is_enabled_for_board(&state.pool, board_id),
+            bw_db::v15::TopicRatingRepo::load_topic_summaries(&state.pool, &tids_i64),
         )?
     };
 
@@ -725,6 +730,7 @@ pub async fn board_view_get(
                     Some(format!("{board_base_url}?prefix={pid}")),
                 )
             });
+        let r_sum = rating_map.get(&t.id).copied().unwrap_or_default();
         topic_vms.push(TopicRowVm {
             id: t.id,
             title: t.title.clone(),
@@ -740,6 +746,8 @@ pub async fn board_view_get(
             prefix_url,
             reply_count: t.reply_count,
             view_count: t.view_count,
+            rating_avg_label: format!("{:.1}", r_sum.avg),
+            rating_count: r_sum.count,
             created_iso,
             created_label,
             last_post_iso,
@@ -781,6 +789,7 @@ pub async fn board_view_get(
                 "description": board.description,
                 "max_last_post_id": max_last_post_id,
                 "enable_solutions": enable_solutions,
+                "enable_topic_ratings": enable_topic_ratings,
             },
             "board_base_url": board_base_url,
             "prefixes": prefixes_vm,
@@ -1128,6 +1137,26 @@ pub async fn topic_view_get(
             }
         },
     )?;
+
+    let topic_id_slice = [topic.id];
+    let (enable_topic_ratings, topic_rating_map, user_topic_rating) = tokio::try_join!(
+        bw_db::v15::TopicRatingRepo::is_enabled_for_board(&state.pool, board_id),
+        bw_db::v15::TopicRatingRepo::load_topic_summaries(&state.pool, &topic_id_slice),
+        async {
+            if let Some(ref sess) = auth.session {
+                bw_db::v15::TopicRatingRepo::get_user_rating(
+                    &state.pool,
+                    topic_id,
+                    sess.user.user_id(),
+                )
+                .await
+            } else {
+                Ok(None)
+            }
+        },
+    )?;
+    let topic_rating = topic_rating_map.get(&topic.id).copied().unwrap_or_default();
+    let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
 
     let is_topic_op = auth
         .session
@@ -1488,6 +1517,38 @@ pub async fn topic_view_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
 
+    let topic_vm = serde_json::json!({
+        "id": topic.id,
+        "title": topic.title,
+        "base_url": topic_base_url,
+        "author_id": topic.author_id,
+        "prefix_name": topic_prefix_name,
+        "author_name": topic.author_name_snapshot,
+        "is_sticky": topic.is_sticky,
+        "is_locked": topic.is_locked,
+        "is_deleted": topic.deleted_at.is_some(),
+        "is_approved": topic.is_approved,
+        "view_count": topic.view_count,
+        "slow_mode_seconds": slow_mode_seconds,
+        "enable_solutions": enable_solutions,
+        "solution_post_id": solution_post_id,
+        "enable_topic_ratings": enable_topic_ratings,
+        "rating_avg_label": format!("{:.1}", topic_rating.avg),
+        "rating_count": topic_rating.count,
+        "user_rating": user_topic_rating.unwrap_or(0),
+    });
+    let mod_tools_vm = serde_json::json!({
+        "show": show_mod_tools,
+        "can_lock": can_mod_lock,
+        "can_sticky": can_mod_sticky,
+        "can_move": can_mod_move,
+        "can_split_merge": can_mod_split_merge,
+        "can_delete": can_mod_delete,
+        "can_reply_ban": can_mod_reply_ban,
+        "move_boards": move_boards_vm,
+        "reply_bans": reply_bans_vm,
+    });
+
     let html = state.themes.load().render(
         &tid,
         "pages/topic_view.html",
@@ -1510,22 +1571,8 @@ pub async fn topic_view_get(
             "board_url": state.urls.url_for(&resource_path("boards", board.id, &board.slug)),
             "watch_url": state.urls.url_for(&format!("/topics/{}/watch", topic.id)),
             "watch_mode": watch_mode_str,
-            "topic": {
-                "id": topic.id,
-                "title": topic.title,
-                "base_url": topic_base_url,
-                "author_id": topic.author_id,
-                "prefix_name": topic_prefix_name,
-                "author_name": topic.author_name_snapshot,
-                "is_sticky": topic.is_sticky,
-                "is_locked": topic.is_locked,
-                "is_deleted": topic.deleted_at.is_some(),
-                "is_approved": topic.is_approved,
-                "view_count": topic.view_count,
-                "slow_mode_seconds": slow_mode_seconds,
-                "enable_solutions": enable_solutions,
-                "solution_post_id": solution_post_id,
-            },
+            "topic": topic_vm,
+            "gif_picker_enabled": gif_picker_enabled,
             "threadmarks": threadmarks_vm,
             "topic_tags": topic_tags_vm,
             "topic_tags_csv": topic_tags_csv,
@@ -1541,17 +1588,7 @@ pub async fn topic_view_get(
             "reactions_enabled": reactions_enabled,
             "staff_notes": topic_staff_notes_vm,
             "quick_reply_draft": reply_draft.map(|d| d.body_raw).unwrap_or_default(),
-            "mod_tools": {
-                "show": show_mod_tools,
-                "can_lock": can_mod_lock,
-                "can_sticky": can_mod_sticky,
-                "can_move": can_mod_move,
-                "can_split_merge": can_mod_split_merge,
-                "can_delete": can_mod_delete,
-                "can_reply_ban": can_mod_reply_ban,
-                "move_boards": move_boards_vm,
-                "reply_bans": reply_bans_vm,
-            },
+            "mod_tools": mod_tools_vm,
             "poll": poll_vm,
             "posts": post_vms,
             "pagination": pagination,
@@ -1705,7 +1742,15 @@ pub async fn search_get(
     }
 
     let raw_query = q.q.as_deref().map(str::trim).unwrap_or("");
-    let parsed_query = parse_search_query(raw_query);
+    let mut parsed_query = parse_search_query(raw_query);
+    let min_rating_param = q
+        .min_rating
+        .as_deref()
+        .and_then(|s| s.trim().parse::<u8>().ok())
+        .filter(|n| (1..=5).contains(n));
+    if parsed_query.min_rating.is_none() {
+        parsed_query.min_rating = min_rating_param;
+    }
     let page = parse_page_num(q.page.as_deref());
     let limit = 25i64;
     let offset = (page - 1) * limit;
@@ -1776,6 +1821,7 @@ pub async fn search_get(
             "viewer_is_admin": auth.session.as_ref().is_some_and(|s| s.identity.is_admin),
             "unread_badge": ctx.unread_badge,
             "query": raw_query,
+            "min_rating": parsed_query.min_rating.unwrap_or(0),
             "hits": hits_vm,
             "saved_searches": saved_vm,
         }),

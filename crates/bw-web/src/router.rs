@@ -96,6 +96,10 @@ use crate::v14_handlers::{
     admin_announcements_get, admin_board_template_post, search_save_post, search_saved_delete_post,
     topic_auto_lock_post,
 };
+use crate::v15_handlers::{
+    admin_board_ratings_post, admin_gif_delete_post, admin_gif_upload_post,
+    admin_user_clear_ip_allowlist_post, gif_asset_get, gif_search_api_get, topic_rate_post,
+};
 use crate::wave2_handlers::{
     account_export_download_get, account_export_request_post, admin_reaction_upsert_post,
     admin_smiley_pack_upload_post, command_palette_api_get, mod_staff_note_create_post,
@@ -147,6 +151,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/unread", get(unread_get))
         .route("/unread/replies", get(unread_replies_get))
         .route("/mark-read", post(mark_read_post))
+        .route("/topics/{id}/rate", post(topic_rate_post))
+        .route("/assets/gifs/{filename}", get(gif_asset_get))
+        .route("/api/gifs/search", get(gif_search_api_get))
         .route("/recent", get(recent_get))
         .route("/search", get(search_get))
         .route("/search/save", post(search_save_post))
@@ -173,6 +180,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/admin/boards/{board_id}/solutions",
             post(admin_board_solutions_post),
+        )
+        .route(
+            "/admin/boards/{board_id}/ratings",
+            post(admin_board_ratings_post),
         )
         .route(
             "/admin/boards/{board_id}/template",
@@ -322,6 +333,10 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/users/{id}/reset-2fa",
             post(admin_reset_user_2fa_post),
         )
+        .route(
+            "/admin/users/{id}/clear-ip-allowlist",
+            post(admin_user_clear_ip_allowlist_post),
+        )
         .route("/admin/invites", post(admin_create_invite_post))
         .route("/admin/invites/{id}/revoke", post(admin_revoke_invite_post))
         .route("/admin/fields", get(admin_fields_get))
@@ -335,6 +350,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin/smileys", post(admin_create_smiley_post))
         .route("/admin/smileys/pack", post(admin_smiley_pack_upload_post))
         .route("/admin/smileys/{id}/delete", post(admin_delete_smiley_post))
+        .route("/admin/gifs/upload", post(admin_gif_upload_post))
+        .route("/admin/gifs/{id}/delete", post(admin_gif_delete_post))
         .route("/admin/reactions", post(admin_reaction_upsert_post))
         .route("/admin/themes", get(admin_themes_get))
         .route("/admin/themes/settings", post(admin_themes_settings_post))

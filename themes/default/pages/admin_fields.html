@@ -93,4 +93,33 @@
   </div>
   {% endfor -%}
 </section>
+
+<section class="bw-panel" style="padding: 16px; margin-top: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Self-Hosted GIF &amp; Sticker Library</h2>
+  <p style="margin-top: 0; font-size: 0.86rem; opacity: 0.82;">Upload individual GIF/WebP/PNG stickers or a <code>.zip</code> pack. Served locally from your forum&rsquo;s own storage with zero third-party requests.</p>
+  <form method="post" action="{{ url_for('/admin/gifs/upload') }}" enctype="multipart/form-data" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; padding: 8px; background: var(--bw-bg-subtle); border-radius: 4px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="title" placeholder="Title (optional for .zip)" style="padding: 6px; width: 170px;">
+    <input type="text" name="tags" placeholder="Tags (e.g. thumbsup, cheer)" style="padding: 6px; width: 190px;">
+    <input type="file" name="file" accept=".gif,.webp,.png,.zip" required>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Upload GIF / Pack</button>
+  </form>
+  {% if local_gifs and local_gifs | length > 0 -%}
+  <div style="display: flex; flex-wrap: wrap; gap: 10px;">
+    {% for g in local_gifs -%}
+    <div style="border: 1px solid var(--bw-border-subtle); border-radius: 6px; padding: 8px; display: grid; gap: 6px; width: 150px; background: var(--bw-bg-subtle);">
+      <img src="{{ g.url }}" alt="{{ g.title }}" style="width: 100%; height: 90px; object-fit: contain; border-radius: 4px;">
+      <div style="font-size: 0.82rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ g.title }}</div>
+      {% if g.tags %}<div style="font-size: 0.74rem; opacity: 0.75;">{{ g.tags }}</div>{% endif %}
+      <form method="post" action="{{ url_for('/admin/gifs/' ~ g.id ~ '/delete') }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit" style="width: 100%;">Delete</button>
+      </form>
+    </div>
+    {% endfor -%}
+  </div>
+  {% else -%}
+  <p style="margin: 0; font-size: 0.85rem; opacity: 0.75;">No self-hosted GIFs or stickers uploaded yet.</p>
+  {% endif -%}
+</section>
 {% endblock %}

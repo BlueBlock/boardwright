@@ -61,6 +61,11 @@
       <label><input type="checkbox" name="enable_solutions" value="1"{% if b.enable_solutions %} checked{% endif %}> Enable Q&amp;A Accepted Solutions</label>
       <button class="bw-btn bw-btn--sm" type="submit">Save Q&amp;A Mode</button>
     </form>
+    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/ratings') }}" style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label><input type="checkbox" name="enable_topic_ratings" value="1"{% if b.enable_topic_ratings %} checked{% endif %}> Enable 1&ndash;5 Star Topic Ratings</label>
+      <button class="bw-btn bw-btn--sm" type="submit">Save Ratings</button>
+    </form>
     <details style="margin-top: 6px;">
       <summary style="cursor: pointer; font-size: 0.84rem;">Starter Topic Template{% if b.topic_template %} (Configured){% endif %}</summary>
       <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/template') }}" style="margin-top: 6px; display: grid; gap: 6px; max-width: 600px;">

@@ -4,6 +4,7 @@
 pub mod blob;
 pub mod crypto;
 pub mod diff;
+pub mod ip_allowlist;
 pub mod media;
 pub mod password;
 pub mod plugin;

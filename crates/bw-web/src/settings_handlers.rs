@@ -20,6 +20,7 @@ use sha2::{Digest as _, Sha256};
 use zeroize::Zeroizing;
 
 use crate::auth_middleware::{AuthContext, verify_csrf};
+use crate::client_ip::ResolvedClientIp;
 use crate::error::WebError;
 use crate::forum_handlers::{SiteChrome, fmt_time, load_viewer_context, resolve_page_theme};
 use crate::security_headers::CspNonce;
@@ -41,6 +42,7 @@ pub struct AccountSettingsForm {
     pub current_password: Option<String>,
     pub new_password: Option<String>,
     pub email: Option<String>,
+    pub allowed_login_cidrs: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,17 +75,19 @@ pub async fn settings_account_get(
     State(state): State<AppState>,
     Extension(nonce): Extension<CspNonce>,
     Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
 ) -> Result<Response, WebError> {
     let Some(ref sess) = auth.session else {
         return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
     };
-    render_settings_account(&state, &nonce, sess, None, None, None).await
+    render_settings_account(&state, &nonce, sess, client_ip, None, None, None).await
 }
 
 async fn render_settings_account(
     state: &AppState,
     nonce: &CspNonce,
     sess: &crate::auth_middleware::AuthenticatedSession,
+    client_ip: std::net::IpAddr,
     notice: Option<String>,
     error: Option<String>,
     new_feed_token: Option<String>,
@@ -134,6 +138,8 @@ async fn render_settings_account(
             .fetch_optional(&state.pool)
             .await
             .map_err(bw_db::error::DbError::from)?;
+    let allowed_login_cidrs =
+        bw_db::v15::IpAllowlistRepo::get_allowed_cidrs(&state.pool, sess.user.user_id()).await?;
 
     let theme = resolve_page_theme(state, &ctx, &auth_ctx, None, None, None);
     let tid = theme.id.clone();
@@ -149,12 +155,16 @@ async fn render_settings_account(
             "viewer_authenticated": true,
             "viewer_is_admin": sess.identity.is_admin,
             "unread_badge": ctx.unread_badge,
+            "unread_pms_badge": ctx.unread_pms_badge,
+            "unread_notifs_badge": ctx.unread_notifs_badge,
             "email": sess.user.email,
             "totp_enabled": totp.is_some_and(|t| t.enabled),
             "passkeys": passkeys_vm,
             "data_exports": data_exports_vm,
             "has_feed_token": has_feed_token.is_some(),
             "new_feed_token": new_feed_token,
+            "current_client_ip": client_ip.to_string(),
+            "allowed_login_cidrs_text": allowed_login_cidrs.join("\n"),
             "notice": notice,
             "error": error,
         }),
@@ -166,6 +176,7 @@ pub async fn settings_account_post(
     State(state): State<AppState>,
     Extension(nonce): Extension<CspNonce>,
     Extension(auth): Extension<AuthContext>,
+    ResolvedClientIp(client_ip): ResolvedClientIp,
     headers: HeaderMap,
     axum::Form(form): axum::Form<AccountSettingsForm>,
 ) -> Result<Response, WebError> {
@@ -184,6 +195,7 @@ pub async fn settings_account_post(
                     &state,
                     &nonce,
                     sess,
+                    client_ip,
                     None,
                     Some("Enter a valid email address.".to_string()),
                     None,
@@ -197,6 +209,7 @@ pub async fn settings_account_post(
                 &state,
                 &nonce,
                 &updated_sess,
+                client_ip,
                 Some("Email updated.".to_string()),
                 None,
                 None,
@@ -211,6 +224,7 @@ pub async fn settings_account_post(
                     &state,
                     &nonce,
                     sess,
+                    client_ip,
                     None,
                     Some("New password must be at least 10 characters.".to_string()),
                     None,
@@ -236,6 +250,7 @@ pub async fn settings_account_post(
                     &state,
                     &nonce,
                     sess,
+                    client_ip,
                     None,
                     Some("Current password is incorrect.".to_string()),
                     None,
@@ -256,6 +271,7 @@ pub async fn settings_account_post(
                 &state,
                 &nonce,
                 sess,
+                client_ip,
                 Some("Password updated and all other sessions revoked.".to_string()),
                 None,
                 None,
@@ -284,6 +300,7 @@ pub async fn settings_account_post(
                 &state,
                 &nonce,
                 sess,
+                client_ip,
                 Some("Private feed token rotated. Save the token below now.".to_string()),
                 None,
                 Some(raw_token),
@@ -300,11 +317,58 @@ pub async fn settings_account_post(
                 &state,
                 &nonce,
                 sess,
+                client_ip,
                 Some("Private feed token revoked.".to_string()),
                 None,
                 None,
             )
             .await
+        }
+        "update_ip_allowlist" => {
+            let raw = form.allowed_login_cidrs.as_deref().unwrap_or("");
+            let parsed = match bw_core::ip_allowlist::parse_allowlist_input(raw) {
+                Ok(list) => list,
+                Err(msg) => {
+                    return render_settings_account(
+                        &state,
+                        &nonce,
+                        sess,
+                        client_ip,
+                        None,
+                        Some(msg),
+                        None,
+                    )
+                    .await;
+                }
+            };
+            if !parsed.is_empty()
+                && !bw_core::ip_allowlist::ip_matches_allowlist(client_ip, &parsed)
+            {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    client_ip,
+                    None,
+                    Some(format!(
+                        "Self-lockout protection: your current IP ({client_ip}) must match at least one entry in your allowlist."
+                    )),
+                    None,
+                )
+                .await;
+            }
+            bw_db::v15::IpAllowlistRepo::set_allowed_cidrs(
+                &state.pool,
+                sess.user.user_id(),
+                &parsed,
+            )
+            .await?;
+            let notice = if parsed.is_empty() {
+                "Login IP allowlist cleared (logins allowed from any IP).".to_string()
+            } else {
+                format!("Saved {} allowed login IP/CIDR entries.", parsed.len())
+            };
+            render_settings_account(&state, &nonce, sess, client_ip, Some(notice), None, None).await
         }
         "disable_2fa" => {
             let must_2fa: bool = sqlx::query_scalar(
@@ -325,6 +389,7 @@ pub async fn settings_account_post(
                     &state,
                     &nonce,
                     sess,
+                    client_ip,
                     None,
                     Some("Your group policy requires two-factor authentication.".to_string()),
                     None,
@@ -345,6 +410,7 @@ pub async fn settings_account_post(
                 &state,
                 &nonce,
                 sess,
+                client_ip,
                 Some("Two-factor authentication disabled.".to_string()),
                 None,
                 None,

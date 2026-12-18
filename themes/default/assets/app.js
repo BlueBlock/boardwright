@@ -868,6 +868,184 @@
     });
   }
 
+  function initTopicRatingBar() {
+    document.querySelectorAll("[data-bw-rating-bar]").forEach((bar) => {
+      const form = bar.querySelector("form");
+      const summaryEl = bar.querySelector("[data-bw-rating-summary]");
+      const clearBtn = bar.querySelector("[data-bw-star-clear]");
+      const stars = Array.from(bar.querySelectorAll("[data-bw-star]"));
+      const rateUrl = bar.getAttribute("data-rate-url");
+      const csrf = bar.getAttribute("data-csrf") || "";
+      if (!form || !rateUrl) return;
+
+      const renderStars = (userRating) => {
+        stars.forEach((btn) => {
+          const val = parseInt(btn.getAttribute("data-bw-star") || "0", 10);
+          btn.classList.toggle("is-active", val > 0 && val <= userRating);
+        });
+        if (clearBtn) clearBtn.hidden = userRating <= 0;
+        bar.setAttribute("data-user-rating", String(userRating));
+      };
+
+      form.addEventListener("submit", async (e) => {
+        const submitter = e.submitter;
+        if (!submitter || submitter.name !== "rating") return;
+        e.preventDefault();
+        const desired = submitter.value;
+        const params = new URLSearchParams();
+        params.set("_csrf", csrf);
+        params.set("rating", desired);
+        try {
+          const resp = await fetch(rateUrl, {
+            method: "POST",
+            headers: { accept: "application/json" },
+            body: params
+          });
+          if (!resp.ok) {
+            form.submit();
+            return;
+          }
+          const data = await resp.json();
+          const ur = typeof data.user_rating === "number" ? data.user_rating : 0;
+          renderStars(ur);
+          if (summaryEl) {
+            summaryEl.textContent = "";
+            if (typeof data.count === "number" && data.count > 0) {
+              const starSpan = document.createElement("span");
+              starSpan.className = "bw-rating-star-icon";
+              starSpan.setAttribute("aria-hidden", "true");
+              starSpan.textContent = "\u2605 ";
+              const strong = document.createElement("strong");
+              strong.textContent = String(data.avg || "0.0");
+              const countSpan = document.createElement("span");
+              countSpan.className = "bw-rating-count";
+              countSpan.textContent = ` (${data.count} ${data.count === 1 ? "rating" : "ratings"})`;
+              summaryEl.appendChild(starSpan);
+              summaryEl.appendChild(strong);
+              summaryEl.appendChild(countSpan);
+            } else {
+              const noneSpan = document.createElement("span");
+              noneSpan.className = "bw-rating-count";
+              noneSpan.textContent = "No ratings yet";
+              summaryEl.appendChild(noneSpan);
+            }
+          }
+        } catch (_) {
+          form.submit();
+        }
+      });
+    });
+  }
+
+  function initGifPicker() {
+    const dialog = document.getElementById("bw-gif-dialog");
+    if (!dialog) return;
+    const searchUrl = dialog.getAttribute("data-search-url");
+    if (!searchUrl) return;
+    const form = dialog.querySelector("[data-bw-gif-form]");
+    const input = dialog.querySelector("[data-bw-gif-input]");
+    const status = dialog.querySelector("[data-bw-gif-status]");
+    const grid = dialog.querySelector("[data-bw-gif-grid]");
+    const closeBtn = dialog.querySelector("[data-bw-gif-close]");
+    let targetTextarea = null;
+
+    function resolveFormat(ta) {
+      const container = ta ? ta.closest("form") : null;
+      const sel = container ? container.querySelector("select[name='body_format']") : null;
+      return sel && sel.value === "smf_bbcode" ? "smf_bbcode" : "markdown";
+    }
+
+    function insertIntoTextarea(url, title) {
+      const ta = targetTextarea || document.querySelector("textarea[name='body_raw']");
+      if (!ta) return;
+      const fmt = resolveFormat(ta);
+      const safeTitle = (title || "GIF").replace(/[\[\]()]/g, "");
+      const snippet = fmt === "smf_bbcode" ? `[img]${url}[/img]` : `![${safeTitle}](${url})`;
+      const start = ta.selectionStart ?? ta.value.length;
+      const end = ta.selectionEnd ?? ta.value.length;
+      const before = ta.value.slice(0, start);
+      const after = ta.value.slice(end);
+      const padBefore = before.length > 0 && !before.endsWith("\n") && !before.endsWith(" ") ? "\n" : "";
+      ta.value = before + padBefore + snippet + "\n" + after;
+      const nextPos = before.length + padBefore.length + snippet.length + 1;
+      ta.focus();
+      ta.setSelectionRange(nextPos, nextPos);
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      if (dialog.open) dialog.close();
+    }
+
+    async function loadGifs(queryText) {
+      if (!grid || !status) return;
+      status.textContent = queryText ? `Searching for "${queryText}"...` : "Loading library...";
+      grid.textContent = "";
+      try {
+        const resp = await fetch(`${searchUrl}?q=${encodeURIComponent(queryText || "")}`, {
+          headers: { accept: "application/json" }
+        });
+        if (!resp.ok) {
+          status.textContent = "GIF picker is not available.";
+          return;
+        }
+        const data = await resp.json();
+        const items = Array.isArray(data.items) ? data.items : [];
+        if (!items.length) {
+          status.textContent = queryText
+            ? "No matching GIFs or stickers found."
+            : "Type a search term to find GIFs or stickers.";
+          return;
+        }
+        status.textContent = `${items.length} result${items.length === 1 ? "" : "s"}`;
+        items.forEach((item) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "bw-gif-item";
+          btn.title = item.title || "Insert GIF";
+          const img = document.createElement("img");
+          img.src = item.preview_url;
+          img.alt = item.title || "GIF";
+          img.loading = "lazy";
+          const cap = document.createElement("span");
+          cap.textContent = item.title || "GIF";
+          btn.appendChild(img);
+          btn.appendChild(cap);
+          btn.addEventListener("click", () => insertIntoTextarea(item.insert_url, item.title));
+          grid.appendChild(btn);
+        });
+      } catch (_) {
+        status.textContent = "Failed to load GIF results.";
+      }
+    }
+
+    document.querySelectorAll("[data-bw-gif-open]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const sel = btn.getAttribute("data-target-textarea");
+        targetTextarea = sel ? document.querySelector(sel) : document.querySelector("textarea[name='body_raw']");
+        if (typeof dialog.showModal === "function") {
+          dialog.showModal();
+        } else {
+          dialog.setAttribute("open", "");
+        }
+        if (input) input.focus();
+        loadGifs(input ? input.value.trim() : "");
+      });
+    });
+
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => {
+        if (dialog.open) dialog.close();
+      });
+    }
+    dialog.addEventListener("click", (e) => {
+      if (e.target === dialog && dialog.open) dialog.close();
+    });
+    if (form) {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        loadGifs(input ? input.value.trim() : "");
+      });
+    }
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initThemePicker();
     initLocalTimes();
@@ -877,6 +1055,8 @@
     initMultiQuoteAndComposer();
     initLightbox();
     initEmbedClickToLoad();
+    initTopicRatingBar();
+    initGifPicker();
     initHighlightAndMultiQuote();
     initAutoSaveAndPasteUpload();
     initWebAuthnPasskeys();

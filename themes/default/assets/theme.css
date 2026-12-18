@@ -2126,3 +2126,197 @@ a:hover {
 .bw-embed-yt {
   border-left-color: var(--bw-danger);
 }
+
+/* Topic 1-5 Star Rating Bar & Board Rating Badge (BP-009) */
+.bw-rating-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--bw-warning, #f59e0b);
+  background: var(--bw-warning-soft, rgba(245, 158, 11, 0.14));
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  vertical-align: middle;
+}
+
+.bw-rating-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border-radius: var(--bw-radius-sm);
+  background: var(--bw-bg-subtle);
+  border: 1px var(--bw-border-style) var(--bw-border-subtle);
+  font-size: 0.85rem;
+}
+
+.bw-rating-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.bw-rating-star-icon {
+  color: var(--bw-warning, #f59e0b);
+}
+
+.bw-rating-count {
+  color: var(--bw-text-muted);
+}
+
+.bw-rating-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.bw-star-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--bw-radius-sm);
+  color: var(--bw-text-muted);
+  font-size: 1.15rem;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+  transition: color 0.12s ease, transform 0.12s ease;
+}
+
+.bw-star-btn:hover,
+.bw-star-btn:focus-visible {
+  color: var(--bw-warning, #f59e0b);
+  transform: scale(1.1);
+}
+
+.bw-star-btn.is-active {
+  color: var(--bw-warning, #f59e0b);
+}
+
+.bw-rating-clear {
+  margin-left: 6px;
+}
+
+/* Secondary Thread Tools Declutter Menu (BP-006b) */
+.bw-more-tools {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bw-more-tools > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.bw-more-tools > summary::-webkit-details-marker {
+  display: none;
+}
+
+.bw-more-tools > summary::after {
+  content: " \25BE";
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+
+.bw-more-tools[open] > summary::after {
+  content: " \25B4";
+}
+
+.bw-more-tools-panel {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Privacy-First Composer GIF & Sticker Picker Dialog (BP-011) */
+.bw-gif-dialog {
+  width: min(640px, 94vw);
+  max-height: 82vh;
+  padding: 14px;
+  border-radius: var(--bw-radius-md);
+  border: 1px solid var(--bw-border-strong);
+  background: var(--bw-bg-surface);
+  color: var(--bw-text-primary);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+}
+
+.bw-gif-dialog::backdrop {
+  background: rgba(5, 10, 20, 0.65);
+}
+
+.bw-gif-dialog-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.bw-gif-search-form {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.bw-gif-search-form input {
+  flex: 1;
+  padding: 6px 10px;
+}
+
+.bw-gif-status {
+  margin: 0 0 8px;
+  font-size: 0.8rem;
+  color: var(--bw-text-muted);
+}
+
+.bw-gif-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 8px;
+  max-height: 54vh;
+  overflow-y: auto;
+}
+
+.bw-gif-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: var(--bw-radius-sm);
+  border: 1px solid var(--bw-border-subtle);
+  background: var(--bw-bg-subtle);
+  color: var(--bw-text-primary);
+  cursor: pointer;
+  text-align: center;
+}
+
+.bw-gif-item:hover,
+.bw-gif-item:focus-visible {
+  border-color: var(--bw-accent);
+  background: var(--bw-bg-row-hover);
+}
+
+.bw-gif-item img {
+  width: 100%;
+  height: 86px;
+  object-fit: contain;
+  border-radius: 3px;
+}
+
+.bw-gif-item span {
+  font-size: 0.74rem;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

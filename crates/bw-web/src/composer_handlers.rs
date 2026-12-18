@@ -152,6 +152,7 @@ pub async fn new_topic_get(
 
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
+    let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
     let html = state.themes.load().render(
         &tid,
         "pages/composer.html",
@@ -164,6 +165,9 @@ pub async fn new_topic_get(
             "viewer_authenticated": true,
             "viewer_is_admin": sess.identity.is_admin,
             "unread_badge": ctx.unread_badge,
+            "unread_pms_badge": ctx.unread_pms_badge,
+            "unread_notifs_badge": ctx.unread_notifs_badge,
+            "gif_picker_enabled": gif_picker_enabled,
             "back_url": state.urls.url_for(&resource_path("boards", board.id, &board.slug)),
             "back_label": board.name,
             "form_action": state.urls.url_for(&format!("/boards/{board_id}/new-topic")),
@@ -447,6 +451,7 @@ pub async fn reply_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
     let theme_id = theme.id.clone();
 
+    let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
     let html = state.themes.load().render(
         &theme_id,
         "pages/composer.html",
@@ -459,6 +464,9 @@ pub async fn reply_get(
             "viewer_authenticated": true,
             "viewer_is_admin": sess.identity.is_admin,
             "unread_badge": ctx.unread_badge,
+            "unread_pms_badge": ctx.unread_pms_badge,
+            "unread_notifs_badge": ctx.unread_notifs_badge,
+            "gif_picker_enabled": gif_picker_enabled,
             "back_url": state.urls.url_for(&resource_path("topics", topic.id, &topic.slug)),
             "back_label": topic.title,
             "form_action": state.urls.url_for(&format!("/topics/{topic_id}/reply")),
@@ -697,6 +705,7 @@ pub async fn edit_post_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
     let tid = theme.id.clone();
 
+    let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
     let html = state.themes.load().render(
         &tid,
         "pages/composer.html",
@@ -709,6 +718,9 @@ pub async fn edit_post_get(
             "viewer_authenticated": true,
             "viewer_is_admin": sess.identity.is_admin,
             "unread_badge": ctx.unread_badge,
+            "unread_pms_badge": ctx.unread_pms_badge,
+            "unread_notifs_badge": ctx.unread_notifs_badge,
+            "gif_picker_enabled": gif_picker_enabled,
             "back_url": state.urls.url_for(&format!("/posts/{}", post.id)),
             "back_label": topic.title,
             "form_action": state.urls.url_for(&format!("/posts/{post_id}/edit")),

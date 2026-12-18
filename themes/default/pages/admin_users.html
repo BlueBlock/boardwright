@@ -76,11 +76,14 @@
     <button class="bw-btn bw-btn--sm" type="submit">Search</button>
   </form>
   <table class="bw-table">
-    <thead><tr><th>User</th><th>Email</th><th>Status &amp; Group</th><th>2FA</th></tr></thead>
+    <thead><tr><th>User</th><th>Email</th><th>Status &amp; Group</th><th>Security</th></tr></thead>
     <tbody>
       {% for u in users -%}
       <tr>
-        <td>{{ u.display_name }} (@{{ u.username }})</td>
+        <td>
+          {{ u.display_name }} (@{{ u.username }})
+          {% if u.allowed_ip_count and u.allowed_ip_count > 0 -%}<span class="bw-badge" title="Login restricted to {{ u.allowed_ip_count }} IP/CIDR entry(s)">IP Lock ({{ u.allowed_ip_count }})</span>{% endif -%}
+        </td>
         <td>{{ u.email }}</td>
         <td>
           <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/update') }}" style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
@@ -101,10 +104,18 @@
           </form>
         </td>
         <td>
-          <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/reset-2fa') }}">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <button class="bw-btn bw-btn--sm" type="submit">Reset 2FA</button>
-          </form>
+          <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+            <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/reset-2fa') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Reset 2FA</button>
+            </form>
+            {% if u.allowed_ip_count and u.allowed_ip_count > 0 -%}
+            <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/clear-ip-allowlist') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Clear IP Lock</button>
+            </form>
+            {% endif -%}
+          </div>
         </td>
       </tr>
       {% endfor -%}

@@ -112,6 +112,9 @@ pub struct AdminSettingsForm {
     pub guest_display_unknown_label: Option<String>,
     pub activity_track_guests: Option<String>,
     pub activity_show_registers: Option<String>,
+    pub gif_settings_present: Option<String>,
+    pub gif_provider: Option<String>,
+    pub gif_api_key: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -410,6 +413,7 @@ pub async fn admin_settings_get(
     let federation_moderate_remote = FederationRepo::moderate_remote_replies(&state.pool).await?;
     let federation_followers = FederationRepo::count_followers(&state.pool, None).await?;
     let federation_blocks = FederationRepo::list_domain_blocks(&state.pool).await?;
+    let (gif_provider, gif_api_key) = crate::v15_handlers::load_external_gif_config(&state).await;
     let tid = theme.id.clone();
     let html = state.themes.load().render(
         &tid,
@@ -425,6 +429,10 @@ pub async fn admin_settings_get(
             "viewer_is_staff": true,
             "unread_badge": ctx.unread_badge,
             "settings": ctx.settings,
+            "gif_picker": {
+                "provider": gif_provider,
+                "has_api_key": !gif_api_key.is_empty(),
+            },
             "probation": {
                 "post_threshold": probation.post_threshold,
                 "links_only": probation.links_only,
@@ -615,6 +623,47 @@ pub async fn admin_settings_post(
         )
         .await?;
     }
+    if form.gif_settings_present.is_some() {
+        let provider = match form
+            .gif_provider
+            .as_deref()
+            .map(str::trim)
+            .unwrap_or("none")
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "giphy" => "giphy",
+            "tenor" => "tenor",
+            _ => "none",
+        };
+        SettingsRepo::set_raw(
+            &state.pool,
+            "composer.gif_provider",
+            serde_json::json!(provider),
+            uid,
+        )
+        .await?;
+        if let Some(raw_key) = form.gif_api_key.as_deref() {
+            let trimmed = raw_key.trim();
+            if !trimmed.is_empty() {
+                SettingsRepo::set_raw(
+                    &state.pool,
+                    "composer.gif_api_key",
+                    serde_json::json!(trimmed),
+                    uid,
+                )
+                .await?;
+            } else if provider == "none" {
+                SettingsRepo::set_raw(
+                    &state.pool,
+                    "composer.gif_api_key",
+                    serde_json::json!(""),
+                    uid,
+                )
+                .await?;
+            }
+        }
+    }
 
     state
         .allow_guest_access
@@ -664,13 +713,18 @@ pub async fn admin_boards_get(
         .into_iter()
         .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "sort_order": c.sort_order }))
         .collect();
-    let extra_rows: Vec<(i64, bool, String)> =
-        sqlx::query_as("SELECT id, enable_solutions, topic_template FROM boards")
-            .fetch_all(&state.pool)
-            .await
-            .map_err(bw_db::error::DbError::from)?;
-    let sol_map: HashMap<i64, bool> = extra_rows.iter().map(|(id, s, _)| (*id, *s)).collect();
-    let tpl_map: HashMap<i64, String> = extra_rows.into_iter().map(|(id, _, t)| (id, t)).collect();
+    let extra_rows: Vec<(i64, bool, bool, String)> = sqlx::query_as(
+        "SELECT id, enable_solutions, enable_topic_ratings, topic_template FROM boards",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .map_err(bw_db::error::DbError::from)?;
+    let sol_map: HashMap<i64, bool> = extra_rows.iter().map(|(id, s, _, _)| (*id, *s)).collect();
+    let rate_map: HashMap<i64, bool> = extra_rows.iter().map(|(id, _, r, _)| (*id, *r)).collect();
+    let tpl_map: HashMap<i64, String> = extra_rows
+        .into_iter()
+        .map(|(id, _, _, t)| (id, t))
+        .collect();
 
     let boards_vm: Vec<serde_json::Value> = boards
         .into_iter()
@@ -688,6 +742,7 @@ pub async fn admin_boards_get(
                 "is_recycle_bin": b.is_recycle_bin,
                 "redirect_url": b.redirect_url,
                 "enable_solutions": sol_map.get(&b.id).copied().unwrap_or(false),
+                "enable_topic_ratings": rate_map.get(&b.id).copied().unwrap_or(false),
                 "topic_template": tpl_map.get(&b.id).cloned().unwrap_or_default(),
             })
         })
@@ -1158,9 +1213,14 @@ pub async fn admin_users_get(
         AdminRepo::list_invite_codes(&state.pool),
     )?;
 
+    let user_ids: Vec<i64> = users.iter().map(|u| u.id).collect();
+    let ip_allow_counts =
+        bw_db::v15::IpAllowlistRepo::count_by_user_ids(&state.pool, &user_ids).await?;
+
     let users_vm: Vec<serde_json::Value> = users
         .into_iter()
         .map(|u| {
+            let ip_lock_count = ip_allow_counts.get(&u.id).copied().unwrap_or(0);
             serde_json::json!({
                 "id": u.id,
                 "username": u.username,
@@ -1170,6 +1230,7 @@ pub async fn admin_users_get(
                 "primary_group_id": u.primary_group_id,
                 "primary_group_name": u.primary_group_name,
                 "is_bot": u.is_bot,
+                "allowed_ip_count": ip_lock_count,
                 "post_count": u.post_count,
                 "created_label": fmt_time(u.created_at).1,
             })
@@ -1472,6 +1533,20 @@ pub async fn admin_fields_get(
     )?;
 
     let tid = theme.id.clone();
+    let local_gifs = bw_db::v15::LocalGifRepo::list(&state.pool, None, 100).await?;
+    let local_gifs_vm: Vec<serde_json::Value> = local_gifs
+        .into_iter()
+        .map(|g| {
+            let fname = g.storage_key.strip_prefix("gifs/").unwrap_or(&g.slug);
+            serde_json::json!({
+                "id": g.id,
+                "slug": g.slug,
+                "title": g.title,
+                "tags": g.tags,
+                "url": state.urls.url_for(&format!("/assets/gifs/{fname}")),
+            })
+        })
+        .collect();
     let html = state.themes.load().render(
         &tid,
         "pages/admin_fields.html",
@@ -1495,6 +1570,7 @@ pub async fn admin_fields_get(
                 "id": s.id, "code": s.code, "filename": s.filename, "description": s.description
             })).collect::<Vec<_>>(),
             "reaction_types": reaction_types,
+            "local_gifs": local_gifs_vm,
         }),
     )?;
     Ok(Html(html).into_response())

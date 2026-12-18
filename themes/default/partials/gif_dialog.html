@@ -1,0 +1,14 @@
+{% if gif_picker_enabled -%}
+<dialog id="bw-gif-dialog" class="bw-gif-dialog" aria-label="Insert GIF or Sticker" data-search-url="{{ url_for('/api/gifs/search') }}">
+  <div class="bw-gif-dialog-head">
+    <strong>Insert GIF / Sticker</strong>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-gif-close aria-label="Close">Close</button>
+  </div>
+  <form class="bw-gif-search-form" data-bw-gif-form>
+    <input type="search" name="q" placeholder="Search stickers or GIFs..." aria-label="Search GIFs" data-bw-gif-input>
+    <button type="submit" class="bw-btn bw-btn--primary bw-btn--sm">Search</button>
+  </form>
+  <p class="bw-gif-status" data-bw-gif-status>Loading library...</p>
+  <div class="bw-gif-grid" data-bw-gif-grid></div>
+</dialog>
+{% endif -%}

@@ -129,6 +129,9 @@
               <a class="bw-badge" href="{{ t.prefix_url }}">[{{ t.prefix_name }}]</a>
             {% endif -%}
             <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
+            {% if t.rating_count and t.rating_count > 0 -%}
+              <span class="bw-rating-badge" title="Average rating {{ t.rating_avg_label }} / 5 from {{ t.rating_count }} vote(s)">&#9733; {{ t.rating_avg_label }} ({{ t.rating_count }})</span>
+            {% endif -%}
             <p class="bw-board-desc">by {{ t.author_name }} &middot; <time datetime="{{ t.created_iso }}">{{ t.created_label }}</time></p>
           </td>
           <td class="bw-col-stats">{{ t.reply_count }} Replies<br>{{ t.view_count }} Views</td>
