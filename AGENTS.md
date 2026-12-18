@@ -40,5 +40,9 @@ When starting work in this repository, read in this order:
 - Keep domain logic in `bw-core`, decoupled from HTTP (`bw-web`) and SQL (`bw-db`).
 - Write unit tests for permission evaluation, read-state cutoff edge cases, BBCode parsing/sanitization (especially XSS vectors and malformed nesting), and password hash verification/upgrade paths.
 - **Bug-to-Regression-Test Rule:** Every confirmed bug fix (backend, template/HTML, CSS/JS, CLI, or importer) MUST add a regression test (unit, HTTP/DB integration, or Playwright E2E) that would have failed before the fix. Do not close a bug without automated regression coverage.
+- **Verification Gates (No Silent Skips):**
+  - Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` with `BW_REQUIRE_E2E=1` (PostgreSQL + MySQL) so all 5 importer E2E suites and `bw-cli` binary tests execute rather than skipping.
+  - When modifying SMTP, S3, or Meilisearch code, run `BW_REQUIRE_EXTERNAL_SERVICES=1 cargo test -p bw-web --test external_services_tests` against Mailpit, `versity/versitygw` (do not use `minio/minio:latest`), and Meilisearch.
+  - When modifying templates, CSS, or client JS (`themes/`), run the tracked Playwright E2E suite (`node tests/e2e/run-e2e.mjs`) and inspect the generated offline gallery (`tests/e2e/output/screenshots/index.html`).
 - Use `sqlx` parameterized queries exclusively; never interpolate untrusted input into SQL.
 - Sanitize all rendered user HTML through `ammonia` with an explicit allowlist.
