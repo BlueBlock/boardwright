@@ -571,7 +571,8 @@ async fn admin_ui_isolation_permissions_preview_and_theme_hot_reload(pool: PgPoo
         .expect("res");
     assert!(body_text(inv_res).await.contains("inv_"));
 
-    let reset_2fa = app
+    // Emergency admin 2FA reset MUST require admin password confirmation
+    let reset_2fa_no_pw = app
         .clone()
         .oneshot(
             Request::builder()
@@ -585,7 +586,33 @@ async fn admin_ui_isolation_permissions_preview_and_theme_hot_reload(pool: PgPoo
         )
         .await
         .expect("res");
+    assert_eq!(reset_2fa_no_pw.status(), StatusCode::FORBIDDEN);
+
+    // With valid admin password, reset succeeds and revokes all of target user's sessions
+    let reset_2fa = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/admin/users/{}/reset-2fa", alice.id))
+                .header(header::COOKIE, admin_cookie.as_str())
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={admin_csrf}&admin_password=forum-test-pass-123"
+                )))
+                .expect("r"),
+        )
+        .await
+        .expect("res");
     assert_eq!(reset_2fa.status(), StatusCode::SEE_OTHER);
+    let alice_sessions_after_reset = UserRepo::list_user_sessions(&pool, alice.user_id())
+        .await
+        .expect("list alice sessions");
+    assert!(
+        alice_sessions_after_reset.is_empty(),
+        "admin 2FA reset must revoke all target user sessions"
+    );
 
     let reload = app
         .clone()

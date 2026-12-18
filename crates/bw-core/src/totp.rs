@@ -195,7 +195,23 @@ pub fn generate_recovery_codes() -> Vec<String> {
     out
 }
 
-/// Computes an HMAC-SHA256 hex digest of a normalized recovery code for database storage.
+/// Normalizes a submitted recovery code to uppercase ASCII alphanumerics.
+/// Returns `Some(normalized)` only when the normalized code is exactly 12 characters.
+#[must_use]
+pub fn normalize_recovery_code(code: &str) -> Option<String> {
+    let normalized: String = code
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if normalized.len() == 12 {
+        Some(normalized)
+    } else {
+        None
+    }
+}
+
+/// Computes a legacy v1 HMAC-SHA256 hex digest of a normalized recovery code.
 #[must_use]
 pub fn hash_recovery_code(key: &[u8; 32], code: &str) -> String {
     let normalized: String = code
@@ -212,6 +228,49 @@ pub fn hash_recovery_code(key: &[u8; 32], code: &str) -> String {
         }
         Err(_) => String::new(),
     }
+}
+
+/// Computes a user-bound v2 HMAC-SHA256 hex digest of a normalized recovery code.
+#[must_use]
+pub fn hash_recovery_code_v2(key: &[u8; 32], user_id: UserId, code: &str) -> String {
+    let normalized: String = code
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    type HmacSha256 = Hmac<Sha256>;
+    match <HmacSha256 as Mac>::new_from_slice(key) {
+        Ok(mut mac) => {
+            mac.update(b"bw:recovery:v2:");
+            mac.update(&user_id.0.to_be_bytes());
+            mac.update(b":");
+            mac.update(normalized.as_bytes());
+            hex::encode(mac.finalize().into_bytes())
+        }
+        Err(_) => String::new(),
+    }
+}
+
+/// Returns candidate recovery code hashes across every key in `keyring` (v2 user-bound first,
+/// then legacy v1) so key rotation never invalidates existing users' printed recovery codes.
+#[must_use]
+pub fn recovery_code_candidate_hashes(
+    keyring: &SecretKeyring,
+    user_id: UserId,
+    code: &str,
+) -> Vec<String> {
+    let Some(normalized) = normalize_recovery_code(code) else {
+        return Vec::new();
+    };
+    let keys = keyring.all_key_bytes();
+    let mut out = Vec::with_capacity(keys.len() * 2);
+    for key in &keys {
+        out.push(hash_recovery_code_v2(key, user_id, &normalized));
+    }
+    for key in &keys {
+        out.push(hash_recovery_code(key, &normalized));
+    }
+    out
 }
 
 fn pct_encode(raw: &str) -> String {

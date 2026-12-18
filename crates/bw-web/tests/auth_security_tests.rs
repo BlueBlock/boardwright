@@ -1194,3 +1194,412 @@ async fn cookie_hardening_stale_login_sliding_refresh_and_password_rotation(pool
         .expect("res");
     assert_eq!(with_new.status(), StatusCode::OK);
 }
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn totp_hardening_setup_idempotency_step_up_disable_recovery_regen_and_lockout(pool: PgPool) {
+    let pw = Zeroizing::new("member-2fa-strong-pass-88".to_string());
+    let hash = hash_password(&pw, Argon2Config::default()).expect("hash");
+    let user = UserRepo::create_user(
+        &pool,
+        NewUserInput {
+            username: "totp_member".to_string(),
+            display_name: "TOTP Member".to_string(),
+            email: "totp_member@example.invalid".to_string(),
+            password_hash: hash,
+            password_scheme: PasswordScheme::Argon2id,
+            status: AccountStatus::Active,
+            primary_group_id: GroupId(0),
+            default_post_format: BodyFormat::Markdown,
+            unread_lookback_days: 0,
+        },
+    )
+    .await
+    .expect("create user");
+
+    let cfg = test_config();
+    let totp_key_bytes = bw_web::config::validate_32byte_key(
+        "security.totp_encryption_key",
+        &cfg.security.totp_encryption_key,
+    )
+    .expect("key");
+    let state = AppState::build(cfg, pool.clone(), None, false).expect("state");
+    let app = build_router(state);
+
+    // 1. Login and load GET /settings/account/2fa-setup twice -> MUST reuse same pending secret!
+    let login1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "identifier=totp_member&password=member-2fa-strong-pass-88",
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(login1.status(), StatusCode::SEE_OTHER);
+    let sess_cookie1 =
+        extract_set_cookie_pair(login1.headers(), "__Host-bw_session").expect("cookie1");
+
+    let setup_get1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/account/2fa-setup")
+                .header(header::COOKIE, sess_cookie1.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(setup_get1.status(), StatusCode::OK);
+    assert_eq!(
+        setup_get1
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-store")
+    );
+    let setup_html1 = String::from_utf8(
+        setup_get1
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec(),
+    )
+    .expect("utf8");
+    let csrf1 = extract_hidden_input(&setup_html1, "_csrf").expect("csrf1");
+    let rec_pending1 = AuthRepo::get_user_totp(&pool, user.user_id())
+        .await
+        .expect("totp")
+        .expect("pending row");
+    assert!(!rec_pending1.enabled);
+
+    let setup_get2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/account/2fa-setup")
+                .header(header::COOKIE, sess_cookie1.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(setup_get2.status(), StatusCode::OK);
+    let rec_pending2 = AuthRepo::get_user_totp(&pool, user.user_id())
+        .await
+        .expect("totp")
+        .expect("pending row");
+    assert_eq!(
+        rec_pending1.secret_encrypted, rec_pending2.secret_encrypted,
+        "refreshing GET /2fa-setup must reuse pending secret so scanned QR codes stay in sync"
+    );
+
+    // 2. Enable 2FA with valid TOTP code -> rotates session & revokes old pre-2FA session
+    let secret = decrypt_totp_secret(
+        &totp_key_bytes,
+        user.user_id(),
+        &rec_pending1.secret_encrypted,
+    )
+    .expect("decrypt");
+    let now_step = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("time")
+        .as_secs()
+        / 30;
+    let code_enable = totp_code_at(&secret, now_step);
+    let setup_post = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/account/2fa-setup")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::COOKIE, sess_cookie1.as_str())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("_csrf={csrf1}&code={code_enable}")))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(setup_post.status(), StatusCode::OK);
+    let sess_cookie2 =
+        extract_set_cookie_pair(setup_post.headers(), "__Host-bw_session").expect("rotated cookie");
+    let setup_done_html = String::from_utf8(
+        setup_post
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec(),
+    )
+    .expect("utf8");
+    let pre_start = setup_done_html.find("<pre>").expect("pre") + 5;
+    let pre_end = setup_done_html[pre_start..].find("</pre>").expect("end") + pre_start;
+    let initial_codes: Vec<String> = setup_done_html[pre_start..pre_end]
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    assert_eq!(initial_codes.len(), 10);
+
+    let enabled_rec = AuthRepo::get_user_totp(&pool, user.user_id())
+        .await
+        .expect("totp")
+        .expect("enabled row");
+    assert!(enabled_rec.enabled);
+
+    // 3. CRITICAL REGRESSION: Visiting GET /settings/account/2fa-setup when ALREADY enabled
+    //    MUST NOT disable or overwrite active 2FA!
+    let revisit_setup = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/account/2fa-setup")
+                .header(header::COOKIE, sess_cookie2.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(revisit_setup.status(), StatusCode::SEE_OTHER);
+    let after_revisit = AuthRepo::get_user_totp(&pool, user.user_id())
+        .await
+        .expect("totp")
+        .expect("still enabled");
+    assert!(
+        after_revisit.enabled,
+        "GET /2fa-setup must never disable active 2FA"
+    );
+    assert_eq!(after_revisit.secret_encrypted, enabled_rec.secret_encrypted);
+
+    // 4. Parallel pending 2FA challenge invalidation + per-account lockout on /2fa
+    let chal_login1 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "identifier=totp_member&password=member-2fa-strong-pass-88",
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let pending_a =
+        extract_set_cookie_pair(chal_login1.headers(), "__Host-bw_2fa_pending").expect("pending_a");
+
+    let chal_login2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "identifier=totp_member&password=member-2fa-strong-pass-88",
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let pending_b =
+        extract_set_cookie_pair(chal_login2.headers(), "__Host-bw_2fa_pending").expect("pending_b");
+
+    // First challenge must be revoked when second login created a fresh challenge
+    let stale_a = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/2fa")
+                .header(header::COOKIE, pending_a.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(stale_a.status(), StatusCode::SEE_OTHER);
+
+    // 5 bad attempts on pending_b trigger per-account 2fa_acct lockout -> next challenge gets 429!
+    for _ in 0..5 {
+        let bad = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/2fa")
+                    .header(header::ORIGIN, "https://community.example.com")
+                    .header(header::COOKIE, pending_b.as_str())
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("code=000000"))
+                    .expect("req"),
+            )
+            .await
+            .expect("req");
+        assert_eq!(bad.status(), StatusCode::UNAUTHORIZED);
+    }
+    let chal_login3 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/login")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "identifier=totp_member&password=member-2fa-strong-pass-88",
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let pending_c =
+        extract_set_cookie_pair(chal_login3.headers(), "__Host-bw_2fa_pending").expect("pending_c");
+    let locked_2fa = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/2fa")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::COOKIE, pending_c.as_str())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("code={}", initial_codes[0])))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(locked_2fa.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // 5. Regenerate recovery codes requires valid password + TOTP code; replaces old codes
+    let acct_get = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/account")
+                .header(header::COOKIE, sess_cookie2.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let acct_html = String::from_utf8(
+        acct_get
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(acct_html.contains("Unused recovery codes remaining: <strong>10</strong>"));
+    let csrf2 = extract_hidden_input(&acct_html, "_csrf").expect("csrf2");
+
+    // Step +1 code for regen (so it strictly advances beyond `now_step`)
+    let code_regen = totp_code_at(&secret, now_step + 1);
+    let regen_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/account")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::COOKIE, sess_cookie2.as_str())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={csrf2}&action=regenerate_recovery_codes&current_password=member-2fa-strong-pass-88&totp_code={code_regen}"
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(regen_res.status(), StatusCode::OK);
+    let regen_html = String::from_utf8(
+        regen_res
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes()
+            .to_vec(),
+    )
+    .expect("utf8");
+    let r_start = regen_html.find("<pre>").expect("regen pre") + 5;
+    let r_end = regen_html[r_start..].find("</pre>").expect("regen end") + r_start;
+    let new_codes: Vec<String> = regen_html[r_start..r_end]
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .collect();
+    assert_eq!(new_codes.len(), 10);
+    assert_ne!(new_codes[0], initial_codes[0]);
+
+    // 6. Self-service disable_2fa REQUIRES current password + valid TOTP or recovery code
+    let disable_no_auth = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/account")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::COOKIE, sess_cookie2.as_str())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("_csrf={csrf2}&action=disable_2fa")))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(disable_no_auth.status(), StatusCode::OK);
+    assert!(
+        AuthRepo::get_user_totp(&pool, user.user_id())
+            .await
+            .expect("totp")
+            .is_some_and(|t| t.enabled),
+        "disable_2fa without step-up password + code must NOT disable 2FA"
+    );
+
+    // Disable with valid password + newly regenerated recovery code succeeds & rotates session!
+    let disable_ok = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/account")
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::COOKIE, sess_cookie2.as_str())
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={csrf2}&action=disable_2fa&current_password=member-2fa-strong-pass-88&totp_code={}",
+                    new_codes[0]
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(disable_ok.status(), StatusCode::OK);
+    assert!(
+        AuthRepo::get_user_totp(&pool, user.user_id())
+            .await
+            .expect("totp")
+            .is_none(),
+        "2FA should be cleanly removed after valid step-up verification"
+    );
+    let sess_cookie3 = extract_set_cookie_pair(disable_ok.headers(), "__Host-bw_session")
+        .expect("rotated session after disable_2fa");
+    assert_ne!(sess_cookie3, sess_cookie2);
+}

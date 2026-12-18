@@ -78,20 +78,24 @@ User accounts carry both a lifecycle `status` and ban state (`is_banned` / activ
 - **QR Code Generation:** Rendered server-side as inline `<svg>` (using the `qrcode` crate) directly on `/settings/account/2fa-setup`—never sent to external QR-code APIs.
 
 ### 3.2 Recovery Codes
-- On 2FA activation (and on explicit regeneration), generate **10 single-use recovery codes** (e.g., `XXXX-XXXX-XXXX`, 60+ bits of CSPRNG entropy each).
-- Display them once to the user with Print/Download buttons.
-- Store only `Argon2id` or `HMAC-SHA256` (with server secret) digests in `user_totp_recovery_codes` (`used_at` nullable). Consuming a recovery code marks `used_at = NOW()` atomically.
+- On 2FA activation (and on explicit step-up regeneration requiring current password + valid 6-digit TOTP code), generate **10 single-use recovery codes** (e.g., `XXXX-XXXX-XXXX`, 60+ bits of CSPRNG entropy each).
+- Display them once to the user, and show the remaining unused code count on `/settings/account`.
+- Store only user-bound `HMAC-SHA256` (`bw:recovery:v2:{user_id}:`) digests in `user_totp_recovery_codes` (`used_at` nullable), verifying across all keys in `totp_keyring` (plus legacy `v1` digests) so key rotation never invalidates existing codes. Consuming a recovery code marks `used_at = NOW()` atomically.
 
-### 3.3 Pending 2FA Challenge & Enforcement
+### 3.3 Pending 2FA Challenge, Lifecycle & Enforcement
+- **Setup Idempotency & Step-Up Disable:**
+  - `GET /settings/account/2fa-setup` refuses to overwrite or disable an already-enabled 2FA secret (redirecting to `/settings/account`; enforced both in handler and via `WHERE user_totp.enabled = FALSE` in SQL), and reuses an existing unconfirmed pending secret across page reloads so scanned QR codes stay in sync.
+  - Enabling 2FA revokes pre-2FA sessions, rotates the current session cookie, and writes an `audit_log` entry (`user.totp_enabled`).
+  - Self-service `disable_2fa` requires step-up verification (current password + valid 6-digit TOTP or recovery code), atomically clears TOTP/recovery/pending records, revokes other sessions, rotates the session cookie, and writes `user.totp_disabled`.
 - **Pre-Auth Challenge (`/2fa`):**
-  - After valid password login on a 2FA-enabled account, issue a short-lived `HttpOnly; SameSite=Strict` host-only pending challenge cookie (`__Host-bw_2fa_pending` on HTTPS root, `__Secure-bw_2fa_pending` on HTTPS subpath, `bw_2fa_pending` on HTTP dev) backed by a server record (`expires_at = NOW() + 5 minutes`, `attempts = 0`). Clear the cookie immediately on completion, lockout, or expired/invalid challenge.
-  - Maximum `5` failed TOTP/recovery attempts per pending challenge before the challenge is invalidated and the user must re-enter their password.
+  - After valid password login on a 2FA-enabled account, revoke any prior pending challenges for that user and issue a short-lived `HttpOnly; SameSite=Strict` host-only pending challenge cookie (`__Host-bw_2fa_pending` on HTTPS root, `__Secure-bw_2fa_pending` on HTTPS subpath, `bw_2fa_pending` on HTTP dev) backed by a server record (`expires_at = NOW() + 5 minutes`, `attempts = 0`). Clear the cookie immediately on completion, lockout, or expired/invalid challenge.
+  - Maximum `5` failed TOTP/recovery attempts per pending challenge (`WHERE attempts < 5`), combined with both per-IP throttling and persistent per-account escalating lockout (`2fa_acct:{user_id}`) across challenges. Re-verify active status, full bans, and IP allowlist before granting the session.
 - **Per-Group Enforcement (`groups.require_2fa`):**
   - Admins can flag any group (e.g., `Administrators`, `Global Moderators`) with `require_2fa = true`.
   - Users in any `require_2fa` group who do not yet have 2FA enabled receive a **restricted enrollment session**: middleware allows only `/settings/account/2fa-setup`, `/logout`, and `/assets/*`, redirecting all other requests to `/settings/account/2fa-setup`.
 - **Emergency Admin 2FA Reset:**
   - An Admin can disable 2FA on a locked-out user's account after **re-entering the admin's own password**.
-  - Action revokes all active sessions for the target user, queues a security alert email to the target user, and writes an immutable `audit_log` entry (`action = 'admin.totp_reset'`).
+  - Action atomically deletes TOTP, recovery codes, pending challenges, and **revokes all active sessions** for the target user, and writes an immutable `audit_log` entry (`action = 'admin.user.reset_2fa'`).
 
 ---
 

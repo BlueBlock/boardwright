@@ -105,10 +105,14 @@
         </td>
         <td>
           <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-            <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/reset-2fa') }}">
-              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-              <button class="bw-btn bw-btn--sm" type="submit">Reset 2FA</button>
-            </form>
+            <details>
+              <summary class="bw-btn bw-btn--sm" style="cursor: pointer;">Reset 2FA</summary>
+              <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/reset-2fa') }}" style="display: flex; gap: 4px; align-items: center; margin-top: 4px; flex-wrap: wrap;">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="password" name="admin_password" required placeholder="Admin password" autocomplete="current-password" style="padding: 3px 6px; width: 130px;">
+                <button class="bw-btn bw-btn--sm" type="submit">Confirm</button>
+              </form>
+            </details>
             {% if u.allowed_ip_count and u.allowed_ip_count > 0 -%}
             <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/clear-ip-allowlist') }}">
               <input type="hidden" name="_csrf" value="{{ csrf_token }}">

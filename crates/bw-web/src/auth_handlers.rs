@@ -16,7 +16,7 @@ use bw_core::password::{
 use bw_core::totp::{
     base32_encode, build_otpauth_uri, decrypt_totp_secret_with_keyring,
     encrypt_totp_secret_with_keyring, generate_recovery_codes, generate_totp_secret,
-    hash_recovery_code, verify_totp_code,
+    hash_recovery_code_v2, recovery_code_candidate_hashes, verify_totp_code,
 };
 use bw_core::types::{AccountStatus, PasswordScheme, REGISTERED_GROUP_ID, UserId};
 use bw_db::auth::AuthRepo;
@@ -43,7 +43,8 @@ use crate::auth_middleware::{
 use crate::client_ip::ResolvedClientIp;
 use crate::error::WebError;
 use crate::rate_limit::{
-    check_db_lockout, record_layer_b_and_c_failure, scope_key_acct, scope_key_ip_acct,
+    check_db_lockout, record_2fa_account_failure, record_layer_b_and_c_failure, scope_key_2fa_acct,
+    scope_key_acct, scope_key_ip_acct,
 };
 use crate::security_headers::CspNonce;
 use crate::state::AppState;
@@ -580,7 +581,18 @@ pub async fn two_factor_post(
 
     let settings = SettingsRepo::load_all(&state.pool).await?;
     let uid = UserId(challenge.user_id);
-    let Some(totp_rec) = AuthRepo::get_user_totp(&state.pool, uid).await? else {
+    if let Some(retry) = check_db_lockout(&state.pool, &scope_key_2fa_acct(uid.0)).await {
+        return Err(WebError::TooManyRequests {
+            retry_after: retry,
+            message: "Too many failed 2FA attempts for this account. Please wait and try again."
+                .to_string(),
+        });
+    }
+
+    let Some(totp_rec) = AuthRepo::get_user_totp(&state.pool, uid)
+        .await?
+        .filter(|rec| rec.enabled)
+    else {
         AuthRepo::delete_pending_2fa(&state.pool, &challenge_hash).await?;
         let mut res = Redirect::to(&state.urls.url_for("/login")).into_response();
         if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie_with_same_site(
@@ -613,14 +625,17 @@ pub async fn two_factor_post(
         verify_totp_code(&secret, submitted, now_secs, totp_rec.last_used_time_step)
     {
         verified = AuthRepo::advance_totp_time_step(&state.pool, uid, matched_step).await?;
-    } else if submitted.len() >= 10 {
-        let rec_hash = hash_recovery_code(&state.totp_key, submitted);
-        if AuthRepo::consume_recovery_code(&state.pool, uid, &rec_hash).await? {
+    } else {
+        let candidates = recovery_code_candidate_hashes(&state.totp_keyring, uid, submitted);
+        if !candidates.is_empty()
+            && AuthRepo::consume_recovery_code_any(&state.pool, uid, &candidates).await?
+        {
             verified = true;
         }
     }
 
     if !verified {
+        let _ = record_2fa_account_failure(&state.pool, uid.0).await;
         let attempts =
             AuthRepo::increment_pending_2fa_attempts(&state.pool, &challenge_hash).await?;
         tracing::warn!(
@@ -662,10 +677,53 @@ pub async fn two_factor_post(
         return Ok(res);
     }
 
+    let _ = UserRepo::clear_lockout(&state.pool, &scope_key_2fa_acct(uid.0)).await;
     AuthRepo::delete_pending_2fa(&state.pool, &challenge_hash).await?;
     let Some(user) = UserRepo::find_by_id(&state.pool, uid).await? else {
         return Err(WebError::Unauthorized("Account unavailable".to_string()));
     };
+
+    let clear_pending_hv = HeaderValue::from_str(&build_clear_cookie_with_same_site(
+        &state.urls,
+        pending_name,
+        CookieSameSite::Strict,
+    ))
+    .ok();
+
+    if user.account_status() != AccountStatus::Active
+        || AuthRepo::find_active_ban(
+            &state.pool,
+            Some(uid),
+            Some(&user.email),
+            Some(client_ip),
+            &["full"],
+        )
+        .await?
+        .is_some()
+    {
+        let mut res = (
+            StatusCode::FORBIDDEN,
+            "Account is not permitted to sign in.",
+        )
+            .into_response();
+        if let Some(hv) = clear_pending_hv {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+        return Ok(res);
+    }
+
+    let allowed_cidrs = bw_db::v15::IpAllowlistRepo::get_allowed_cidrs(&state.pool, uid).await?;
+    if !bw_core::ip_allowlist::ip_matches_allowlist(client_ip, &allowed_cidrs) {
+        let mut res = (
+            StatusCode::FORBIDDEN,
+            "Sign-in from this IP address is not permitted by your account IP allowlist.",
+        )
+            .into_response();
+        if let Some(hv) = clear_pending_hv {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+        return Ok(res);
+    }
 
     let user_agent = sanitize_user_agent(&headers);
     let target = challenge
@@ -682,11 +740,7 @@ pub async fn two_factor_post(
         &target,
     )
     .await?;
-    if let Ok(hv) = HeaderValue::from_str(&build_clear_cookie_with_same_site(
-        &state.urls,
-        pending_name,
-        CookieSameSite::Strict,
-    )) {
+    if let Some(hv) = clear_pending_hv {
         res.headers_mut().append(header::SET_COOKIE, hv);
     }
     Ok(res)
@@ -700,11 +754,30 @@ pub async fn totp_setup_get(
     let Some(sess) = auth.session else {
         return Ok(Redirect::to(&state.urls.url_for("/login")).into_response());
     };
+    let uid = sess.user.user_id();
+    let existing = AuthRepo::get_user_totp(&state.pool, uid).await?;
+    if existing.as_ref().is_some_and(|rec| rec.enabled) {
+        // Never overwrite or disable an active 2FA secret on GET!
+        return Ok(Redirect::to(&state.urls.url_for("/settings/account")).into_response());
+    }
+
     let settings = SettingsRepo::load_all(&state.pool).await?;
-    let secret = generate_totp_secret();
-    let enc = encrypt_totp_secret_with_keyring(&state.totp_keyring, sess.user.user_id(), &secret)
-        .map_err(|e| WebError::Internal(e.to_string()))?;
-    AuthRepo::upsert_pending_totp(&state.pool, sess.user.user_id(), &enc).await?;
+    // Reuse an existing unconfirmed pending secret across page reloads so scanned QR codes
+    // do not silently desync.
+    let secret = if let Some(pending) = existing
+        && let Ok((decrypted, _)) =
+            decrypt_totp_secret_with_keyring(&state.totp_keyring, uid, &pending.secret_encrypted)
+    {
+        decrypted
+    } else {
+        let fresh = generate_totp_secret().to_vec();
+        let enc = encrypt_totp_secret_with_keyring(&state.totp_keyring, uid, &fresh)
+            .map_err(|e| WebError::Internal(e.to_string()))?;
+        if !AuthRepo::upsert_pending_totp(&state.pool, uid, &enc).await? {
+            return Ok(Redirect::to(&state.urls.url_for("/settings/account")).into_response());
+        }
+        fresh
+    };
 
     let uri = build_otpauth_uri(&settings.site_name, &sess.user.username, &secret);
     let qr_svg = render_qr_svg(&uri)?;
@@ -720,7 +793,14 @@ pub async fn totp_setup_get(
         None,
         None,
     )?;
-    Ok(Html(html).into_response())
+    let mut res = Html(html).into_response();
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    res.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Cookie"));
+    Ok(res)
 }
 
 pub async fn totp_setup_post(
@@ -737,6 +817,12 @@ pub async fn totp_setup_post(
         ));
     };
     verify_csrf(&state, &headers, &sess, form._csrf.as_deref())?;
+    if let Some(retry) = state.rate_limiter.check_and_record_ip_2fa(client_ip) {
+        return Err(WebError::TooManyRequests {
+            retry_after: retry,
+            message: "Too many 2FA verification attempts. Please wait and try again.".to_string(),
+        });
+    }
 
     let settings = SettingsRepo::load_all(&state.pool).await?;
     let uid = sess.user.user_id();
@@ -745,6 +831,11 @@ pub async fn totp_setup_post(
             "No pending TOTP enrollment found; reload the setup page.".to_string(),
         ));
     };
+    if rec.enabled {
+        return Err(WebError::BadRequest(
+            "Two-factor authentication is already enabled on this account.".to_string(),
+        ));
+    }
     let (secret, _) =
         decrypt_totp_secret_with_keyring(&state.totp_keyring, uid, &rec.secret_encrypted)
             .map_err(|e| WebError::Internal(e.to_string()))?;
@@ -762,20 +853,42 @@ pub async fn totp_setup_post(
             Some("Verification code did not match. Check device clock and try again.".to_string()),
             None,
         )?;
-        return Ok((StatusCode::BAD_REQUEST, Html(html)).into_response());
+        let mut res = (StatusCode::BAD_REQUEST, Html(html)).into_response();
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        res.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Cookie"));
+        return Ok(res);
     };
 
     let recovery_codes = generate_recovery_codes();
     let hashes: Vec<String> = recovery_codes
         .iter()
-        .map(|c| hash_recovery_code(&state.totp_key, c))
+        .map(|c| hash_recovery_code_v2(&state.totp_key, uid, c))
         .collect();
-    AuthRepo::enable_user_totp(&state.pool, uid, matched_step, &hashes).await?;
+    if !AuthRepo::enable_user_totp(&state.pool, uid, matched_step, &hashes).await? {
+        return Err(WebError::BadRequest(
+            "Two-factor authentication is already enabled on this account.".to_string(),
+        ));
+    }
+    let _ = bw_db::moderation::AuditRepo::record(
+        &state.pool,
+        Some(uid),
+        &sess.user.display_name,
+        "user.totp_enabled",
+        "user",
+        Some(uid.0),
+        Some(IpNetwork::from(client_ip)),
+        serde_json::json!({}),
+    )
+    .await;
 
-    // Rotate session so `is_2fa_enrollment_only` clears cleanly (anti-session-fixation),
+    // Revoke all pre-2FA sessions and mint a fresh rotated session (anti-session-fixation),
     // preserving the user's `remember_me` choice and device `User-Agent`.
     let user_agent = sanitize_user_agent(&headers);
-    UserRepo::delete_session(&state.pool, &sess.session_id_hash).await?;
+    UserRepo::delete_user_sessions(&state.pool, uid).await?;
     let minted = mint_session(
         &state,
         MintSessionOptions {

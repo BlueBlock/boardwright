@@ -74,25 +74,28 @@ impl AuthRepo {
         Ok(rec)
     }
 
+    /// Inserts or replaces an unconfirmed (`enabled = FALSE`) TOTP setup secret.
+    /// Structurally refuses to overwrite an already-enabled TOTP configuration.
     pub async fn upsert_pending_totp(
         pool: &PgPool,
         user_id: UserId,
         secret_encrypted: &[u8],
-    ) -> Result<(), DbError> {
-        sqlx::query(
+    ) -> Result<bool, DbError> {
+        let res = sqlx::query(
             "INSERT INTO user_totp (user_id, secret_encrypted, enabled, last_used_time_step, verified_at)
              VALUES ($1, $2, FALSE, NULL, NULL)
              ON CONFLICT (user_id) DO UPDATE
              SET secret_encrypted = EXCLUDED.secret_encrypted,
                  enabled = FALSE,
                  last_used_time_step = NULL,
-                 verified_at = NULL",
+                 verified_at = NULL
+             WHERE user_totp.enabled = FALSE",
         )
         .bind(user_id.0)
         .bind(secret_encrypted)
         .execute(pool)
         .await?;
-        Ok(())
+        Ok(res.rows_affected() == 1)
     }
 
     pub async fn enable_user_totp(
@@ -100,20 +103,24 @@ impl AuthRepo {
         user_id: UserId,
         time_step: i64,
         recovery_code_hashes: &[String],
-    ) -> Result<(), DbError> {
+    ) -> Result<bool, DbError> {
         let mut tx = pool.begin().await?;
 
-        sqlx::query(
+        let updated = sqlx::query(
             "UPDATE user_totp
              SET enabled = TRUE,
                  last_used_time_step = $2,
                  verified_at = NOW()
-             WHERE user_id = $1",
+             WHERE user_id = $1 AND enabled = FALSE",
         )
         .bind(user_id.0)
         .bind(time_step)
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
 
         sqlx::query("DELETE FROM user_totp_recovery_codes WHERE user_id = $1")
             .bind(user_id.0)
@@ -130,6 +137,62 @@ impl AuthRepo {
             .await?;
         }
 
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Atomically removes a user's TOTP secret, recovery codes, and any pending 2FA challenges.
+    pub async fn disable_user_totp(pool: &PgPool, user_id: UserId) -> Result<(), DbError> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
+            .bind(user_id.0)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM user_totp_recovery_codes WHERE user_id = $1")
+            .bind(user_id.0)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM pending_2fa_challenges WHERE user_id = $1")
+            .bind(user_id.0)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn count_unused_recovery_codes(
+        pool: &PgPool,
+        user_id: UserId,
+    ) -> Result<i64, DbError> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_totp_recovery_codes WHERE user_id = $1 AND used_at IS NULL",
+        )
+        .bind(user_id.0)
+        .fetch_one(pool)
+        .await?;
+        Ok(count)
+    }
+
+    /// Atomically replaces all recovery codes for a user with active 2FA.
+    pub async fn replace_recovery_codes(
+        pool: &PgPool,
+        user_id: UserId,
+        recovery_code_hashes: &[String],
+    ) -> Result<(), DbError> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("DELETE FROM user_totp_recovery_codes WHERE user_id = $1")
+            .bind(user_id.0)
+            .execute(&mut *tx)
+            .await?;
+        for code_hash in recovery_code_hashes {
+            sqlx::query(
+                "INSERT INTO user_totp_recovery_codes (user_id, code_hash) VALUES ($1, $2)",
+            )
+            .bind(user_id.0)
+            .bind(code_hash)
+            .execute(&mut *tx)
+            .await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -159,10 +222,22 @@ impl AuthRepo {
         user_id: UserId,
         code_hash: &str,
     ) -> Result<bool, DbError> {
+        Self::consume_recovery_code_any(pool, user_id, &[code_hash.to_string()]).await
+    }
+
+    /// Atomically marks the first matching unused recovery code across candidate keyring digests.
+    pub async fn consume_recovery_code_any(
+        pool: &PgPool,
+        user_id: UserId,
+        code_hashes: &[String],
+    ) -> Result<bool, DbError> {
+        if code_hashes.is_empty() {
+            return Ok(false);
+        }
         let res = sqlx::query(
             "WITH target AS (
                  SELECT id FROM user_totp_recovery_codes
-                 WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+                 WHERE user_id = $1 AND code_hash = ANY($2) AND used_at IS NULL
                  LIMIT 1
                  FOR UPDATE
              )
@@ -172,7 +247,7 @@ impl AuthRepo {
              WHERE r.id = target.id",
         )
         .bind(user_id.0)
-        .bind(code_hash)
+        .bind(code_hashes)
         .execute(pool)
         .await?;
         Ok(res.rows_affected() == 1)
@@ -198,6 +273,8 @@ impl AuthRepo {
         Ok(required)
     }
 
+    /// Creates a new pending 2FA challenge after revoking any previous unused challenges
+    /// for the same user (prevents parallel challenge accumulation).
     pub async fn create_pending_2fa(
         pool: &PgPool,
         token_hash: &[u8],
@@ -206,6 +283,11 @@ impl AuthRepo {
         next_url: Option<&str>,
         expires_at: DateTime<Utc>,
     ) -> Result<(), DbError> {
+        let mut tx = pool.begin().await?;
+        sqlx::query("DELETE FROM pending_2fa_challenges WHERE user_id = $1")
+            .bind(user_id.0)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query(
             "INSERT INTO pending_2fa_challenges (id, user_id, remember_me, next_url, expires_at)
              VALUES ($1, $2, $3, $4, $5)",
@@ -215,8 +297,9 @@ impl AuthRepo {
         .bind(remember_me)
         .bind(next_url)
         .bind(expires_at)
-        .execute(pool)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
         Ok(())
     }
 
@@ -227,7 +310,7 @@ impl AuthRepo {
         let rec = sqlx::query_as::<_, Pending2faRecord>(
             "SELECT id, user_id, remember_me, attempts, next_url, expires_at
              FROM pending_2fa_challenges
-             WHERE id = $1 AND expires_at > NOW()",
+             WHERE id = $1 AND expires_at > NOW() AND attempts < 5",
         )
         .bind(token_hash)
         .fetch_optional(pool)

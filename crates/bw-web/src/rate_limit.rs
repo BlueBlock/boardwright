@@ -85,6 +85,20 @@ pub fn scope_key_acct(lower_ident: &str) -> String {
     format!("acct:{lower_ident}")
 }
 
+#[must_use]
+pub fn scope_key_2fa_acct(user_id: i64) -> String {
+    format!("2fa_acct:{user_id}")
+}
+
+pub async fn record_2fa_account_failure(pool: &PgPool, user_id: i64) -> Option<u64> {
+    let key = scope_key_2fa_acct(user_id);
+    let rec =
+        UserRepo::record_escalating_lockout(pool, &key, LOCKOUT_WINDOW_SECS, LAYER_B_SCHEDULE)
+            .await
+            .ok();
+    rec.as_ref().and_then(remaining_lock_seconds)
+}
+
 pub async fn check_db_lockout(pool: &PgPool, scope_key: &str) -> Option<u64> {
     let rec = UserRepo::get_lockout(pool, scope_key)
         .await

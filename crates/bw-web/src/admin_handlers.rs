@@ -7,7 +7,7 @@ use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
 use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use bw_core::password::{Argon2Config, hash_password};
+use bw_core::password::{Argon2Config, hash_password, verify_password};
 use bw_core::rbac::{PermissionEvaluator, PermissionScope, ViewerIdentity};
 use bw_core::types::{
     AccountStatus, BoardId, BodyFormat, CategoryId, GroupId, PasswordScheme, UserId,
@@ -1421,16 +1421,49 @@ pub async fn admin_update_user_post(
     Ok(Redirect::to(&state.urls.url_for("/admin/users")).into_response())
 }
 
+#[derive(Debug, Deserialize)]
+pub struct AdminReset2faForm {
+    pub _csrf: Option<String>,
+    pub admin_password: Option<String>,
+}
+
 pub async fn admin_reset_user_2fa_post(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
     ResolvedClientIp(client_ip): ResolvedClientIp,
     headers: HeaderMap,
     Path(user_id): Path<i64>,
-    axum::Form(form): axum::Form<CsrfOnlyForm>,
+    axum::Form(form): axum::Form<AdminReset2faForm>,
 ) -> Result<Response, WebError> {
     let sess = require_admin_post(&auth)?;
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+
+    // Spec #2 Section 3.3: require admin password re-verification for emergency 2FA reset.
+    let scheme = sess.user.scheme();
+    if scheme != PasswordScheme::Disabled {
+        let submitted_pw = form.admin_password.as_deref().unwrap_or("");
+        if submitted_pw.is_empty() {
+            return Err(WebError::Forbidden(
+                "Please re-enter your admin password to reset two-factor authentication."
+                    .to_string(),
+            ));
+        }
+        let uname = sess.user.username.clone();
+        let stored = sess.user.password_hash.clone();
+        let pw_zero = Zeroizing::new(submitted_pw.to_string());
+        let cfg = state.argon2_config;
+        let verified = tokio::task::spawn_blocking(move || {
+            verify_password(&uname, &pw_zero, &stored, scheme, cfg)
+        })
+        .await
+        .map_err(|e| WebError::Internal(e.to_string()))?;
+        if !verified.valid {
+            return Err(WebError::Forbidden(
+                "Admin password verification failed.".to_string(),
+            ));
+        }
+    }
+
     AdminRepo::admin_reset_user_2fa(&state.pool, UserId(user_id)).await?;
     AuditRepo::record(
         &state.pool,

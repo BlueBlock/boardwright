@@ -1,14 +1,21 @@
 //! User settings handlers (`/settings/account`, `/settings/profile`, `/settings/preferences`, `/settings/sessions`).
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use axum::body::Bytes;
 use axum::extract::{Extension, State};
 use axum::http::{HeaderMap, HeaderValue, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
 use bw_core::password::{hash_password, verify_password};
+use bw_core::totp::{
+    decrypt_totp_secret_with_keyring, generate_recovery_codes, hash_recovery_code_v2,
+    recovery_code_candidate_hashes, verify_totp_code,
+};
 use bw_core::types::{BodyFormat, PasswordScheme};
 use bw_db::auth::AuthRepo;
 use bw_db::beyond::PasskeyRepo;
+use bw_db::moderation::AuditRepo;
 use bw_db::profile::ProfileRepo;
 use bw_db::users::UserRepo;
 use bw_db::wave2::DataExportRepo;
@@ -17,6 +24,7 @@ use rand::RngCore as _;
 use rand::rngs::OsRng;
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
+use sqlx::types::ipnetwork::IpNetwork;
 use zeroize::Zeroizing;
 
 use crate::auth_handlers::{MintSessionOptions, mint_session};
@@ -42,6 +50,7 @@ pub struct AccountSettingsForm {
     pub action: String,
     pub current_password: Option<String>,
     pub new_password: Option<String>,
+    pub totp_code: Option<String>,
     pub email: Option<String>,
     pub allowed_login_cidrs: Option<String>,
 }
@@ -98,11 +107,41 @@ async fn render_settings_account(
     error: Option<String>,
     new_feed_token: Option<String>,
 ) -> Result<Response, WebError> {
+    render_settings_account_with_codes(
+        state,
+        nonce,
+        sess,
+        client_ip,
+        notice,
+        error,
+        new_feed_token,
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn render_settings_account_with_codes(
+    state: &AppState,
+    nonce: &CspNonce,
+    sess: &crate::auth_middleware::AuthenticatedSession,
+    client_ip: std::net::IpAddr,
+    notice: Option<String>,
+    error: Option<String>,
+    new_feed_token: Option<String>,
+    new_recovery_codes: Option<Vec<String>>,
+) -> Result<Response, WebError> {
     let auth_ctx = AuthContext {
         session: Some(sess.clone()),
     };
     let ctx = load_viewer_context(state, &auth_ctx).await?;
     let totp = AuthRepo::get_user_totp(&state.pool, sess.user.user_id()).await?;
+    let totp_enabled = totp.is_some_and(|t| t.enabled);
+    let recovery_codes_remaining = if totp_enabled {
+        AuthRepo::count_unused_recovery_codes(&state.pool, sess.user.user_id()).await?
+    } else {
+        0
+    };
     let passkeys = PasskeyRepo::list_for_user(&state.pool, sess.user.user_id()).await?;
     let passkeys_vm: Vec<serde_json::Value> = passkeys
         .into_iter()
@@ -164,7 +203,9 @@ async fn render_settings_account(
             "unread_pms_badge": ctx.unread_pms_badge,
             "unread_notifs_badge": ctx.unread_notifs_badge,
             "email": sess.user.email,
-            "totp_enabled": totp.is_some_and(|t| t.enabled),
+            "totp_enabled": totp_enabled,
+            "recovery_codes_remaining": recovery_codes_remaining,
+            "new_recovery_codes": new_recovery_codes,
             "passkeys": passkeys_vm,
             "data_exports": data_exports_vm,
             "has_feed_token": has_feed_token.is_some(),
@@ -400,20 +441,8 @@ pub async fn settings_account_post(
             render_settings_account(&state, &nonce, sess, client_ip, Some(notice), None, None).await
         }
         "disable_2fa" => {
-            let must_2fa: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM groups WHERE id = ANY($1) AND require_2fa = TRUE)",
-            )
-            .bind(
-                sess.identity
-                    .effective_group_ids
-                    .iter()
-                    .map(|g| g.0)
-                    .collect::<Vec<_>>(),
-            )
-            .fetch_one(&state.pool)
-            .await
-            .map_err(bw_db::error::DbError::from)?;
-            if must_2fa {
+            let uid = sess.user.user_id();
+            if AuthRepo::user_requires_2fa(&state.pool, uid).await? {
                 return render_settings_account(
                     &state,
                     &nonce,
@@ -425,24 +454,288 @@ pub async fn settings_account_post(
                 )
                 .await;
             }
-            sqlx::query("DELETE FROM user_totp WHERE user_id = $1")
-                .bind(sess.user.id)
-                .execute(&state.pool)
+            if let Some(retry) = state.rate_limiter.check_and_record_ip_2fa(client_ip) {
+                return Err(WebError::TooManyRequests {
+                    retry_after: retry,
+                    message: "Too many 2FA verification attempts. Please wait and try again."
+                        .to_string(),
+                });
+            }
+            let Some(totp_rec) = AuthRepo::get_user_totp(&state.pool, uid)
+                .await?
+                .filter(|t| t.enabled)
+            else {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    client_ip,
+                    Some("Two-factor authentication is not currently enabled.".to_string()),
+                    None,
+                    None,
+                )
+                .await;
+            };
+
+            // Step-up re-authentication: verify current password (when enabled) AND a current TOTP/recovery code.
+            let scheme = sess.user.scheme();
+            if scheme != PasswordScheme::Disabled {
+                let cur_pw = form.current_password.as_deref().unwrap_or("");
+                if cur_pw.is_empty() {
+                    return render_settings_account(
+                        &state,
+                        &nonce,
+                        sess,
+                        client_ip,
+                        None,
+                        Some(
+                            "Enter your current password to disable two-factor authentication."
+                                .to_string(),
+                        ),
+                        None,
+                    )
+                    .await;
+                }
+                let uname = sess.user.username.clone();
+                let stored = sess.user.password_hash.clone();
+                let cur_zero = Zeroizing::new(cur_pw.to_string());
+                let cfg = state.argon2_config;
+                let verified_pw = tokio::task::spawn_blocking(move || {
+                    verify_password(&uname, &cur_zero, &stored, scheme, cfg)
+                })
                 .await
-                .map_err(bw_db::error::DbError::from)?;
-            sqlx::query("DELETE FROM user_totp_recovery_codes WHERE user_id = $1")
-                .bind(sess.user.id)
-                .execute(&state.pool)
+                .map_err(|e| WebError::Internal(e.to_string()))?;
+                if !verified_pw.valid {
+                    return render_settings_account(
+                        &state,
+                        &nonce,
+                        sess,
+                        client_ip,
+                        None,
+                        Some("Current password is incorrect.".to_string()),
+                        None,
+                    )
+                    .await;
+                }
+            }
+
+            let submitted_code = form.totp_code.as_deref().map(str::trim).unwrap_or("");
+            let (secret, _) = decrypt_totp_secret_with_keyring(
+                &state.totp_keyring,
+                uid,
+                &totp_rec.secret_encrypted,
+            )
+            .map_err(|e| WebError::Internal(e.to_string()))?;
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let mut verified_2fa = false;
+            if let Some(step) = verify_totp_code(
+                &secret,
+                submitted_code,
+                now_secs,
+                totp_rec.last_used_time_step,
+            ) {
+                verified_2fa = AuthRepo::advance_totp_time_step(&state.pool, uid, step).await?;
+            } else {
+                let candidates =
+                    recovery_code_candidate_hashes(&state.totp_keyring, uid, submitted_code);
+                if !candidates.is_empty()
+                    && AuthRepo::consume_recovery_code_any(&state.pool, uid, &candidates).await?
+                {
+                    verified_2fa = true;
+                }
+            }
+            if !verified_2fa {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    client_ip,
+                    None,
+                    Some(
+                        "Enter a valid 6-digit authenticator code or recovery code to disable 2FA."
+                            .to_string(),
+                    ),
+                    None,
+                )
+                .await;
+            }
+
+            AuthRepo::disable_user_totp(&state.pool, uid).await?;
+            let _ = AuditRepo::record(
+                &state.pool,
+                Some(uid),
+                &sess.user.display_name,
+                "user.totp_disabled",
+                "user",
+                Some(uid.0),
+                Some(IpNetwork::from(client_ip)),
+                serde_json::json!({}),
+            )
+            .await;
+
+            // Revoke all other sessions and rotate current session cookie after MFA downgrade.
+            UserRepo::delete_user_sessions(&state.pool, uid).await?;
+            let user_agent = sanitize_user_agent(&headers);
+            let minted = mint_session(
+                &state,
+                MintSessionOptions {
+                    user_id: uid,
+                    is_2fa_enrollment_only: false,
+                    remember_me: sess.remember_me,
+                    client_ip,
+                    user_agent: &user_agent,
+                },
+            )
+            .await?;
+            let mut rotated_sess = sess.clone();
+            rotated_sess.session_id_hash = minted.session_id_hash;
+            rotated_sess.csrf_token = minted.csrf_token;
+            let mut res = render_settings_account(
+                &state,
+                &nonce,
+                &rotated_sess,
+                client_ip,
+                Some("Two-factor authentication disabled and other sessions revoked.".to_string()),
+                None,
+                None,
+            )
+            .await?;
+            if let Ok(hv) = HeaderValue::from_str(&minted.cookie_header) {
+                res.headers_mut().append(header::SET_COOKIE, hv);
+            }
+            Ok(res)
+        }
+        "regenerate_recovery_codes" => {
+            let uid = sess.user.user_id();
+            if let Some(retry) = state.rate_limiter.check_and_record_ip_2fa(client_ip) {
+                return Err(WebError::TooManyRequests {
+                    retry_after: retry,
+                    message: "Too many 2FA verification attempts. Please wait and try again."
+                        .to_string(),
+                });
+            }
+            let Some(totp_rec) = AuthRepo::get_user_totp(&state.pool, uid)
+                .await?
+                .filter(|t| t.enabled)
+            else {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    client_ip,
+                    None,
+                    Some("Two-factor authentication must be enabled before regenerating recovery codes.".to_string()),
+                    None,
+                )
+                .await;
+            };
+
+            let scheme = sess.user.scheme();
+            if scheme != PasswordScheme::Disabled {
+                let cur_pw = form.current_password.as_deref().unwrap_or("");
+                if cur_pw.is_empty() {
+                    return render_settings_account(
+                        &state,
+                        &nonce,
+                        sess,
+                        client_ip,
+                        None,
+                        Some(
+                            "Enter your current password to regenerate recovery codes.".to_string(),
+                        ),
+                        None,
+                    )
+                    .await;
+                }
+                let uname = sess.user.username.clone();
+                let stored = sess.user.password_hash.clone();
+                let cur_zero = Zeroizing::new(cur_pw.to_string());
+                let cfg = state.argon2_config;
+                let verified_pw = tokio::task::spawn_blocking(move || {
+                    verify_password(&uname, &cur_zero, &stored, scheme, cfg)
+                })
                 .await
-                .map_err(bw_db::error::DbError::from)?;
-            render_settings_account(
+                .map_err(|e| WebError::Internal(e.to_string()))?;
+                if !verified_pw.valid {
+                    return render_settings_account(
+                        &state,
+                        &nonce,
+                        sess,
+                        client_ip,
+                        None,
+                        Some("Current password is incorrect.".to_string()),
+                        None,
+                    )
+                    .await;
+                }
+            }
+
+            let submitted_code = form.totp_code.as_deref().map(str::trim).unwrap_or("");
+            let (secret, _) = decrypt_totp_secret_with_keyring(
+                &state.totp_keyring,
+                uid,
+                &totp_rec.secret_encrypted,
+            )
+            .map_err(|e| WebError::Internal(e.to_string()))?;
+            let now_secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let verified_totp = if let Some(step) = verify_totp_code(
+                &secret,
+                submitted_code,
+                now_secs,
+                totp_rec.last_used_time_step,
+            ) {
+                AuthRepo::advance_totp_time_step(&state.pool, uid, step).await?
+            } else {
+                false
+            };
+            if !verified_totp {
+                return render_settings_account(
+                    &state,
+                    &nonce,
+                    sess,
+                    client_ip,
+                    None,
+                    Some(
+                        "Enter a valid 6-digit authenticator code to regenerate recovery codes."
+                            .to_string(),
+                    ),
+                    None,
+                )
+                .await;
+            }
+
+            let new_codes = generate_recovery_codes();
+            let hashes: Vec<String> = new_codes
+                .iter()
+                .map(|c| hash_recovery_code_v2(&state.totp_key, uid, c))
+                .collect();
+            AuthRepo::replace_recovery_codes(&state.pool, uid, &hashes).await?;
+            let _ = AuditRepo::record(
+                &state.pool,
+                Some(uid),
+                &sess.user.display_name,
+                "user.totp_recovery_regenerated",
+                "user",
+                Some(uid.0),
+                Some(IpNetwork::from(client_ip)),
+                serde_json::json!({}),
+            )
+            .await;
+            render_settings_account_with_codes(
                 &state,
                 &nonce,
                 sess,
                 client_ip,
-                Some("Two-factor authentication disabled.".to_string()),
+                Some("Generated 10 new single-use recovery codes. Your previous codes are no longer valid.".to_string()),
                 None,
                 None,
+                Some(new_codes),
             )
             .await
         }

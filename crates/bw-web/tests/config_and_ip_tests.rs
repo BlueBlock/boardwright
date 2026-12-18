@@ -214,3 +214,40 @@ fn cookie_names_attributes_and_duplicate_extraction() {
     assert!(response_sets_cookie(&resp_hdrs, "__Host-bw_session"));
     assert!(!response_sets_cookie(&resp_hdrs, "__Host-bw_2fa_pending"));
 }
+
+#[test]
+fn recovery_codes_support_user_binding_and_keyring_rotation() {
+    use bw_core::crypto::{SecretCipherSuite, SecretKeyring};
+    use bw_core::totp::{
+        hash_recovery_code, hash_recovery_code_v2, normalize_recovery_code,
+        recovery_code_candidate_hashes,
+    };
+    use bw_core::types::UserId;
+
+    let old_key = [0x11u8; 32];
+    let new_key = [0x22u8; 32];
+    let rotated_ring = SecretKeyring::with_fallbacks(
+        new_key,
+        vec![old_key],
+        SecretCipherSuite::CascadeAes256GcmXChaCha20V2,
+    );
+
+    let sample = "ABCD-2345-EFGH";
+    assert_eq!(
+        normalize_recovery_code(" abcd 2345-efgh "),
+        Some("ABCD2345EFGH".to_string())
+    );
+    assert_eq!(normalize_recovery_code("short"), None);
+
+    // User-bound v2 digests differ across users even for the same code.
+    let v2_u1_old = hash_recovery_code_v2(&old_key, UserId(1), sample);
+    let v2_u2_old = hash_recovery_code_v2(&old_key, UserId(2), sample);
+    assert_ne!(v2_u1_old, v2_u2_old);
+
+    // Legacy v1 digest under old key AND v2 digest under old key both remain verifiable after key rotation!
+    let v1_old = hash_recovery_code(&old_key, sample);
+    let candidates_u1 = recovery_code_candidate_hashes(&rotated_ring, UserId(1), "abcd2345efgh");
+    assert!(candidates_u1.contains(&v2_u1_old));
+    assert!(candidates_u1.contains(&v1_old));
+    assert!(!candidates_u1.contains(&v2_u2_old));
+}

@@ -40,13 +40,35 @@
 
   <div>
     <h2 style="margin: 0 0 8px 0; font-size: 1rem;">Two-Factor Authentication (TOTP)</h2>
+    {% if new_recovery_codes and new_recovery_codes | length > 0 -%}
+      {{ ui.flash_alert("success", "Save these 10 single-use recovery codes in a safe place now; they will not be shown again:") }}
+      <pre>{% for code in new_recovery_codes %}{{ code }}
+{% endfor %}</pre>
+    {% endif -%}
     {% if totp_enabled -%}
-      <p>TOTP 2FA is <strong>enabled</strong>.</p>
-      <form method="post" action="{{ url_for('/settings/account') }}">
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <input type="hidden" name="action" value="disable_2fa">
-        <button class="bw-btn" type="submit">Disable 2FA</button>
-      </form>
+      <p style="margin: 0 0 8px 0;">TOTP 2FA is <strong>enabled</strong> &middot; Unused recovery codes remaining: <strong>{{ recovery_codes_remaining }}</strong>.</p>
+      <div style="display: grid; gap: 10px; max-width: 480px;">
+        <details>
+          <summary style="cursor: pointer; font-weight: 600;">Regenerate Recovery Codes</summary>
+          <form method="post" action="{{ url_for('/settings/account') }}" style="display: grid; gap: 8px; margin-top: 8px;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="regenerate_recovery_codes">
+            <label>Current Password <input type="password" name="current_password" required autocomplete="current-password" style="width: 100%; padding: 6px;"></label>
+            <label>Current 6-digit Authenticator Code <input type="text" name="totp_code" required inputmode="numeric" autocomplete="one-time-code" spellcheck="false" style="width: 100%; padding: 6px;"></label>
+            <div><button class="bw-btn bw-btn--primary" type="submit">Generate New Recovery Codes</button></div>
+          </form>
+        </details>
+        <details>
+          <summary style="cursor: pointer; font-weight: 600;">Disable Two-Factor Authentication</summary>
+          <form method="post" action="{{ url_for('/settings/account') }}" style="display: grid; gap: 8px; margin-top: 8px;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="action" value="disable_2fa">
+            <label>Current Password <input type="password" name="current_password" required autocomplete="current-password" style="width: 100%; padding: 6px;"></label>
+            <label>6-digit Authenticator Code or Recovery Code <input type="text" name="totp_code" required autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" style="width: 100%; padding: 6px;"></label>
+            <div><button class="bw-btn" type="submit">Disable 2FA</button></div>
+          </form>
+        </details>
+      </div>
     {% else -%}
       <a class="bw-btn bw-btn--primary" href="{{ url_for('/settings/account/2fa-setup') }}">Set up TOTP 2FA</a>
     {% endif -%}

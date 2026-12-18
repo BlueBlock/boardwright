@@ -161,6 +161,16 @@ impl SecretKeyring {
         *self.active
     }
 
+    /// Returns all key material in priority order (active key first, then fallback keys),
+    /// wrapped in `Zeroizing` so callers can verify rotated MACs without leaking raw key copies.
+    #[must_use]
+    pub fn all_key_bytes(&self) -> Vec<Zeroizing<[u8; 32]>> {
+        let mut keys = Vec::with_capacity(1 + self.fallbacks.len());
+        keys.push(self.active.clone());
+        keys.extend(self.fallbacks.iter().cloned());
+        keys
+    }
+
     #[must_use]
     pub fn suite(&self) -> SecretCipherSuite {
         self.suite

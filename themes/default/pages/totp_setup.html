@@ -22,7 +22,7 @@
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <label>
           <span>Confirm 6-digit Code</span><br>
-          <input type="text" name="code" required autocomplete="one-time-code" style="width: 100%; padding: 8px;">
+          <input type="text" name="code" required inputmode="numeric" pattern="[0-9 ]*" autocomplete="one-time-code" spellcheck="false" style="width: 100%; padding: 8px;">
         </label>
         <button class="bw-btn bw-btn--primary" type="submit">Enable 2FA</button>
       </form>
