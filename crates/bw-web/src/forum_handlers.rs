@@ -714,6 +714,8 @@ struct TopicRowVm {
     is_sticky: bool,
     is_locked: bool,
     is_unread: bool,
+    unread_count: i64,
+    unread_count_label: String,
     is_solved: bool,
     has_poll: bool,
     has_attachments: bool,
@@ -864,18 +866,23 @@ pub async fn board_view_get(
         .filter(|b| allowed_set.contains(&BoardId(b.id)))
         .collect();
 
-    let (board_cutoff, topic_read_map, sub_unread) = if let Some(sess) = &auth.session {
+    let (board_cutoff, topic_read_map, topic_unread_counts, sub_unread) = if let Some(sess) =
+        &auth.session
+    {
         let uid = sess.user.user_id();
         let bc = ReadStateRepo::get_board_cutoff(&state.pool, uid, board_id).await?;
         let tids: Vec<TopicId> = topics.iter().map(|t| TopicId(t.id)).collect();
         let trm = ReadStateRepo::list_topic_read_map(&state.pool, uid, &tids).await?;
+        let tuc =
+            ReadStateRepo::topic_unread_counts(&state.pool, uid, sess.user.read_cutoff(), &tids)
+                .await?;
         let sub_ids: Vec<BoardId> = subboards_raw.iter().map(|s| BoardId(s.id)).collect();
         let su =
             ReadStateRepo::board_unread_flags(&state.pool, uid, sess.user.read_cutoff(), &sub_ids)
                 .await?;
-        (bc, trm, su)
+        (bc, trm, tuc, su)
     } else {
-        (None, HashMap::new(), HashSet::new())
+        (None, HashMap::new(), HashMap::new(), HashSet::new())
     };
 
     let subboard_vms: Vec<serde_json::Value> = subboards_raw
@@ -1015,6 +1022,15 @@ pub async fn board_view_get(
                 lp.author_avatar_url.as_deref(),
             )
         });
+        let unread_count = if is_unread {
+            topic_unread_counts
+                .get(&TopicId(t.id))
+                .copied()
+                .unwrap_or(1)
+        } else {
+            0
+        };
+        let unread_count_label = crate::unread_handlers::format_unread_count_label(unread_count);
         topic_vms.push(TopicRowVm {
             id: t.id,
             title: t.title.clone(),
@@ -1024,6 +1040,8 @@ pub async fn board_view_get(
             is_sticky: t.is_sticky,
             is_locked: t.is_locked,
             is_unread,
+            unread_count,
+            unread_count_label,
             is_solved: solved_set.contains(&t.id),
             has_poll: t.poll_id.is_some(),
             has_attachments: attach_topic_set.contains(&t.id),
@@ -1633,6 +1651,48 @@ pub async fn topic_view_get(
     )
     .await;
 
+    let mut first_new_post_id: Option<i64> = None;
+    let mut new_posts_on_page: usize = 0;
+    let mut has_older_read_above = false;
+    for p in &posts {
+        let is_new_p = pre_effective_cutoff.is_some_and(|cut| p.id > cut.0);
+        if is_new_p {
+            new_posts_on_page += 1;
+            if first_new_post_id.is_none() {
+                first_new_post_id = Some(p.id);
+            }
+        } else if first_new_post_id.is_none() {
+            has_older_read_above = true;
+        }
+    }
+    let show_new_posts_divider = first_new_post_id.is_some()
+        && (has_older_read_above
+            || (pagination.page > 1
+                && pre_effective_cutoff.is_some_and(|cut| {
+                    cut.0 > 0 && topic.first_post_id.is_some_and(|fp| cut.0 >= fp)
+                })));
+    let topic_has_unread_after_page = pre_effective_cutoff.is_some_and(|cut| {
+        !has_post_filter
+            && pagination.page < pagination.total_pages
+            && topic
+                .last_post_id
+                .is_some_and(|lpid| lpid > cut.0 && page_max_post_id.is_none_or(|pm| lpid > pm.0))
+    });
+    let jump_unread_later_url = if topic_has_unread_after_page && new_posts_on_page == 0 {
+        Some(state.urls.url_for(&format!("/topics/{}/unread", topic.id)))
+    } else {
+        None
+    };
+    let (more_unread_next_page, more_unread_next_page_url) = if topic_has_unread_after_page {
+        let next_p = pagination.page + 1;
+        (
+            Some(next_p),
+            Some(format!("{topic_base_url}?page={next_p}")),
+        )
+    } else {
+        (None, None)
+    };
+
     let mut post_vms = Vec::with_capacity(posts.len());
     for (idx, p) in posts.into_iter().enumerate() {
         let ordinal = offset + i64::try_from(idx).unwrap_or(0) + 1;
@@ -1967,6 +2027,15 @@ pub async fn topic_view_get(
             "mod_tools": mod_tools_vm,
             "poll": poll_vm,
             "posts": post_vms,
+            "first_new_post_id": first_new_post_id,
+            "new_posts_on_page": new_posts_on_page,
+            "show_new_posts_divider": show_new_posts_divider,
+            "jump_unread_later_url": jump_unread_later_url,
+            "more_unread_next_page": more_unread_next_page,
+            "more_unread_next_page_url": more_unread_next_page_url,
+            "page_max_post_id": page_max_post_id.map_or(0, |p| p.0),
+            "eff_posts_per_page": eff_posts_per_page,
+            "has_post_filter": has_post_filter,
             "pagination": pagination,
             "can_reply": can_reply,
             "reply_ban": reply_ban_vm,

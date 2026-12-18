@@ -3237,3 +3237,104 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
     max-width: none;
   }
 }
+
+/* ==========================================================================
+   v1.5.8 Phase 1: Unread Divider, Post Accent, :target Arrival & +N Counts
+   ========================================================================== */
+.bw-new-posts-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+  color: var(--bw-warning, #f59e0b);
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.bw-new-posts-divider::before,
+.bw-new-posts-divider::after {
+  content: "";
+  flex: 1;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--bw-warning, #f59e0b));
+  opacity: 0.75;
+}
+
+.bw-new-posts-divider::after {
+  background: linear-gradient(90deg, var(--bw-warning, #f59e0b), transparent);
+}
+
+.bw-new-posts-divider span {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--bw-warning-soft, rgba(245, 158, 11, 0.14));
+  border: 1px solid var(--bw-warning, #f59e0b);
+  white-space: nowrap;
+}
+
+.bw-post.is-new,
+.bw-ignored-post.is-new {
+  border-left: 3px solid var(--bw-warning, #f59e0b);
+}
+
+.bw-post.is-new .bw-post-header,
+.bw-post.is-new .bw-post-mobile-bar {
+  background: var(--bw-bg-unread-tint, var(--bw-bg-subtle));
+}
+
+@keyframes bw-target-arrival {
+  0% {
+    box-shadow: 0 0 0 3px var(--bw-accent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.bw-post:target,
+.bw-ignored-post:target {
+  outline: 2px solid var(--bw-accent);
+  outline-offset: 1px;
+  animation: bw-target-arrival 1.8s ease-out 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bw-post:target,
+  .bw-ignored-post:target {
+    animation: none;
+  }
+}
+
+.bw-unread-count {
+  font-weight: 700;
+  opacity: 0.92;
+  font-variant-numeric: tabular-nums;
+}
+
+.bw-more-unread-cue {
+  display: flex;
+  justify-content: flex-end;
+  margin: 10px 0 6px;
+}
+
+.bw-unread-row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+}
+
+@media (max-width: 720px) {
+  .bw-unread-row-actions {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .bw-new-posts-divider span {
+    white-space: normal;
+    text-align: center;
+  }
+}

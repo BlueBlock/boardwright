@@ -169,7 +169,7 @@
       </tr>
       {% else -%}
         {% for t in topics -%}
-        <tr class="bw-topic-row{% if t.is_unread %} is-unread{% endif %}">
+        <tr class="bw-topic-row{% if t.is_unread %} is-unread{% endif %}" data-topic-id="{{ t.id }}">
           {% if bulk_mod and bulk_mod.show -%}
           <td class="bw-col-check">
             <input type="checkbox" name="topic_ids" value="{{ t.id }}" aria-label="Select {{ t.title }}" data-bw-bulk-item>
@@ -183,7 +183,7 @@
           <td>
             <div class="bw-topic-title-line">
               {% if t.is_unread -%}
-                <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}">New</a>
+                <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}" data-bw-unread-pill>New{% if t.unread_count_label %} <span class="bw-unread-count">+{{ t.unread_count_label }}</span>{% endif %}</a>
               {% endif -%}
               {% if t.is_solved -%}
                 <span class="bw-badge bw-badge--member">Solved</span>

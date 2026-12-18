@@ -1,0 +1,217 @@
+{% if p.is_ignored_author -%}
+<details id="post-{{ p.id }}" class="bw-panel bw-ignored-post{% if p.is_new %} is-new{% endif %}" data-post-id="{{ p.id }}" style="padding: 10px 14px; margin-bottom: 10px;">
+  <summary style="cursor: pointer;">Post #{{ p.ordinal }} by ignored user ({{ p.author_name }}){% if p.is_new %} &middot; New{% endif %} — Click to reveal</summary>
+  <div class="bw-post-body" data-bw-post-body="{{ p.id }}" style="margin-top: 8px;">{{ p.body_html | safe }}</div>
+</details>
+{% else -%}
+<article id="post-{{ p.id }}" class="bw-post{% if p.is_new %} is-new{% endif %}" data-post-id="{{ p.id }}">
+  <div class="bw-post-mobile-bar">
+    <div class="bw-post-mobile-user">
+      {% if p.author_is_online %}<span class="bw-online-dot" title="Online now" aria-label="Online"></span>{% endif %}
+      <a class="bw-author-name" href="{{ p.author_url | default('#', true) }}">{{ p.author_name }}</a>
+      {% if p.is_op %}<span class="bw-badge bw-badge--op" title="Original Poster">OP</span>{% endif %}
+      {% if p.is_new %}{{ ui.badge("New", "new") }}{% endif %}
+      {% if p.author_group %}{{ ui.badge(p.author_group, p.author_badge_variant) }}{% endif %}
+    </div>
+    <a href="{{ p.permalink_url }}">#{{ p.ordinal }} &middot; <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time></a>
+  </div>
+
+  <div class="bw-post-grid">
+    <aside class="bw-post-author">
+      <div class="bw-author-heading">
+        {% if p.author_is_online %}<span class="bw-online-dot" title="Online now" aria-label="Online"></span>{% endif %}
+        {% if p.author_url -%}
+          <a class="bw-author-name" href="{{ p.author_url }}">{{ p.author_name }}</a>
+        {% else -%}
+          <span class="bw-author-name">{{ p.author_name }}</span>
+        {% endif -%}
+        {% if p.is_op %}<span class="bw-badge bw-badge--op" title="Original Poster">OP</span>{% endif %}
+      </div>
+      {% if p.author_group %}{{ ui.badge(p.author_group, p.author_badge_variant) }}{% endif %}
+      {% if p.author_custom_title %}<span>{{ p.author_custom_title }}</span>{% endif %}
+      {% if p.author_avatar_url -%}
+        <img class="bw-author-avatar" src="{{ p.author_avatar_url }}" alt="{{ p.author_name }} avatar">
+      {% endif -%}
+      <div class="bw-author-meta">
+        <div>Posts: {{ p.author_post_count }}</div>
+        {% if p.author_joined_label %}<div>Joined: {{ p.author_joined_label }}</div>{% endif %}
+      </div>
+    </aside>
+
+    <div class="bw-post-main">
+      <header class="bw-post-header">
+        <div>
+          <a href="{{ p.permalink_url }}"><strong>#{{ p.ordinal }}</strong></a>
+          <button type="button" class="bw-copy-link-btn" data-bw-copy-link="{{ p.permalink_url }}" title="Copy permalink to Post #{{ p.ordinal }}">Copy Link</button> &middot;
+          <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time>
+          {% if p.is_new %}{{ ui.badge("New", "new") }}{% endif %}
+          {% if p.is_deleted %}{{ ui.badge("Deleted", "warn") }}{% endif %}
+          {% if p.is_unapproved %}{{ ui.badge("Unapproved", "warn") }}{% endif %}
+          <span class="bw-post-live-status" data-bw-post-live-status="{{ p.id }}" hidden></span>
+        </div>
+        <div>{% if p.body_format == "smf_bbcode" %}BBCode{% else %}Markdown{% endif %}</div>
+      </header>
+
+      <div class="bw-post-body" data-bw-post-body="{{ p.id }}">
+        {{ p.body_html | safe }}
+      </div>
+      <div class="bw-quickedit-slot" data-bw-quickedit-slot="{{ p.id }}" hidden></div>
+
+      {% if p.attachments | length > 0 -%}
+      <section class="bw-attachments" aria-label="Attachments">
+        <h3 class="bw-attachments-title">Attachments ({{ p.attachments | length }})</h3>
+        <div class="bw-attach-grid">
+          {% for a in p.attachments -%}
+            {% if a.is_image and a.can_view_inline -%}
+            <button type="button" class="bw-attach-thumb" data-bw-lightbox data-full-src="{{ a.url }}" data-caption="{{ a.filename }} ({{ a.size_label }})">
+              <img src="{{ a.url }}" alt="{{ a.filename }}" loading="lazy">
+              <span class="bw-attach-thumb-meta">{{ a.filename }} ({{ a.size_label }})</span>
+            </button>
+            {% elif a.is_video and a.can_view_inline -%}
+            <figure class="bw-attach-media">
+              <video controls preload="metadata" src="{{ a.url }}"></video>
+              <figcaption>
+                <a href="{{ a.url }}">{{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})</a>
+              </figcaption>
+            </figure>
+            {% elif a.is_audio and a.can_view_inline -%}
+            <figure class="bw-attach-media bw-attach-media--audio">
+              <audio controls preload="metadata" src="{{ a.url }}"></audio>
+              <figcaption>
+                <a href="{{ a.url }}">{{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})</a>
+              </figcaption>
+            </figure>
+            {% else -%}
+            <a class="bw-attach-file" href="{{ a.url }}">
+              {{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})
+            </a>
+            {% endif -%}
+          {% endfor -%}
+        </div>
+      </section>
+      {% endif -%}
+
+      {% if p.edited_label -%}
+      <div class="bw-post-edited">
+        Last edited {{ p.edited_label }}{% if p.edit_reason %} — {{ p.edit_reason }}{% endif %}
+        {% if p.revisions_url %} &middot; <a href="{{ p.revisions_url }}">History</a>{% endif %}
+      </div>
+      {% elif p.revisions_url -%}
+      <div class="bw-post-edited">
+        <a href="{{ p.revisions_url }}">Revision History</a>
+      </div>
+      {% endif -%}
+
+      {% if p.author_signature_html -%}
+      <div class="bw-signature">{{ p.author_signature_html | safe }}</div>
+      {% endif -%}
+
+      {% if reactions_enabled and p.reactions | length > 0 -%}
+      <div class="bw-reactions-bar" aria-label="Post reactions" data-bw-reactions-post="{{ p.id }}">
+        {% for rx in p.reactions -%}
+          {% if viewer_authenticated -%}
+          <form method="post" action="{{ url_for('/plugins/reactions/toggle') }}" style="display: inline;" data-bw-reaction-form>
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="post_id" value="{{ p.id }}">
+            <input type="hidden" name="reaction_key" value="{{ rx.reaction_key }}">
+            <button class="bw-reaction-pill{% if rx.reacted %} bw-reaction-pill--active{% endif %}" type="submit" title="{{ rx.label }}" data-bw-rx-key="{{ rx.reaction_key }}">
+              <span>{{ rx.emoji }}</span>
+              <span data-bw-rx-count>{{ rx.count }}</span>
+            </button>
+          </form>
+          {% elif rx.count > 0 -%}
+          <span class="bw-reaction-pill" title="{{ rx.label }}" data-bw-rx-key="{{ rx.reaction_key }}">
+            <span>{{ rx.emoji }}</span>
+            <span data-bw-rx-count>{{ rx.count }}</span>
+          </span>
+          {% endif -%}
+        {% endfor -%}
+      </div>
+      {% endif -%}
+
+      <footer class="bw-post-actions" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+        {% if can_reply -%}
+          <button class="bw-btn bw-btn--sm" type="button" data-bw-quickquote data-quote-url="{{ url_for('/posts/' ~ p.id ~ '/quote') }}" data-post-id="{{ p.id }}" data-author="{{ p.author_name }}">{{ icons.icon("quote", "") }} Quote</button>
+          <button class="bw-btn bw-btn--sm" type="button" data-bw-multiquote data-post-id="{{ p.id }}" data-author="{{ p.author_name }}">+ Multi-Quote</button>
+        {% endif -%}
+        {% if p.is_solution -%}
+          <span class="bw-badge bw-badge--new">Accepted Solution</span>
+        {% endif -%}
+        {% if p.can_mark_solution -%}
+          <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/solution') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="post_id" value="{% if p.is_solution %}0{% else %}{{ p.id }}{% endif %}">
+            <button class="bw-btn bw-btn--sm" type="submit">{% if p.is_solution %}Unmark Solution{% else %}Mark Solution{% endif %}</button>
+          </form>
+        {% endif -%}
+        {% if p.threadmark_label -%}
+          <span class="bw-badge">Threadmark: {{ p.threadmark_label }}</span>
+          {% if p.can_threadmark -%}
+          <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/threadmarks/' ~ p.id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Remove Threadmark</button>
+          </form>
+          {% endif -%}
+        {% elif p.can_threadmark -%}
+          <details class="bw-inline-popover">
+            <summary class="bw-btn bw-btn--sm">+ Threadmark</summary>
+            <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/threadmarks') }}" class="bw-inline-popover-panel">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="post_id" value="{{ p.id }}">
+              <input type="text" name="label" placeholder="Threadmark label..." required>
+              <button class="bw-btn bw-btn--sm bw-btn--primary" type="submit">Save</button>
+            </form>
+          </details>
+        {% endif -%}
+        {% if p.can_edit -%}
+          <button class="bw-btn bw-btn--sm" type="button" data-bw-quickedit data-post-id="{{ p.id }}" data-edit-data-url="{{ url_for('/posts/' ~ p.id ~ '/edit-data') }}" data-edit-post-url="{{ p.edit_url }}" data-upload-url="{{ url_for('/composer/attachments') }}" data-delete-attach-base="{{ url_for('/composer/attachments') }}" data-csrf="{{ csrf_token }}">{{ icons.icon("edit", "") }} Quick Edit</button>
+          <a class="bw-btn bw-btn--sm" href="{{ p.edit_url }}">Full Edit</a>
+        {% endif -%}
+        {% if p.can_bookmark -%}
+          <form method="post" action="{{ url_for('/plugins/bookmarks/toggle') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="post_id" value="{{ p.id }}">
+            <button class="bw-btn bw-btn--sm" type="submit">{% if p.bookmarked %}Bookmarked{% else %}Bookmark{% endif %}</button>
+          </form>
+        {% endif -%}
+        {% if viewer_authenticated and not p.is_deleted and not p.is_unapproved -%}
+          <form method="post" action="{{ url_for('/topics/' ~ topic.id ~ '/mark-unread') }}" data-bw-mark-unread-form data-topic-id="{{ topic.id }}" data-post-id="{{ p.id }}" style="display: inline;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="post_id" value="{{ p.id }}">
+            <button class="bw-btn bw-btn--sm" type="submit" title="Roll your read pointer back to mark this post and newer replies as unread">Mark Unread From Here</button>
+          </form>
+        {% endif -%}
+        {% if p.can_approve -%}
+          <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/approve') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Approve</button>
+          </form>
+        {% endif -%}
+        {% if p.can_delete -%}
+          {% if p.is_deleted -%}
+          <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/restore') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Restore</button>
+          </form>
+          {% else -%}
+          <form method="post" action="{{ url_for('/mod/posts/' ~ p.id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+          </form>
+          {% endif -%}
+        {% endif -%}
+        {% if p.can_report -%}
+          <details class="bw-inline-popover">
+            <summary class="bw-btn bw-btn--sm">{{ icons.icon("report", "") }} Report</summary>
+            <form method="post" action="{{ url_for('/posts/' ~ p.id ~ '/report') }}" class="bw-inline-popover-panel">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="text" name="reason" placeholder="Report reason..." required>
+              <button class="bw-btn bw-btn--sm bw-btn--primary" type="submit">Submit Report</button>
+            </form>
+          </details>
+        {% endif -%}
+      </footer>
+    </div>
+  </div>
+</article>
+{% endif -%}

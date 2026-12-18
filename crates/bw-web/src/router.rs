@@ -90,7 +90,7 @@ use crate::social_handlers::{
 };
 use crate::state::AppState;
 use crate::unread_handlers::{
-    mark_read_post, topic_unread_jump_get, unread_get, unread_replies_get,
+    mark_read_post, topic_mark_unread_post, topic_unread_jump_get, unread_get, unread_replies_get,
 };
 use crate::v14_handlers::{
     admin_announcement_create_post, admin_announcement_delete_post, admin_announcement_toggle_post,
@@ -121,6 +121,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/topics/{id_and_slug}", get(topic_view_get))
         .route("/topics/{topic_id}/unread", get(topic_unread_jump_get))
+        .route(
+            "/topics/{topic_id}/mark-unread",
+            post(topic_mark_unread_post),
+        )
         .route("/topics/{topic_id}/reply", get(reply_get).post(reply_post))
         .route(
             "/topics/{topic_id}/threadmarks",

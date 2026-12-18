@@ -2178,5 +2178,104 @@
     initLiveSseUpdates();
     initReactionButtons();
     initMentionAutocomplete();
+    initUnreadErgonomics();
   });
+
+  function initUnreadErgonomics() {
+    document.querySelectorAll("form[data-bw-quick-mark-read]").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const btn = form.querySelector("button[type='submit']");
+        const row = form.closest("tr");
+        const topicId = Number(form.getAttribute("data-topic-id") || "0");
+        if (btn) btn.disabled = true;
+        try {
+          const params = new URLSearchParams(new FormData(form));
+          const resp = await fetch(form.action, {
+            method: "POST",
+            headers: { accept: "application/json" },
+            body: params
+          });
+          if (!resp.ok) {
+            form.submit();
+            return;
+          }
+          const data = await resp.json();
+          if (row) {
+            row.classList.remove("is-unread");
+            row.style.opacity = "0.45";
+            setTimeout(() => row.remove(), 180);
+          }
+          if (typeof data.unread_badge === "string") {
+            const badge = document.getElementById("bw-nav-unread");
+            if (badge) {
+              badge.textContent = data.unread_badge;
+              badge.setAttribute("data-count", data.unread_badge);
+            }
+          }
+          if (window._bwBroadcastSync) {
+            window._bwBroadcastSync({ type: "topic_read", topic_id: topicId, unread_badge: data.unread_badge });
+          }
+        } catch (_) {
+          form.submit();
+        }
+      });
+    });
+
+    document.addEventListener("submit", async (e) => {
+      const form = e.target && e.target.closest ? e.target.closest("form[data-bw-mark-unread-form]") : null;
+      if (!form) return;
+      e.preventDefault();
+      const btn = form.querySelector("button[type='submit']");
+      if (btn) btn.disabled = true;
+      try {
+        const params = new URLSearchParams(new FormData(form));
+        const resp = await fetch(form.action, {
+          method: "POST",
+          headers: { accept: "application/json" },
+          body: params
+        });
+        if (!resp.ok) {
+          form.submit();
+          return;
+        }
+        const data = await resp.json();
+        const flash = document.getElementById("bw-flash");
+        if (flash) {
+          const alert = document.createElement("div");
+          alert.className = data.clamped_by_cutoff ? "bw-alert bw-alert--warn" : "bw-alert bw-alert--info";
+          alert.textContent = data.message || "Marked unread from this post.";
+          if (!data.clamped_by_cutoff && data.board_url) {
+            const sep = document.createTextNode(" ");
+            const link = document.createElement("a");
+            link.href = data.board_url;
+            link.textContent = "Return to board";
+            alert.appendChild(sep);
+            alert.appendChild(link);
+          }
+          flash.textContent = "";
+          flash.appendChild(alert);
+          alert.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        if (typeof data.unread_badge === "string") {
+          const badge = document.getElementById("bw-nav-unread");
+          if (badge) {
+            badge.textContent = data.unread_badge;
+            badge.setAttribute("data-count", data.unread_badge);
+          }
+        }
+        if (window._bwBroadcastSync) {
+          window._bwBroadcastSync({
+            type: "topic_unread",
+            topic_id: data.topic_id,
+            unread_badge: data.unread_badge
+          });
+        }
+      } catch (_) {
+        form.submit();
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
 })();

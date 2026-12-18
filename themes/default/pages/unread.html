@@ -41,14 +41,29 @@
       <tr><td colspan="4" style="padding: 16px;">You are caught up — no unread topics!</td></tr>
       {% else -%}
         {% for t in topics -%}
-        <tr class="is-unread">
+        <tr class="bw-topic-row is-unread" data-topic-id="{{ t.id }}" data-board-id="{{ t.board_id }}">
           <td class="bw-col-icon">{{ icons.icon("unread", "Unread") }}</td>
           <td>
-            <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}">Jump Unread</a>
-            <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
+            <div class="bw-topic-title-line">
+              <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}" data-bw-unread-pill>Jump Unread{% if t.unread_count_label %} <span class="bw-unread-count">+{{ t.unread_count_label }}</span>{% endif %}</a>
+              <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
+            </div>
           </td>
           <td class="bw-col-stats">{{ t.reply_count }} Replies<br>{{ t.view_count }} Views</td>
-          <td class="bw-col-lastpost">{{ t.last_post_label }}</td>
+          <td class="bw-col-lastpost">
+            <div class="bw-unread-row-actions">
+              <time datetime="{{ t.last_post_iso }}">{{ t.last_post_label }}</time>
+              {% if t.last_post_id > 0 -%}
+              <form method="post" action="{{ url_for('/mark-read') }}" data-bw-quick-mark-read data-topic-id="{{ t.id }}" style="display: inline;">
+                <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                <input type="hidden" name="scope" value="topics">
+                <input type="hidden" name="topic_ids" value="{{ t.id }}">
+                <input type="hidden" name="cutoff_post_id" value="{{ t.last_post_id }}">
+                <button class="bw-btn bw-btn--sm" type="submit" title="Mark this topic read up to its latest visible post">Mark read</button>
+              </form>
+              {% endif -%}
+            </div>
+          </td>
         </tr>
         {% endfor -%}
       {% endif -%}

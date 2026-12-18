@@ -14,6 +14,13 @@ pub struct FirstUnreadLocation {
     pub page: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MarkUnreadFromHereResult {
+    pub preceding_post_id: i64,
+    pub effective_floor: i64,
+    pub clamped_by_cutoff: bool,
+}
+
 pub struct ReadStateRepo;
 
 impl ReadStateRepo {
@@ -516,5 +523,112 @@ impl ReadStateRepo {
             .into_iter()
             .map(|(tid, lrp, unw)| (TopicId(tid), (PostId(lrp), unw)))
             .collect())
+    }
+
+    /// Batched per-topic unread visible post counts (capped at 100 for `99+` display).
+    /// Zero N+1 queries across board_view and /unread listings.
+    pub async fn topic_unread_counts(
+        pool: &PgPool,
+        user_id: UserId,
+        user_read_cutoff: PostId,
+        topic_ids: &[TopicId],
+    ) -> Result<HashMap<TopicId, i64>, DbError> {
+        if topic_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids: Vec<i64> = topic_ids.iter().map(|t| t.0).collect();
+        let rows: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT t.id,
+                    LEAST(COUNT(p.id), 100)::bigint AS unread_count
+             FROM topics t
+             LEFT JOIN topic_read_state trs
+                    ON trs.topic_id = t.id AND trs.user_id = $1
+             LEFT JOIN board_read_state brs
+                    ON brs.board_id = t.board_id AND brs.user_id = $1
+             JOIN posts p
+               ON p.topic_id = t.id
+              AND p.deleted_at IS NULL
+              AND p.is_approved = TRUE
+              AND p.id > GREATEST(
+                    $2::bigint,
+                    COALESCE(brs.mark_read_cutoff_post_id, 0),
+                    COALESCE(trs.last_read_post_id, 0)
+                  )
+             WHERE t.id = ANY($3)
+               AND t.deleted_at IS NULL
+               AND t.is_approved = TRUE
+               AND NOT COALESCE(trs.is_unwatched, FALSE)
+             GROUP BY t.id",
+        )
+        .bind(user_id.0)
+        .bind(user_read_cutoff.0.max(0))
+        .bind(&ids)
+        .fetch_all(pool)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|(tid, cnt)| (TopicId(tid), cnt))
+            .collect())
+    }
+
+    /// Deliberate user-initiated "Mark unread from here" action (`BP-025`).
+    /// Sets `topic_read_state.last_read_post_id` to the immediately preceding visible post ID
+    /// (bypassing monotonic `GREATEST` strictly for this explicit user action), while reporting
+    /// whether a newer global (`users.read_cutoff_post_id`) or board (`board_read_state`) cutoff
+    /// supersedes `target_post_id` without corrupting other topics' cutoffs.
+    pub async fn mark_topic_unread_from_post(
+        pool: &PgPool,
+        user_id: UserId,
+        board_id: BoardId,
+        topic_id: TopicId,
+        target_post_id: PostId,
+    ) -> Result<MarkUnreadFromHereResult, DbError> {
+        let preceding_post_id: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(id), 0)
+             FROM posts
+             WHERE topic_id = $1
+               AND deleted_at IS NULL
+               AND is_approved = TRUE
+               AND id < $2",
+        )
+        .bind(topic_id.0)
+        .bind(target_post_id.0)
+        .fetch_one(pool)
+        .await?;
+
+        let effective_floor: i64 = sqlx::query_scalar(
+            "SELECT GREATEST(
+                 u.read_cutoff_post_id,
+                 COALESCE((SELECT mark_read_cutoff_post_id FROM board_read_state WHERE user_id = $1 AND board_id = $2), 0)
+             )
+             FROM users u
+             WHERE u.id = $1",
+        )
+        .bind(user_id.0)
+        .bind(board_id.0)
+        .fetch_optional(pool)
+        .await?
+        .ok_or_else(|| DbError::NotFound(format!("user {}", user_id.0)))?;
+
+        sqlx::query(
+            "INSERT INTO topic_read_state (user_id, topic_id, last_read_post_id, is_unwatched, updated_at)
+             VALUES ($1, $2, $3, FALSE, NOW())
+             ON CONFLICT (user_id, topic_id) DO UPDATE
+             SET last_read_post_id = EXCLUDED.last_read_post_id,
+                 is_unwatched = FALSE,
+                 updated_at = NOW()",
+        )
+        .bind(user_id.0)
+        .bind(topic_id.0)
+        .bind(preceding_post_id)
+        .execute(pool)
+        .await?;
+
+        Ok(MarkUnreadFromHereResult {
+            preceding_post_id,
+            effective_floor,
+            clamped_by_cutoff: effective_floor >= target_post_id.0,
+        })
     }
 }
