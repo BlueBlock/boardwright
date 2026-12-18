@@ -378,7 +378,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ---
 
-## Approved (`v1.5.8` — Unread Ergonomics, Real-Time SSE Live Experience, Dynamic Presence & Composable Feature Packs)
+## Implemented (`v1.5.8` — Unread Ergonomics, Real-Time SSE Live Experience, Dynamic Presence & Composable Feature Packs)
 
 > **Promoted from:** `IDEA-001` through `IDEA-016`  
 > **Execution Milestones:**
@@ -391,7 +391,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-024` (`IDEA-001`) — Visual "New Posts" Divider, Unread Post Accent & `:target` Arrival Highlight
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Render a horizontal **`New posts since your last visit`** divider rule (`.bw-new-posts-divider`) directly above the first `is_new` post on the page when older read posts appear above it (including count label e.g. *"3 new posts below"*), with matching ASCII rule styling in `retro-bbs`.
   - Add `.is-new` to `<article class="bw-post">` (and ignored-post `<details>`) for a 3px left accent bar and subtle header tint, and surface the `New` badge inside `.bw-post-mobile-bar`.
@@ -404,7 +404,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-025` (`IDEA-002`) — "Mark Unread From Here" Post Action
 - **Type:** Feature / UX (`P3`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Add CSRF-protected `POST /topics/{topic_id}/mark-unread` (accepting `post_id`) authenticated and gated by `board.view`.
   - Compute the immediately preceding visible approved post ID in the topic (`0` if marking from the first post) and set `topic_read_state.last_read_post_id = preceding_id` (explicitly bypassing monotonic `GREATEST` for this user-initiated action).
@@ -416,7 +416,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-026` (`IDEA-009`) — Per-Topic Unread Post Count (`+N`) & Quick "Mark Read" on `/unread` Rows
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Add batched `ReadStateRepo::topic_unread_counts` (zero N+1 queries) returning unread visible post counts per topic (capped at `100` for `99+` display).
   - Render compact `+N` (or `+99+`) badge alongside `New` / `Jump Unread` on `board_view.html` and `unread.html`.
@@ -429,7 +429,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-027` (`IDEA-003`) — Fix Existing SSE Alert Mismatch, Live Nav Badges & Proxy/Visibility Hardening
 - **Type:** Confirmed Bug + Hardening (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Align the SSE alert contract: emit `"user_alert"` with structured JSON (`{ kind, title, url, unread_notifs, unread_pms, unread_topics, mod_queue }`) from `GET /events/stream` and update `#bw-nav-notifs`, `#bw-nav-pms`, `#bw-nav-unread`, and optional tab title prefix `(N) Title`.
   - Include `author_id` on `LiveEvent::TopicReply` (and other actor-triggered events) and suppress self-echo server-side when `viewer_user_id == author_id`.
@@ -442,7 +442,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-028` (`IDEA-004`) — Sticky Bottom Live Reply Pill, Pre-Submit Reply Collision Warning & Click-to-Append In Place
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Render a floating sticky bottom pill (`#bw-live-reply-pill`) on topic views showing *"N new replies (latest by Author) — Load"* while reading or composing, paired with inline Pause/Resume controls.
   - Add `GET /topics/{topic_id}/posts/after/{last_post_id}` (RBAC + Private Forum Mode enforced) rendering new approved posts using the shared `partials/post_card.html` partial, honoring viewer `ignored_map`, `hide_avatars`, `hide_signatures`, `mirror_external_images`, and numbered pagination capacity (`eff_posts_per_page - rendered_on_page`).
@@ -456,7 +456,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-029` (`IDEA-006`) — Opt-In "Live Thread" Auto-Append Mode & 3-Layer Pause/Resume Controls
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Add migration `0016_v158_live_updates_and_prefs.sql` adding `users.live_updates_mode TEXT NOT NULL DEFAULT 'banner'` (`off | banner | auto`) and `users.desktop_notifications BOOLEAN NOT NULL DEFAULT FALSE`.
   - Expose **Live Updates** selector in `/settings/preferences` (`Off` / `Notify Banners` / `Auto-Load New Replies`), automatically hidden/clamped by admin policy (`live_updates.enabled`, `live_updates.auto_load`).
@@ -469,7 +469,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-030` (`IDEA-013`) — SSE Sleep/Wake & Connection-Drop Reconnect Catch-Up
 - **Type:** Reliability / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Add lightweight authenticated/RBAC-checked `GET /api/live/catchup` endpoint returning current badge counts (`unread_badge`, `unread_pms_badge`, `unread_notifs_badge`, `mod_queue_badge` for staff) plus optional missed reply count/latest author for `topic_id` after `last_post_id` and missed PM count for `pm_id` after `last_pm_id`.
   - Suppress flicker on normal tab switches or transient blips; show a subtle *"Reconnecting…"* status indicator only when disconnected > 4 seconds while visible; reconnect with exponential backoff + jitter and run one catch-up request upon reconnection or tab wake.
@@ -481,7 +481,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-031` (`IDEA-008`) — Cross-Tab Read-State & Badge Sync (`BroadcastChannel`)
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Always-on Core Forum progressive enhancement using same-origin `BroadcastChannel("bw:sync:v1")` (zero server overhead).
   - Reading a topic, marking a topic/board/all read, or clearing alerts/PMs broadcasts to sibling tabs to immediately dim matching `.bw-topic-row[data-topic-id]` / `.bw-board-row[data-board-id]` rows and sync `#bw-nav-unread`, `#bw-nav-notifs`, `#bw-nav-pms`, and `#bw-nav-mod`.
@@ -490,7 +490,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-032` (`IDEA-010`) — Header Alerts & PMs Quick-Peek Popovers
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Enhance `GET /notifications?popover=1` (`partials/notifications_popover.html`) with latest 8 items, unread highlights, relative `<time>`, and a CSRF-protected **Mark all read** button (progressive-enhancement fetch + standard POST fallback).
   - Add `GET /messages?popover=1` (`partials/messages_popover.html`) showing latest 8 PM conversations (unread highlighted, snippet, link to `/messages/{id}` and `/messages/new`).
@@ -501,7 +501,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-033` (`IDEA-011`) — Live Open-Thread State Awareness (Topic Locked, Post Edited, Post Soft-Deleted)
 - **Type:** Feature / UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Broadcast `TopicLockChanged`, `PostEdited`, and `PostDeleted` events from `mod_handlers.rs` and `composer_handlers.rs` on the active topic SSE stream (suppressing self-echo).
   - Add `GET /posts/{id}/fragment` (RBAC + Private Forum Mode checked) returning refreshed sanitized post body + edit metadata JSON.
@@ -514,7 +514,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-034` (`IDEA-012`) — Live Relative Timestamps (`Just now` → `3m ago`)
 - **Type:** UX / Polish (`P3`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Upgrade `initLocalTimes()` so `<time datetime="...">` elements within the last 24 hours render crisp relative labels (`Just now`, `3m ago`, `2h ago`) refreshed every 60s while visible, preserving the full localized + UTC timestamp in `title="..."` (and keeping footer `data-bw-local-clock` as full localized timezone clock).
 - **Acceptance Criteria:**
@@ -522,7 +522,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-035` (`IDEA-005`) — Live Board / Unread / Recent Activity Bar, Live PM Threads & Live Reaction/Poll Counts
 - **Type:** Feature / UX (`P3`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Broadcast RBAC-filtered `BoardActivity` events on new topics/approved replies; display a calm *"N updated topics — Refresh list"* bar on `/`, `/boards/{id}`, `/unread`, and `/recent` without shifting rows automatically.
   - Broadcast `PmMessage` events to active conversation participants and add `GET /messages/{id}/after/{last_msg_id}` (participant-only RBAC) so `/messages/{id}` streams incoming PMs with click-to-load / opt-in auto-append.
@@ -534,7 +534,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-036` (`IDEA-007`) — Dynamic "Who's Online" & "Users Viewing" Presence Refresh
 - **Type:** Feature / UX (`P3`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Support `GET /who?partial=1&filter=...` returning `partials/who_body.html` with summary counts, active table, and *"Updated just now"* timestamp, refreshed every ~40s on visible tabs with shared Pause/Resume and manual Refresh button.
   - Add `GET /api/presence/panel?scope=index|board|topic&id=...` returning refreshed HTML for the Board Index **Users Online** box and Board/Topic **"Viewing this board / topic"** strips on a calm ~50s cadence.
@@ -546,7 +546,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-037` (`IDEA-014`) — Live Staff Moderation Queue Badge
 - **Type:** Feature / Moderation (`P3`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Compute pending mod queue count (`open_reports + unapproved_topics + unapproved_posts + pending_users`) in `load_viewer_context` strictly for staff/admins, rendered as `#bw-nav-mod` zero-noise badge on the **Mod** nav link.
   - Broadcast `LiveEvent::ModQueueUpdate` on new reports, probation/unapproved topics/posts, and pending user approvals, delivered over SSE strictly to staff/admin sessions.
@@ -555,7 +555,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-038` (`IDEA-015`) — Strictly Opt-In Browser Desktop Notifications (PMs, `@mentions`, Quotes)
 - **Type:** Feature / UX (`P3`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Store opt-in `users.desktop_notifications` (default `false`) in `/settings/preferences` with an explicit **"Enable Browser Notifications"** permission button (strictly NEVER requesting `Notification.requestPermission()` on page load per `NON_GOALS.md` #8).
   - Fire native `new Notification(...)` only when user opted in, browser permission is `"granted"`, tab is hidden, admin allows `live_updates.desktop_notifications`, and the SSE event is a high-signal personal event (`pm`, `mention`, `quote`).
@@ -566,7 +566,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 #### `BP-039` (`IDEA-016`) — Composable "Feature Packs" + Searchable "Individual Features" Admin Manager (`/admin/features`)
 - **Type:** Architecture / Admin UX (`P2`)
-- **Status:** `Approved (v1.5.8)`
+- **Status:** `Implemented (v1.5.8)`
 - **Specification:**
   - Define pure domain catalog in `bw-core::features` with **Core Forum** (always on), **6 Composable Feature Packs** (*Live & Dynamic Experience*, *Rich Media & Visual Authoring*, *Community Engagement*, *Long-Form & Q&A Knowledge Base*, *Private & High-Security Community*, *Federation & External Integrations*), and grouped coarse-grained **Individual Features** backed by `settings` JSONB keys + first-party plugin switches (`plugin.embeds.enabled`, `plugin.bookmarks.enabled`, `plugin.activity.enabled`, `plugin.reactions.enabled`).
   - Build `/admin/features` (`GET` + CSRF-protected `POST`, admin-only, linked in `admin_nav.html`, `/admin` dashboard, and Command Palette) with:
@@ -593,7 +593,7 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ## Ideas / Under Review (Not Committed Yet)
 
-*(All previous `IDEA-001`–`IDEA-016` items have been promoted to `Approved (v1.5.8)` as `BP-024`–`BP-039` above.)*
+*(All previous `IDEA-001`–`IDEA-016` items have been promoted, implemented, and verified in `v1.5.8` as `BP-024`–`BP-039` above.)*
 
 ---
 

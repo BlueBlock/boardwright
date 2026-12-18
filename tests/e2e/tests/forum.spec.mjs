@@ -668,7 +668,7 @@ test.describe("Boardwright real-browser E2E suite", () => {
       page.waitForLoadState("load"),
       page.locator("button[type='submit']", { hasText: "Save Feature Configuration" }).click(),
     ]);
-    await expect(page.locator(".bw-alert--info")).toContainText("Feature configuration saved");
+    await expect(page.locator(".bw-alert--info[role='status']")).toContainText("Feature configuration saved");
 
     // Mobile check on /admin/features
     await page.setViewportSize({ width: 390, height: 844 });
