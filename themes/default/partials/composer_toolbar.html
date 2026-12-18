@@ -1,0 +1,42 @@
+{# Reusable formatting toolbar + Write/Preview tabs + Smiley/File/GIF controls.
+   Expects parent form with [data-bw-composer-form] and textarea selector via `composer_textarea_id`. #}
+<div class="bw-composer-toolbar" data-bw-composer-toolbar data-target-textarea="#{{ composer_textarea_id }}">
+  <div class="bw-composer-tabs" role="tablist" aria-label="Composer mode">
+    <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" role="tab" aria-selected="true" data-bw-tab="write">Write</button>
+    <button type="button" class="bw-btn bw-btn--sm" role="tab" aria-selected="false" data-bw-tab="preview" data-preview-url="{{ url_for('/composer/preview') }}">Preview</button>
+  </div>
+  <div class="bw-composer-fmt-group" aria-label="Formatting">
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="bold" title="Bold (Ctrl+B)"><strong>B</strong></button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="italic" title="Italic (Ctrl+I)"><em>I</em></button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="strike" title="Strikethrough"><s>S</s></button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="link" title="Insert Link">Link</button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="image" title="Insert External Image URL">Img</button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="quote" title="Quote">Quote</button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="code" title="Code Block">Code</button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="list" title="Bullet List">List</button>
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="spoiler" title="Spoiler">Spoiler</button>
+  </div>
+  <div class="bw-composer-media-group">
+    {% if toolbar_smileys and toolbar_smileys | length > 0 -%}
+    <details class="bw-smiley-popover">
+      <summary class="bw-btn bw-btn--sm" title="Insert Smiley">Smileys</summary>
+      <div class="bw-smiley-grid">
+        {% for sm in toolbar_smileys -%}
+        <button type="button" class="bw-smiley-btn" data-bw-smiley-code="{{ sm.code }}" title="{{ sm.description }} ({{ sm.code }})">
+          <img src="{{ sm.url }}" alt="{{ sm.code }}" loading="lazy">
+        </button>
+        {% endfor -%}
+      </div>
+    </details>
+    {% endif -%}
+    {% if gif_picker_enabled -%}
+    <button type="button" class="bw-btn bw-btn--sm" data-bw-gif-open data-target-textarea="#{{ composer_textarea_id }}">GIF / Sticker</button>
+    {% endif -%}
+    {% if can_upload_attachment -%}
+    <label class="bw-btn bw-btn--sm bw-upload-picker-btn" title="Attach files or images (or paste / drag-and-drop)">
+      <span>Attach File</span>
+      <input type="file" multiple hidden data-bw-file-input>
+    </label>
+    {% endif -%}
+  </div>
+</div>

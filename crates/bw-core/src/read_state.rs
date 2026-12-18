@@ -79,6 +79,82 @@ pub fn rollup_board_unread(
     unread
 }
 
+/// Input descriptor for rolling up topic/post counts and latest post across accessible boards.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BoardRollupInput {
+    pub id: BoardId,
+    pub parent_id: Option<BoardId>,
+    pub is_redirect: bool,
+    pub topic_count: i32,
+    pub post_count: i32,
+    pub last_post_id: Option<i64>,
+    pub last_post_ts_secs: Option<i64>,
+}
+
+/// Rolled-up display totals and winning latest-post source board for a visible board.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BoardRollupOutput {
+    pub topic_count: i32,
+    pub post_count: i32,
+    pub latest_source_board_id: Option<BoardId>,
+    pub latest_post_id: Option<i64>,
+    pub latest_post_ts_secs: Option<i64>,
+}
+
+/// Rolls up `topic_count`, `post_count`, and newest `last_post` bottom-up across the
+/// *accessible* board hierarchy. Redirect boards are excluded from rollup and never
+/// accumulate descendant stats; restricted boards absent from `boards` never leak upward.
+#[must_use]
+pub fn rollup_board_activity(boards: &[BoardRollupInput]) -> HashMap<BoardId, BoardRollupOutput> {
+    let accessible: HashSet<BoardId> = boards.iter().map(|b| b.id).collect();
+    let by_id: HashMap<BoardId, &BoardRollupInput> = boards.iter().map(|b| (b.id, b)).collect();
+    let mut out: HashMap<BoardId, BoardRollupOutput> = HashMap::with_capacity(boards.len());
+
+    for b in boards {
+        if b.is_redirect {
+            out.insert(b.id, BoardRollupOutput::default());
+            continue;
+        }
+        let own_topics = b.topic_count.max(0);
+        let own_posts = b.post_count.max(0);
+        let own_key = match (b.last_post_ts_secs, b.last_post_id) {
+            (Some(ts), Some(pid)) => Some((ts, pid)),
+            _ => None,
+        };
+
+        let mut cur = Some(b.id);
+        let mut hops = 0usize;
+        while let Some(id) = cur {
+            if hops > boards.len() || !accessible.contains(&id) {
+                break;
+            }
+            let Some(node) = by_id.get(&id) else {
+                break;
+            };
+            if !node.is_redirect {
+                let entry = out.entry(id).or_default();
+                entry.topic_count = entry.topic_count.saturating_add(own_topics);
+                entry.post_count = entry.post_count.saturating_add(own_posts);
+                if let Some((ts, pid)) = own_key {
+                    let cur_key = match (entry.latest_post_ts_secs, entry.latest_post_id) {
+                        (Some(ets), Some(epid)) => Some((ets, epid)),
+                        _ => None,
+                    };
+                    if cur_key.is_none_or(|ck| (ts, pid) > ck) {
+                        entry.latest_source_board_id = Some(b.id);
+                        entry.latest_post_id = Some(pid);
+                        entry.latest_post_ts_secs = Some(ts);
+                    }
+                }
+            }
+            cur = node.parent_id;
+            hops += 1;
+        }
+    }
+
+    out
+}
+
 /// Evaluates whether a PM conversation is unread for a participant, respecting `joined_at_pm_id`.
 #[must_use]
 pub fn is_pm_unread(

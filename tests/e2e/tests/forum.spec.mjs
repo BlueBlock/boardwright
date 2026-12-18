@@ -355,4 +355,57 @@ test.describe("Boardwright real-browser E2E suite", () => {
     inv.assertClean();
     await ctx.close();
   });
+
+  test("6. v1.5.5 UX Polish: Board icons, persisted collapse, Last Post avatars, Composer toolbar & Preview", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // 1. Board Index: speech-bubble icons, RSS links, Last Post mini avatars, persisted category collapse
+    await page.goto("/", { waitUntil: "load" });
+    await expect(page.locator(".bw-board-row").first()).toBeVisible();
+    await expect(page.locator(".bw-mini-avatar").first()).toBeVisible();
+    await expect(page.locator(".bw-rss-link").first()).toBeVisible();
+    await snap(page, "15-v155-board-index-desktop.png", "v1.5.5 Board Index Icons & Mini Avatars (Midnight)", "desktop");
+
+    const toggleBtn = page.locator("[data-bw-collapse-toggle]").first();
+    await toggleBtn.click();
+    await expect(toggleBtn).toHaveAttribute("aria-expanded", "false");
+    await page.reload({ waitUntil: "load" });
+    await expect(page.locator("[data-bw-collapse-toggle]").first()).toHaveAttribute("aria-expanded", "false");
+    // Restore expanded state
+    await page.locator("[data-bw-collapse-toggle]").first().click();
+    await expect(page.locator("[data-bw-collapse-toggle]").first()).toHaveAttribute("aria-expanded", "true");
+
+    // 2. Board View: Last poster name, mini avatar, sort control, and viewers strip
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await expect(page.locator(".bw-topic-row .bw-mini-avatar").first()).toBeVisible();
+    await expect(page.locator(".bw-topic-row .bw-lastpost-by").first()).toBeVisible();
+    await expect(page.locator("select[name='sort']")).toBeVisible();
+    await expect(page.locator(".bw-viewers-strip")).toBeVisible();
+
+    // 3. Topic View: OP badge, 1-click Quote, Composer Toolbar + Live Preview tab
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await expect(page.locator(".bw-post-author .bw-badge--op").first()).toBeVisible();
+    await expect(page.locator("[data-bw-copy-link]").first()).toBeVisible();
+    await expect(page.locator("[data-bw-composer-toolbar]")).toBeVisible();
+
+    // Click 1-click Quote -> populates Quick Reply textarea
+    await page.locator("[data-bw-quickquote]").first().click();
+    await expect(page.locator("#bw-quick-reply-body")).toHaveValue(/>/);
+
+    // Click Bold button & switch to Live Preview tab
+    await page.locator("[data-bw-composer-toolbar] [data-bw-fmt='bold']").click();
+    await page.locator("[data-bw-composer-toolbar] [data-bw-tab='preview']").click();
+    await expect(page.locator("[data-bw-preview-pane]")).toBeVisible();
+    await expect(page.locator("[data-bw-preview-pane] strong", { hasText: "bold text" })).toBeVisible();
+    await snap(page, "16-v155-composer-preview-desktop.png", "v1.5.5 Topic OP Badge, Quote & Live Preview", "desktop");
+
+    inv.assertClean();
+    await ctx.close();
+  });
 });

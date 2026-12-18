@@ -86,6 +86,15 @@ pub struct OnlineSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ScopeViewersSnapshot {
+    pub members: Vec<OnlineMemberEntry>,
+    pub visible_members_count: i64,
+    pub hidden_members_count: i64,
+    pub spiders_online: i64,
+    pub guests_online: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct WhoOnlineRow {
     pub kind: String, // "member" | "spider" | "guest"
     pub user_id: Option<i64>,
@@ -521,6 +530,93 @@ impl PresenceRepo {
             }
         }
         Ok(set)
+    }
+
+    /// Loads active members/guests/spiders currently viewing a specific board or topic
+    /// within the last `window_minutes` minutes, respecting `is_hidden` and `guest_mode`.
+    pub async fn load_scope_viewers(
+        pool: &PgPool,
+        board_id: Option<BoardId>,
+        topic_id: Option<TopicId>,
+        viewer_is_staff: bool,
+        guest_mode: GuestDisplayMode,
+        window_minutes: i32,
+    ) -> Result<ScopeViewersSnapshot, DbError> {
+        let win = window_minutes.clamp(1, 1440);
+        let (scope_col, scope_id) = if let Some(tid) = topic_id {
+            ("op.current_topic_id", tid.0)
+        } else if let Some(bid) = board_id {
+            ("op.current_board_id", bid.0)
+        } else {
+            return Ok(ScopeViewersSnapshot {
+                members: Vec::new(),
+                visible_members_count: 0,
+                hidden_members_count: 0,
+                spiders_online: 0,
+                guests_online: 0,
+            });
+        };
+
+        let members_sql = format!(
+            "SELECT op.user_id, u.username, u.display_name,
+                    g.name AS group_name, g.badge_color AS group_color,
+                    op.is_hidden, op.last_seen_at
+             FROM online_presence op
+             JOIN users u ON u.id = op.user_id
+             LEFT JOIN groups g ON g.id = u.primary_group_id
+             WHERE op.user_id IS NOT NULL
+               AND {scope_col} = $1
+               AND op.last_seen_at >= NOW() - make_interval(mins => $2)
+               AND u.status = 'active'
+               AND NOT u.is_bot
+             ORDER BY op.last_seen_at DESC, u.display_name ASC
+             LIMIT 100"
+        );
+        let all_members = sqlx::query_as::<_, OnlineMemberEntry>(sqlx::AssertSqlSafe(members_sql))
+            .bind(scope_id)
+            .bind(win)
+            .fetch_all(pool)
+            .await?;
+
+        let mut visible = Vec::new();
+        let mut hidden_cnt = 0i64;
+        for m in all_members {
+            if m.is_hidden {
+                hidden_cnt += 1;
+                if viewer_is_staff {
+                    visible.push(m);
+                }
+            } else {
+                visible.push(m);
+            }
+        }
+        let visible_cnt = i64::try_from(visible.len()).unwrap_or(0);
+
+        let (spiders_online, guests_online) = if guest_mode == GuestDisplayMode::Label {
+            let counts_sql = format!(
+                "SELECT
+                    COUNT(*) FILTER (WHERE op.user_id IS NULL AND op.spider_name IS NOT NULL)::bigint,
+                    COUNT(*) FILTER (WHERE op.user_id IS NULL AND op.spider_name IS NULL)::bigint
+                 FROM online_presence op
+                 WHERE {scope_col} = $1
+                   AND op.last_seen_at >= NOW() - make_interval(mins => $2)"
+            );
+            sqlx::query_as::<_, (i64, i64)>(sqlx::AssertSqlSafe(counts_sql))
+                .bind(scope_id)
+                .bind(win)
+                .fetch_one(pool)
+                .await?
+        } else {
+            (0, 0)
+        };
+
+        Ok(ScopeViewersSnapshot {
+            members: visible,
+            visible_members_count: visible_cnt,
+            hidden_members_count: hidden_cnt,
+            spiders_online,
+            guests_online,
+        })
     }
 }
 

@@ -8,10 +8,13 @@ use axum::http::{StatusCode, header};
 use axum::response::{Html, IntoResponse, Response};
 use bw_core::rbac::{PermissionEvaluator, PermissionSnapshot};
 use bw_core::read_state::{
-    effective_read_post_id, is_topic_unread, rollup_board_unread, should_advance_topic_read,
+    BoardRollupInput, effective_read_post_id, is_topic_unread, rollup_board_activity,
+    rollup_board_unread, should_advance_topic_read,
 };
 use bw_core::search::parse_search_query;
 use bw_core::types::{BoardId, PostId, TopicId, UserId};
+use bw_core::ux::{author_avatar_hue, author_initials, topic_inline_pages};
+use bw_db::admin::AdminRepo;
 use bw_db::beyond::{BacklinkRepo, SlowModeRepo, SolutionRepo, ThreadmarkRepo};
 use bw_db::forum::{BoardRecord, ForumRepo};
 use bw_db::media::MediaRepo;
@@ -268,12 +271,82 @@ pub fn human_size(bytes: i64) -> String {
     }
 }
 
+pub fn resolve_mini_avatar_url(
+    urls: &AppUrl,
+    hide_avatars: bool,
+    author_id: Option<i64>,
+    has_uploaded: bool,
+    external_url: Option<&str>,
+) -> Option<String> {
+    if hide_avatars {
+        return None;
+    }
+    if has_uploaded && let Some(uid) = author_id {
+        return Some(urls.url_for(&format!("/avatars/{uid}")));
+    }
+    external_url
+        .map(str::trim)
+        .filter(|u| !u.is_empty() && (u.starts_with("https://") || u.starts_with('/')))
+        .map(ToOwned::to_owned)
+}
+
+pub fn load_toolbar_smileys_json(
+    urls: &AppUrl,
+    smileys: &[bw_db::admin::SmileyRecord],
+) -> Vec<serde_json::Value> {
+    smileys
+        .iter()
+        .filter(|s| s.show_in_toolbar)
+        .map(|s| {
+            serde_json::json!({
+                "code": s.code,
+                "description": if s.description.is_empty() { s.code.clone() } else { s.description.clone() },
+                "url": urls.url_for(&format!("/assets/smileys/{}", s.filename)),
+            })
+        })
+        .collect()
+}
+
+fn scope_viewers_to_json(
+    urls: &AppUrl,
+    snap: &bw_db::presence::ScopeViewersSnapshot,
+    settings: &SiteSettings,
+) -> serde_json::Value {
+    let members: Vec<serde_json::Value> = snap
+        .members
+        .iter()
+        .map(|m| {
+            serde_json::json!({
+                "user_id": m.user_id,
+                "display_name": m.display_name,
+                "is_hidden": m.is_hidden,
+                "url": urls.url_for(&resource_path("users", m.user_id, &m.username)),
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "members": members,
+        "visible_members_count": snap.visible_members_count,
+        "hidden_members_count": snap.hidden_members_count,
+        "spiders_online": snap.spiders_online,
+        "guests_online": snap.guests_online,
+        "show_guests": settings.guest_display_mode == bw_db::settings::GuestDisplayMode::Label,
+        "spider_label": settings.guest_display_spider_label,
+        "unknown_label": settings.guest_display_unknown_label,
+        "window_minutes": ONLINE_WINDOW_MINUTES,
+    })
+}
+
 #[derive(Debug, Serialize)]
 struct LastPostVm {
     post_url: String,
     topic_title: String,
     author_name: String,
     author_url: Option<String>,
+    author_avatar_url: Option<String>,
+    author_initials: String,
+    author_hue: u16,
+    show_avatar: bool,
     created_iso: String,
     created_label: String,
 }
@@ -283,6 +356,8 @@ struct SubboardVm {
     id: i64,
     name: String,
     url: String,
+    topic_count: i32,
+    post_count: i32,
     has_unread: bool,
 }
 
@@ -293,9 +368,11 @@ struct BoardRowVm {
     url: String,
     description: String,
     redirect_url: Option<String>,
+    feed_url: Option<String>,
     topic_count: i32,
     post_count: i32,
     has_unread: bool,
+    has_direct_unread: bool,
     subboards: Vec<SubboardVm>,
     last_post: Option<LastPostVm>,
 }
@@ -304,6 +381,7 @@ struct BoardRowVm {
 struct CategoryVm {
     id: i64,
     name: String,
+    is_collapsed_default: bool,
     boards: Vec<BoardRowVm>,
 }
 
@@ -396,11 +474,33 @@ pub async fn board_index_get(
         .collect();
     let rolled_unread = rollup_board_unread(&board_parents, &direct_unread);
 
+    let rollup_inputs: Vec<BoardRollupInput> = visible_boards
+        .iter()
+        .map(|b| {
+            let lp = last_posts.get(&BoardId(b.id));
+            BoardRollupInput {
+                id: BoardId(b.id),
+                parent_id: b.parent_board_id.map(BoardId),
+                is_redirect: b.redirect_url.is_some(),
+                topic_count: b.topic_count,
+                post_count: b.post_count,
+                last_post_id: lp.map(|p| p.post_id),
+                last_post_ts_secs: lp.map(|p| p.created_at.timestamp()),
+            }
+        })
+        .collect();
+    let rolled_activity = rollup_board_activity(&rollup_inputs);
+    let hide_avatars = auth.session.as_ref().is_some_and(|s| s.user.hide_avatars);
+
     let max_visible_post_id = last_posts.values().map(|p| p.post_id).max().unwrap_or(0);
 
     let mut subboards_by_parent: HashMap<i64, Vec<SubboardVm>> = HashMap::new();
     for b in &visible_boards {
         if let Some(pid) = b.parent_board_id {
+            let sub_act = rolled_activity
+                .get(&BoardId(b.id))
+                .copied()
+                .unwrap_or_default();
             subboards_by_parent
                 .entry(pid)
                 .or_default()
@@ -408,7 +508,9 @@ pub async fn board_index_get(
                     id: b.id,
                     name: b.name.clone(),
                     url: state.urls.url_for(&resource_path("boards", b.id, &b.slug)),
-                    has_unread: rolled_unread.contains(&BoardId(b.id)),
+                    topic_count: sub_act.topic_count,
+                    post_count: sub_act.post_count,
+                    has_unread: b.redirect_url.is_none() && rolled_unread.contains(&BoardId(b.id)),
                 });
         }
     }
@@ -420,19 +522,39 @@ pub async fn board_index_get(
             .iter()
             .filter(|b| b.category_id == cat.id && b.parent_board_id.is_none())
         {
-            let last_post = last_posts.get(&BoardId(b.id)).map(|lp| {
-                let (created_iso, created_label) = fmt_time(lp.created_at);
-                LastPostVm {
-                    post_url: state.urls.url_for(&format!("/posts/{}", lp.post_id)),
-                    topic_title: lp.topic_title.clone(),
-                    author_name: lp.author_name_snapshot.clone(),
-                    author_url: lp
-                        .author_id
-                        .map(|uid| state.urls.url_for(&resource_path("users", uid, ""))),
-                    created_iso,
-                    created_label,
-                }
-            });
+            let is_redirect = b.redirect_url.is_some();
+            let act = rolled_activity
+                .get(&BoardId(b.id))
+                .copied()
+                .unwrap_or_default();
+            let last_post = if is_redirect {
+                None
+            } else {
+                let src_bid = act.latest_source_board_id.unwrap_or(BoardId(b.id));
+                last_posts.get(&src_bid).map(|lp| {
+                    let (created_iso, created_label) = fmt_time(lp.created_at);
+                    LastPostVm {
+                        post_url: state.urls.url_for(&format!("/posts/{}", lp.post_id)),
+                        topic_title: lp.topic_title.clone(),
+                        author_name: lp.author_name_snapshot.clone(),
+                        author_url: lp
+                            .author_id
+                            .map(|uid| state.urls.url_for(&resource_path("users", uid, ""))),
+                        author_avatar_url: resolve_mini_avatar_url(
+                            &state.urls,
+                            hide_avatars,
+                            lp.author_id,
+                            lp.author_has_uploaded_avatar,
+                            lp.author_avatar_url.as_deref(),
+                        ),
+                        author_initials: author_initials(&lp.author_name_snapshot),
+                        author_hue: author_avatar_hue(&lp.author_name_snapshot),
+                        show_avatar: !hide_avatars,
+                        created_iso,
+                        created_label,
+                    }
+                })
+            };
             board_vms.push(BoardRowVm {
                 id: b.id,
                 name: b.name.clone(),
@@ -442,9 +564,15 @@ pub async fn board_index_get(
                     .unwrap_or_else(|| state.urls.url_for(&resource_path("boards", b.id, &b.slug))),
                 description: b.description.clone(),
                 redirect_url: b.redirect_url.clone(),
-                topic_count: b.topic_count,
-                post_count: b.post_count,
-                has_unread: rolled_unread.contains(&BoardId(b.id)),
+                feed_url: if is_redirect {
+                    None
+                } else {
+                    Some(state.urls.url_for(&format!("/boards/{}/feed", b.id)))
+                },
+                topic_count: if is_redirect { 0 } else { act.topic_count },
+                post_count: if is_redirect { 0 } else { act.post_count },
+                has_unread: !is_redirect && rolled_unread.contains(&BoardId(b.id)),
+                has_direct_unread: !is_redirect && direct_unread.contains(&BoardId(b.id)),
                 subboards: subboards_by_parent.remove(&b.id).unwrap_or_default(),
                 last_post,
             });
@@ -453,6 +581,7 @@ pub async fn board_index_get(
             categories_vm.push(CategoryVm {
                 id: cat.id,
                 name: cat.name,
+                is_collapsed_default: cat.is_collapsed_default,
                 boards: board_vms,
             });
         }
@@ -517,6 +646,12 @@ pub async fn board_index_get(
 }
 
 #[derive(Debug, Serialize)]
+struct InlinePageVm {
+    num: Option<i64>,
+    url: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
 struct TopicRowVm {
     id: i64,
     title: String,
@@ -527,6 +662,10 @@ struct TopicRowVm {
     is_locked: bool,
     is_unread: bool,
     is_solved: bool,
+    has_poll: bool,
+    has_attachments: bool,
+    has_participated: bool,
+    inline_pages: Vec<InlinePageVm>,
     prefix_name: Option<String>,
     prefix_color: Option<String>,
     prefix_url: Option<String>,
@@ -539,6 +678,12 @@ struct TopicRowVm {
     last_post_iso: String,
     last_post_label: String,
     last_post_url: Option<String>,
+    last_post_author_name: Option<String>,
+    last_post_author_url: Option<String>,
+    last_post_author_avatar_url: Option<String>,
+    last_post_author_initials: String,
+    last_post_author_hue: u16,
+    show_avatar: bool,
 }
 
 pub async fn board_view_get(
@@ -580,6 +725,7 @@ pub async fn board_view_get(
         Some("created") => "created",
         Some("replies") => "replies",
         Some("views") => "views",
+        Some("rating") => "rating",
         Some("title") => "title",
         _ => "last_post",
     };
@@ -588,6 +734,8 @@ pub async fn board_view_get(
         Some("mine") => "mine",
         Some("unanswered") => "unanswered",
         Some("polls") => "polls",
+        Some("solved") => "solved",
+        Some("unsolved") => "unsolved",
         _ => "all",
     };
     let prefix_id_filter = q.prefix.as_deref().and_then(|s| s.parse::<i64>().ok());
@@ -692,16 +840,61 @@ pub async fn board_view_get(
         })
         .collect();
 
-    let (enable_solutions, solved_set, enable_topic_ratings, rating_map) = {
+    let (
+        enable_solutions,
+        solved_set,
+        enable_topic_ratings,
+        rating_map,
+        last_post_map,
+        attach_topic_set,
+        participated_set,
+    ) = {
         let tids_i64: Vec<i64> = topics.iter().map(|t| t.id).collect();
+        let last_pids: Vec<PostId> = topics
+            .iter()
+            .filter_map(|t| t.last_post_id.map(PostId))
+            .collect();
+        let viewer_uid = auth.session.as_ref().map(|s| s.user.user_id());
         tokio::try_join!(
             SolutionRepo::board_solutions_enabled(&state.pool, board_id),
             SolutionRepo::solved_topic_ids(&state.pool, &tids_i64),
             bw_db::v15::TopicRatingRepo::is_enabled_for_board(&state.pool, board_id),
             bw_db::v15::TopicRatingRepo::load_topic_summaries(&state.pool, &tids_i64),
+            ForumRepo::load_topic_last_posts(&state.pool, &last_pids),
+            ForumRepo::load_topic_attachment_flags(&state.pool, &tids_i64),
+            async {
+                if let Some(uid) = viewer_uid {
+                    ForumRepo::load_user_participated_topics(&state.pool, uid, &tids_i64).await
+                } else {
+                    Ok(HashSet::new())
+                }
+            },
         )?
     };
+    let hide_avatars = auth.session.as_ref().is_some_and(|s| s.user.hide_avatars);
+    let viewer_is_staff_board = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| s.identity.is_staff || s.identity.is_admin);
+    let show_viewers = auth.session.is_some()
+        || (ctx.settings.allow_guest_access && !ctx.settings.hide_stats_from_guests);
+    let board_viewers_vm = if show_viewers {
+        PresenceRepo::load_scope_viewers(
+            &state.pool,
+            Some(board_id),
+            None,
+            viewer_is_staff_board,
+            ctx.settings.guest_display_mode,
+            ONLINE_WINDOW_MINUTES,
+        )
+        .await
+        .ok()
+        .map(|s| scope_viewers_to_json(&state.urls, &s, &ctx.settings))
+    } else {
+        None
+    };
 
+    let posts_per_page_i64 = i64::from(ctx.settings.posts_per_page.max(1));
     let mut max_last_post_id = 0i64;
     let mut topic_vms = Vec::with_capacity(topics.len());
     for t in topics {
@@ -731,16 +924,58 @@ pub async fn board_view_get(
                 )
             });
         let r_sum = rating_map.get(&t.id).copied().unwrap_or_default();
+        let topic_url = state.urls.url_for(&resource_path("topics", t.id, &t.slug));
+        let total_posts = i64::from(t.reply_count.max(0)) + 1;
+        let total_pages = (total_posts + posts_per_page_i64 - 1) / posts_per_page_i64;
+        let inline_pages: Vec<InlinePageVm> = topic_inline_pages(total_pages)
+            .into_iter()
+            .map(|opt| match opt {
+                Some(p) => InlinePageVm {
+                    num: Some(p),
+                    url: Some(if p == 1 {
+                        topic_url.clone()
+                    } else {
+                        format!("{topic_url}?page={p}")
+                    }),
+                },
+                None => InlinePageVm {
+                    num: None,
+                    url: None,
+                },
+            })
+            .collect();
+        let lp_info = t
+            .last_post_id
+            .and_then(|pid| last_post_map.get(&PostId(pid)));
+        let lp_author_name = lp_info
+            .map(|lp| lp.author_name_snapshot.clone())
+            .unwrap_or_else(|| t.author_name_snapshot.clone());
+        let lp_author_url = lp_info
+            .and_then(|lp| lp.author_id)
+            .map(|uid| state.urls.url_for(&resource_path("users", uid, "")));
+        let lp_avatar_url = lp_info.and_then(|lp| {
+            resolve_mini_avatar_url(
+                &state.urls,
+                hide_avatars,
+                lp.author_id,
+                lp.author_has_uploaded_avatar,
+                lp.author_avatar_url.as_deref(),
+            )
+        });
         topic_vms.push(TopicRowVm {
             id: t.id,
             title: t.title.clone(),
-            url: state.urls.url_for(&resource_path("topics", t.id, &t.slug)),
+            url: topic_url,
             unread_url: state.urls.url_for(&format!("/topics/{}/unread", t.id)),
             author_name: t.author_name_snapshot,
             is_sticky: t.is_sticky,
             is_locked: t.is_locked,
             is_unread,
             is_solved: solved_set.contains(&t.id),
+            has_poll: t.poll_id.is_some(),
+            has_attachments: attach_topic_set.contains(&t.id),
+            has_participated: participated_set.contains(&t.id),
+            inline_pages,
             prefix_name,
             prefix_color,
             prefix_url,
@@ -755,6 +990,16 @@ pub async fn board_view_get(
             last_post_url: t
                 .last_post_id
                 .map(|pid| state.urls.url_for(&format!("/posts/{pid}"))),
+            last_post_author_name: if t.last_post_id.is_some() {
+                Some(lp_author_name.clone())
+            } else {
+                None
+            },
+            last_post_author_url: lp_author_url,
+            last_post_author_avatar_url: lp_avatar_url,
+            last_post_author_initials: author_initials(&lp_author_name),
+            last_post_author_hue: author_avatar_hue(&lp_author_name),
+            show_avatar: !hide_avatars,
         });
     }
 
@@ -790,6 +1035,7 @@ pub async fn board_view_get(
                 "max_last_post_id": max_last_post_id,
                 "enable_solutions": enable_solutions,
                 "enable_topic_ratings": enable_topic_ratings,
+                "feed_url": state.urls.url_for(&format!("/boards/{}/feed", board.id)),
             },
             "board_base_url": board_base_url,
             "prefixes": prefixes_vm,
@@ -801,6 +1047,7 @@ pub async fn board_view_get(
             "watch_board_url": state.urls.url_for(&format!("/boards/{}/watch", board.id)),
             "subboards": subboard_vms,
             "topics": topic_vms,
+            "viewers": board_viewers_vm,
             "pagination": pagination,
             "can_create_topic": can_create_topic,
         }),
@@ -1361,9 +1608,12 @@ pub async fn topic_view_get(
         let is_deleted = p.deleted_at.is_some();
         let is_unapproved = !p.is_approved;
 
+        let hide_avatars_topic = auth.session.as_ref().is_some_and(|s| s.user.hide_avatars);
+        let is_op = p.author_id.is_some() && p.author_id == topic.author_id;
         post_vms.push(serde_json::json!({
             "id": p.id,
             "ordinal": ordinal,
+            "is_op": is_op,
             "is_ignored_author": is_ignored_author,
             "is_deleted": is_deleted,
             "is_unapproved": is_unapproved,
@@ -1386,7 +1636,7 @@ pub async fn topic_view_get(
             "author_badge_variant": badge_variant,
             "author_custom_title": p.author_custom_title,
             "author_post_count": p.author_post_count,
-            "author_avatar_url": if p.author_has_avatar {
+            "author_avatar_url": if p.author_has_avatar && !hide_avatars_topic {
                 p.author_id.map(|uid| state.urls.url_for(&format!("/avatars/{uid}")))
             } else {
                 None
@@ -1549,6 +1799,36 @@ pub async fn topic_view_get(
         "reply_bans": reply_bans_vm,
     });
 
+    let can_upload_attachment =
+        auth.session.is_some() && eval.can_board(viewer, "attachment.upload", board_id);
+    let toolbar_smileys = AdminRepo::list_smileys(&state.pool)
+        .await
+        .map(|list| load_toolbar_smileys_json(&state.urls, &list))
+        .unwrap_or_default();
+    let show_topic_viewers = auth.session.is_some()
+        || (ctx.settings.allow_guest_access && !ctx.settings.hide_stats_from_guests);
+    let topic_viewers_vm = if show_topic_viewers {
+        PresenceRepo::load_scope_viewers(
+            &state.pool,
+            None,
+            Some(topic_id),
+            viewer_is_staff_topic,
+            ctx.settings.guest_display_mode,
+            ONLINE_WINDOW_MINUTES,
+        )
+        .await
+        .ok()
+        .map(|s| scope_viewers_to_json(&state.urls, &s, &ctx.settings))
+    } else {
+        None
+    };
+
+    let reply_ban_vm = reply_ban.map(|b| serde_json::json!({ "reason": b.reason }));
+    let default_post_format_str = match ctx.settings.default_post_format {
+        bw_core::types::BodyFormat::Markdown => "markdown",
+        bw_core::types::BodyFormat::SmfBbcode => "smf_bbcode",
+    };
+
     let html = state.themes.load().render(
         &tid,
         "pages/topic_view.html",
@@ -1573,6 +1853,9 @@ pub async fn topic_view_get(
             "watch_mode": watch_mode_str,
             "topic": topic_vm,
             "gif_picker_enabled": gif_picker_enabled,
+            "can_upload_attachment": can_upload_attachment,
+            "toolbar_smileys": toolbar_smileys,
+            "viewers": topic_viewers_vm,
             "threadmarks": threadmarks_vm,
             "topic_tags": topic_tags_vm,
             "topic_tags_csv": topic_tags_csv,
@@ -1593,12 +1876,9 @@ pub async fn topic_view_get(
             "posts": post_vms,
             "pagination": pagination,
             "can_reply": can_reply,
-            "reply_ban": reply_ban.map(|b| serde_json::json!({ "reason": b.reason })),
+            "reply_ban": reply_ban_vm,
             "allow_format_choice": ctx.settings.allow_format_choice,
-            "default_post_format": match ctx.settings.default_post_format {
-                bw_core::types::BodyFormat::Markdown => "markdown",
-                bw_core::types::BodyFormat::SmfBbcode => "smf_bbcode",
-            },
+            "default_post_format": default_post_format_str,
         }),
     )?;
 

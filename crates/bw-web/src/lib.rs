@@ -1,4 +1,5 @@
 //! Axum HTTP router, MiniJinja multi-theme renderer, and HTMX handlers for Boardwright.
+#![recursion_limit = "256"]
 
 pub mod admin_handlers;
 pub mod auth_handlers;

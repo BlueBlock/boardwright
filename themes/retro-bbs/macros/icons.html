@@ -1,7 +1,14 @@
 {% macro icon(name, label="") -%}
 <span class="bw-icon bw-icon--ascii bw-icon--{{ name }}"{% if label %} role="img" aria-label="{{ label }}"{% else %} aria-hidden="true"{% endif %}>
-  {%- if name == "unread" -%}[NEW]
+  {%- if name == "board_unread" -%}[NEW]
+  {%- elif name == "board_sub_unread" -%}[SUB]
+  {%- elif name == "board_read" -%}[   ]
+  {%- elif name == "subboard_unread" -%}[+]
+  {%- elif name == "subboard_read" -%}[-]
+  {%- elif name == "unread" -%}[NEW]
   {%- elif name == "read" -%}[   ]
+  {%- elif name == "rss" -%}[RSS]
+  {%- elif name == "participated" -%}[*]
   {%- elif name == "sticky" -%}[PIN]
   {%- elif name == "locked" -%}[LOCK]
   {%- elif name == "poll" -%}[?]

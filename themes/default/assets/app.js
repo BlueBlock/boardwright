@@ -86,13 +86,34 @@
   }
 
   function initCategoryCollapse() {
+    const STORAGE_KEY = "bw:collapsed-cats";
+    let saved = {};
+    try {
+      saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}") || {};
+    } catch (_) {
+      saved = {};
+    }
+
     document.querySelectorAll("[data-bw-collapse-toggle]").forEach((btn) => {
+      const panel = btn.closest(".bw-panel");
+      if (!panel) return;
+      const catId = btn.getAttribute("data-category-id") || panel.getAttribute("data-bw-category-id");
+      if (catId && Object.prototype.hasOwnProperty.call(saved, catId)) {
+        const shouldCollapse = Boolean(saved[catId]);
+        panel.classList.toggle("is-collapsed", shouldCollapse);
+        btn.setAttribute("aria-expanded", String(!shouldCollapse));
+        btn.textContent = shouldCollapse ? "[+]" : "[-]";
+      }
       btn.addEventListener("click", () => {
-        const panel = btn.closest(".bw-panel");
-        if (!panel) return;
         const collapsed = panel.classList.toggle("is-collapsed");
         btn.setAttribute("aria-expanded", String(!collapsed));
         btn.textContent = collapsed ? "[+]" : "[-]";
+        if (catId) {
+          saved[catId] = collapsed;
+          try {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+          } catch (_) {}
+        }
       });
     });
   }
@@ -341,21 +362,58 @@
     }
   }
 
+  function getActiveComposerFormat(form) {
+    if (!form) return "markdown";
+    const locked = form.getAttribute("data-locked-format");
+    if (locked) return locked;
+    const fmtSel = form.querySelector("select[name='body_format']");
+    if (fmtSel && fmtSel.value) return fmtSel.value;
+    return form.getAttribute("data-default-format") || "markdown";
+  }
+
+  function insertTextAtCursor(textarea, snippet, selectStartOffset, selectEndOffset) {
+    const start = textarea.selectionStart || 0;
+    const end = textarea.selectionEnd || 0;
+    const before = textarea.value.slice(0, start);
+    const after = textarea.value.slice(end);
+    textarea.value = before + snippet + after;
+    const nextStart = typeof selectStartOffset === "number" ? start + selectStartOffset : start + snippet.length;
+    const nextEnd = typeof selectEndOffset === "number" ? start + selectEndOffset : nextStart;
+    textarea.focus();
+    textarea.setSelectionRange(nextStart, nextEnd);
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function formatAttachmentInsertion(form, att) {
+    const fmt = getActiveComposerFormat(form);
+    if (fmt === "smf_bbcode") {
+      return `\n[attach=${att.id}]\n`;
+    }
+    const url = att.url || `/attachments/${att.id}`;
+    const safeName = (att.filename || "attachment").replace(/[\[\]]/g, "");
+    return att.is_image ? `\n![${safeName}](${url})\n` : `\n[${safeName}](${url})\n`;
+  }
+
   function initAutoSaveAndPasteUpload() {
     document.querySelectorAll("[data-bw-composer-form]").forEach((form) => {
       const textarea = form.querySelector("textarea[name='body_raw']");
       const csrfInput = form.querySelector("input[name='_csrf']");
       const draftUrl = form.getAttribute("data-draft-url");
       const uploadUrl = form.getAttribute("data-upload-url");
+      const deleteBase = form.getAttribute("data-delete-attach-base") || "/composer/attachments";
       const topicId = form.getAttribute("data-topic-id") || "";
       const boardId = form.getAttribute("data-board-id") || "";
-      const draftStatus = document.querySelector("[data-bw-draft-status]");
+      const draftStatus = form.querySelector("[data-bw-draft-status]") || document.querySelector("[data-bw-draft-status]");
       const uploadStatus = form.querySelector("[data-bw-upload-status]");
       const attachIdsInput = form.querySelector("[data-bw-attachment-ids]");
+      const removeIdsInput = form.querySelector("[data-bw-remove-attachment-ids]");
+      const attachTray = form.querySelector("[data-bw-attach-tray]");
+      const dropzone = form.querySelector("[data-bw-dropzone]") || textarea;
+      const fileInput = form.querySelector("[data-bw-file-input]");
       if (!textarea || !csrfInput) return;
 
       let timer = null;
-      if (draftUrl) {
+      if (draftUrl && !form.getAttribute("data-edit-post-id")) {
         textarea.addEventListener("input", () => {
           clearTimeout(timer);
           timer = setTimeout(async () => {
@@ -364,13 +422,122 @@
             if (topicId) params.set("topic_id", topicId);
             if (boardId) params.set("board_id", boardId);
             params.set("body_raw", textarea.value);
-            const fmtSel = form.querySelector("select[name='body_format']");
-            if (fmtSel) params.set("body_format", fmtSel.value);
+            params.set("body_format", getActiveComposerFormat(form));
             try {
               const resp = await fetch(draftUrl, { method: "POST", body: params });
               if (resp.ok && draftStatus) draftStatus.textContent = "Draft saved";
             } catch (_) {}
           }, 2500);
+        });
+      }
+
+      function addDraftId(id) {
+        if (!attachIdsInput) return;
+        const cur = attachIdsInput.value ? attachIdsInput.value.split(",").filter(Boolean) : [];
+        const sid = String(id);
+        if (!cur.includes(sid)) {
+          cur.push(sid);
+          attachIdsInput.value = cur.join(",");
+        }
+      }
+
+      function removeDraftId(id) {
+        if (!attachIdsInput) return;
+        const sid = String(id);
+        const next = attachIdsInput.value.split(",").filter((v) => v && v !== sid);
+        attachIdsInput.value = next.join(",");
+      }
+
+      function renderDraftChip(att) {
+        if (!attachTray) return;
+        attachTray.hidden = false;
+        const chip = document.createElement("div");
+        chip.className = "bw-attach-chip";
+        chip.setAttribute("data-bw-draft-attach", String(att.id));
+        if (att.is_image && att.url) {
+          const img = document.createElement("img");
+          img.className = "bw-attach-chip-thumb";
+          img.src = att.url;
+          img.alt = att.filename || "attachment";
+          img.loading = "lazy";
+          chip.appendChild(img);
+        }
+        const info = document.createElement("div");
+        info.className = "bw-attach-chip-info";
+        const nameEl = document.createElement("span");
+        nameEl.className = "bw-attach-chip-name";
+        nameEl.textContent = att.filename || `Attachment #${att.id}`;
+        const sizeEl = document.createElement("span");
+        sizeEl.className = "bw-text-muted";
+        sizeEl.textContent = att.size_label || "";
+        info.appendChild(nameEl);
+        info.appendChild(sizeEl);
+        chip.appendChild(info);
+
+        const actions = document.createElement("div");
+        actions.className = "bw-attach-chip-actions";
+        const insertBtn = document.createElement("button");
+        insertBtn.type = "button";
+        insertBtn.className = "bw-btn bw-btn--sm";
+        insertBtn.textContent = "Insert";
+        insertBtn.addEventListener("click", () => {
+          insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+        });
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.className = "bw-btn bw-btn--sm";
+        removeBtn.textContent = "Remove";
+        removeBtn.addEventListener("click", async () => {
+          try {
+            await fetch(`${deleteBase}/${att.id}`, {
+              method: "DELETE",
+              headers: { "x-csrf-token": csrfInput.value }
+            });
+          } catch (_) {}
+          removeDraftId(att.id);
+          chip.remove();
+          if (attachTray.children.length === 0) attachTray.hidden = true;
+        });
+        actions.appendChild(insertBtn);
+        actions.appendChild(removeBtn);
+        chip.appendChild(actions);
+        attachTray.appendChild(chip);
+      }
+
+      // Wire existing attachment chips on Edit Post
+      if (attachTray) {
+        attachTray.querySelectorAll("[data-bw-existing-attach]").forEach((chip) => {
+          const id = Number(chip.getAttribute("data-bw-existing-attach"));
+          const att = {
+            id,
+            filename: chip.getAttribute("data-filename") || "attachment",
+            is_image: chip.getAttribute("data-is-image") === "1",
+            url: chip.getAttribute("data-url") || `/attachments/${id}`
+          };
+          const insBtn = chip.querySelector("[data-bw-insert-attach]");
+          if (insBtn) {
+            insBtn.addEventListener("click", () => {
+              insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+            });
+          }
+          const remBtn = chip.querySelector("[data-bw-toggle-remove-attach]");
+          if (remBtn && removeIdsInput) {
+            remBtn.addEventListener("click", () => {
+              const sid = String(id);
+              const cur = removeIdsInput.value ? removeIdsInput.value.split(",").filter(Boolean) : [];
+              const idx = cur.indexOf(sid);
+              if (idx >= 0) {
+                cur.splice(idx, 1);
+                chip.classList.remove("is-marked-remove");
+                remBtn.textContent = "Remove";
+              } else {
+                cur.push(sid);
+                chip.classList.add("is-marked-remove");
+                remBtn.textContent = "Undo";
+              }
+              removeIdsInput.value = cur.join(",");
+            });
+          }
         });
       }
 
@@ -386,24 +553,36 @@
             body: fd
           });
           if (!resp.ok) {
-            if (uploadStatus) uploadStatus.textContent = "Upload failed";
+            const msg = resp.status === 413 ? "File too large" : "Upload failed";
+            if (uploadStatus) uploadStatus.textContent = msg;
             return;
           }
           const data = await resp.json();
-          if (attachIdsInput) {
-            const cur = attachIdsInput.value ? attachIdsInput.value.split(",").filter(Boolean) : [];
-            cur.push(String(data.id));
-            attachIdsInput.value = cur.join(",");
-          }
-          const md = data.mime_type && data.mime_type.startsWith("image/")
-            ? `\n![${data.filename}](/attachments/${data.id})\n`
-            : `\n[${data.filename}](/attachments/${data.id})\n`;
-          textarea.value += md;
-          textarea.dispatchEvent(new Event("input", { bubbles: true }));
-          if (uploadStatus) uploadStatus.textContent = `Uploaded ${data.filename} (EXIF stripped)`;
+          const att = {
+            id: data.id,
+            filename: data.filename,
+            mime_type: data.mime_type,
+            size_label: data.size_label || "",
+            url: data.url || `/attachments/${data.id}`,
+            is_image: Boolean(data.is_image || (data.mime_type && data.mime_type.startsWith("image/")))
+          };
+          addDraftId(att.id);
+          renderDraftChip(att);
+          insertTextAtCursor(textarea, formatAttachmentInsertion(form, att));
+          if (uploadStatus) uploadStatus.textContent = `Uploaded ${att.filename} (EXIF stripped)`;
         } catch (_) {
           if (uploadStatus) uploadStatus.textContent = "Upload error";
         }
+      }
+
+      if (fileInput) {
+        fileInput.addEventListener("change", () => {
+          const files = fileInput.files;
+          if (files && files.length) {
+            Array.from(files).forEach(uploadFile);
+            fileInput.value = "";
+          }
+        });
       }
 
       textarea.addEventListener("paste", (e) => {
@@ -418,12 +597,234 @@
         }
       });
 
-      textarea.addEventListener("dragover", (e) => { e.preventDefault(); });
-      textarea.addEventListener("drop", (e) => {
-        const files = e.dataTransfer && e.dataTransfer.files;
-        if (!files || !files.length) return;
-        e.preventDefault();
-        Array.from(files).forEach(uploadFile);
+      let dragDepth = 0;
+      function hasFiles(e) {
+        return e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+      }
+      if (dropzone) {
+        dropzone.addEventListener("dragenter", (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+          dragDepth += 1;
+          dropzone.classList.add("is-dragover");
+        });
+        dropzone.addEventListener("dragover", (e) => {
+          if (!hasFiles(e)) return;
+          e.preventDefault();
+        });
+        dropzone.addEventListener("dragleave", (e) => {
+          if (!hasFiles(e)) return;
+          dragDepth = Math.max(0, dragDepth - 1);
+          if (dragDepth === 0) dropzone.classList.remove("is-dragover");
+        });
+        dropzone.addEventListener("drop", (e) => {
+          dragDepth = 0;
+          dropzone.classList.remove("is-dragover");
+          const files = e.dataTransfer && e.dataTransfer.files;
+          if (!files || !files.length) return;
+          e.preventDefault();
+          Array.from(files).forEach(uploadFile);
+        });
+      }
+    });
+  }
+
+  function initComposerToolbarAndPreview() {
+    document.querySelectorAll("[data-bw-composer-toolbar]").forEach((toolbar) => {
+      const form = toolbar.closest("[data-bw-composer-form]");
+      const sel = toolbar.getAttribute("data-target-textarea");
+      const textarea = (sel && document.querySelector(sel)) || (form && form.querySelector("textarea[name='body_raw']"));
+      const previewPane = form && form.querySelector("[data-bw-preview-pane]");
+      const csrfInput = form && form.querySelector("input[name='_csrf']");
+      if (!form || !textarea) return;
+
+      function applyFmt(kind) {
+        const isBb = getActiveComposerFormat(form) === "smf_bbcode";
+        const start = textarea.selectionStart || 0;
+        const end = textarea.selectionEnd || 0;
+        const selected = textarea.value.slice(start, end);
+        const text = selected || "";
+
+        let snippet = "";
+        let selStart = null;
+        let selEnd = null;
+        if (kind === "bold") {
+          const open = isBb ? "[b]" : "**";
+          const close = isBb ? "[/b]" : "**";
+          const inner = text || "bold text";
+          snippet = open + inner + close;
+          selStart = open.length;
+          selEnd = open.length + inner.length;
+        } else if (kind === "italic") {
+          const open = isBb ? "[i]" : "*";
+          const close = isBb ? "[/i]" : "*";
+          const inner = text || "italic text";
+          snippet = open + inner + close;
+          selStart = open.length;
+          selEnd = open.length + inner.length;
+        } else if (kind === "strike") {
+          const open = isBb ? "[s]" : "~~";
+          const close = isBb ? "[/s]" : "~~";
+          const inner = text || "strikethrough";
+          snippet = open + inner + close;
+          selStart = open.length;
+          selEnd = open.length + inner.length;
+        } else if (kind === "link") {
+          const inner = text || "link text";
+          snippet = isBb ? `[url=https://example.com]${inner}[/url]` : `[${inner}](https://example.com)`;
+        } else if (kind === "image") {
+          const inner = text || "https://example.com/image.jpg";
+          snippet = isBb ? `[img]${inner}[/img]` : `![image](${inner})`;
+        } else if (kind === "quote") {
+          const inner = text || "quoted text";
+          snippet = isBb ? `[quote]\n${inner}\n[/quote]\n` : `\n> ${inner.replace(/\n/g, "\n> ")}\n`;
+        } else if (kind === "code") {
+          const inner = text || "code here";
+          snippet = isBb ? `[code]\n${inner}\n[/code]\n` : `\n\`\`\`\n${inner}\n\`\`\`\n`;
+        } else if (kind === "list") {
+          const lines = (text || "Item 1\nItem 2").split("\n");
+          snippet = isBb
+            ? `[list]\n${lines.map((l) => `[li]${l}[/li]`).join("\n")}\n[/list]\n`
+            : `\n${lines.map((l) => `- ${l}`).join("\n")}\n`;
+        } else if (kind === "spoiler") {
+          const inner = text || "hidden details";
+          snippet = isBb
+            ? `[spoiler]\n${inner}\n[/spoiler]\n`
+            : `\n<details><summary>Spoiler</summary>\n\n${inner}\n\n</details>\n`;
+        }
+        if (snippet) insertTextAtCursor(textarea, snippet, selStart, selEnd);
+      }
+
+      toolbar.querySelectorAll("[data-bw-fmt]").forEach((btn) => {
+        btn.addEventListener("click", () => applyFmt(btn.getAttribute("data-bw-fmt")));
+      });
+
+      textarea.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+          const k = e.key.toLowerCase();
+          if (k === "b") {
+            e.preventDefault();
+            applyFmt("bold");
+          } else if (k === "i") {
+            e.preventDefault();
+            applyFmt("italic");
+          }
+        }
+      });
+
+      toolbar.querySelectorAll("[data-bw-smiley-code]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const code = btn.getAttribute("data-bw-smiley-code") || "";
+          if (code) insertTextAtCursor(textarea, ` ${code} `);
+          const pop = btn.closest("details");
+          if (pop) pop.removeAttribute("open");
+        });
+      });
+
+      const writeTab = toolbar.querySelector("[data-bw-tab='write']");
+      const previewTab = toolbar.querySelector("[data-bw-tab='preview']");
+      if (writeTab && previewTab && previewPane && csrfInput) {
+        writeTab.addEventListener("click", () => {
+          textarea.hidden = false;
+          previewPane.hidden = true;
+          writeTab.classList.add("bw-btn--primary");
+          writeTab.setAttribute("aria-selected", "true");
+          previewTab.classList.remove("bw-btn--primary");
+          previewTab.setAttribute("aria-selected", "false");
+          textarea.focus();
+        });
+
+        previewTab.addEventListener("click", async () => {
+          const previewUrl = previewTab.getAttribute("data-preview-url");
+          if (!previewUrl) return;
+          textarea.hidden = true;
+          previewPane.hidden = false;
+          previewPane.textContent = "Rendering preview...";
+          previewTab.classList.add("bw-btn--primary");
+          previewTab.setAttribute("aria-selected", "true");
+          writeTab.classList.remove("bw-btn--primary");
+          writeTab.setAttribute("aria-selected", "false");
+
+          const params = new URLSearchParams();
+          params.set("_csrf", csrfInput.value);
+          params.set("body_raw", textarea.value);
+          params.set("body_format", getActiveComposerFormat(form));
+          const attInput = form.querySelector("[data-bw-attachment-ids]");
+          if (attInput && attInput.value) params.set("attachment_ids", attInput.value);
+          const editPostId = form.getAttribute("data-edit-post-id");
+          if (editPostId) params.set("post_id", editPostId);
+
+          try {
+            const resp = await fetch(previewUrl, { method: "POST", body: params });
+            if (!resp.ok) {
+              previewPane.textContent = "Preview failed.";
+              return;
+            }
+            const html = await resp.text();
+            previewPane.innerHTML = html || "<p class=\"bw-text-muted\">Nothing to preview.</p>";
+          } catch (_) {
+            previewPane.textContent = "Preview unavailable.";
+          }
+        });
+      }
+    });
+  }
+
+  function initThreadAndBoardPolish() {
+    document.querySelectorAll("form[data-bw-autosubmit] select").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        if (sel.form) sel.form.submit();
+      });
+    });
+
+    document.querySelectorAll("[data-bw-copy-link]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const rel = btn.getAttribute("data-bw-copy-link") || "";
+        const fullUrl = rel.startsWith("http") ? rel : `${window.location.origin}${rel}`;
+        const orig = btn.textContent;
+        try {
+          await navigator.clipboard.writeText(fullUrl);
+          btn.textContent = "Copied!";
+        } catch (_) {
+          btn.textContent = "Copy failed";
+        }
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+      });
+    });
+
+    document.querySelectorAll("[data-bw-quickquote]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const quoteUrl = btn.getAttribute("data-quote-url");
+        const postId = btn.getAttribute("data-post-id") || "";
+        const author = btn.getAttribute("data-author") || "Member";
+        const textarea = document.querySelector("#bw-quick-reply-body") || document.querySelector("textarea[name='body_raw']");
+        const form = textarea ? textarea.closest("[data-bw-composer-form]") : null;
+        if (!textarea || !quoteUrl) return;
+        const fmt = getActiveComposerFormat(form);
+        const sep = quoteUrl.includes("?") ? "&" : "?";
+        let quoteText = "";
+        try {
+          const resp = await fetch(`${quoteUrl}${sep}format=${encodeURIComponent(fmt)}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            quoteText = data.quote || "";
+          }
+        } catch (_) {}
+        if (!quoteText) {
+          const postEl = btn.closest(".bw-post");
+          const bodyEl = postEl && postEl.querySelector(".bw-post-body");
+          const fallback = (bodyEl ? bodyEl.innerText : "").trim().slice(0, 600);
+          quoteText = fmt === "smf_bbcode"
+            ? `[quote author=${author} link=post=${postId}]\n${fallback}\n[/quote]\n\n`
+            : `> **@${author}** (#${postId}):\n> ${fallback.replace(/\n/g, "\n> ")}\n\n`;
+        }
+        if (textarea.value && !textarea.value.endsWith("\n")) {
+          textarea.value += "\n";
+        }
+        textarea.value += quoteText;
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        textarea.scrollIntoView({ behavior: "smooth", block: "center" });
+        textarea.focus();
       });
     });
   }
@@ -1059,6 +1460,8 @@
     initGifPicker();
     initHighlightAndMultiQuote();
     initAutoSaveAndPasteUpload();
+    initComposerToolbarAndPreview();
+    initThreadAndBoardPolish();
     initWebAuthnPasskeys();
     initCommandPaletteAndKeys();
     initLiveSseUpdates();

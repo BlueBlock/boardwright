@@ -21,7 +21,12 @@
 <section class="bw-panel bw-board-header">
   <div class="bw-toolbar" style="margin-bottom: 0;">
     <div>
-      <h1>{{ board.name }}</h1>
+      <div class="bw-board-title-row">
+        <h1>{{ board.name }}</h1>
+        {% if board.feed_url -%}
+        <a class="bw-rss-link" href="{{ board.feed_url }}" title="RSS Feed for {{ board.name }}" aria-label="RSS Feed for {{ board.name }}">{{ icons.icon("rss", "") }}</a>
+        {% endif -%}
+      </div>
       {% if board.description %}<p class="bw-board-desc">{{ board.description }}</p>{% endif %}
     </div>
     <div class="bw-toolbar-group">
@@ -45,26 +50,42 @@
       {% endif -%}
     </div>
   </div>
-  {% if prefixes | length > 0 or viewer_authenticated -%}
-  <div class="bw-toolbar" style="margin-top: 10px; margin-bottom: 0;">
+  <div class="bw-toolbar bw-board-controls" style="margin-top: 10px; margin-bottom: 0;">
     <div class="bw-toolbar-group">
-      <a class="bw-btn bw-btn--sm{% if active_filter == 'all' and not active_prefix %} bw-btn--primary{% endif %}" href="{{ board_base_url }}">All</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'all' and not active_prefix %} bw-btn--primary{% endif %}" href="{{ board_base_url }}{% if active_sort != 'last_post' %}?sort={{ active_sort }}{% endif %}">All</a>
       {% if viewer_authenticated -%}
-      <a class="bw-btn bw-btn--sm{% if active_filter == 'unread' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unread">Unread</a>
-      <a class="bw-btn bw-btn--sm{% if active_filter == 'mine' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=mine">My Topics</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'unread' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unread{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">Unread</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'mine' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=mine{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">My Topics</a>
       {% endif -%}
-      <a class="bw-btn bw-btn--sm{% if active_filter == 'unanswered' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unanswered">Unanswered</a>
-      <a class="bw-btn bw-btn--sm{% if active_filter == 'polls' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=polls">Polls</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'unanswered' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unanswered{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">Unanswered</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'polls' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=polls{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">Polls</a>
       {% if board.enable_solutions -%}
-      <a class="bw-btn bw-btn--sm{% if active_filter == 'solved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=solved">Solved</a>
-      <a class="bw-btn bw-btn--sm{% if active_filter == 'unsolved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unsolved">Unsolved</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'solved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=solved{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">Solved</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'unsolved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unsolved{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">Unsolved</a>
       {% endif -%}
       {% for pf in prefixes -%}
-      <a class="bw-btn bw-btn--sm{% if pf.active %} bw-btn--primary{% endif %}" href="{{ pf.url }}">[{{ pf.name }}]</a>
+      <a class="bw-btn bw-btn--sm{% if pf.active %} bw-btn--primary{% endif %}" href="{{ pf.url }}{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">[{{ pf.name }}]</a>
       {% endfor -%}
     </div>
+    <form method="get" action="{{ board_base_url }}" class="bw-sort-form" data-bw-autosubmit>
+      {% if active_filter and active_filter != 'all' %}<input type="hidden" name="filter" value="{{ active_filter }}">{% endif %}
+      {% if active_prefix %}<input type="hidden" name="prefix" value="{{ active_prefix }}">{% endif %}
+      <label class="bw-sort-label">
+        <span>Sort:</span>
+        <select name="sort" aria-label="Sort topics">
+          <option value="last_post"{% if active_sort == 'last_post' %} selected{% endif %}>Last Post</option>
+          <option value="created"{% if active_sort == 'created' %} selected{% endif %}>Newest</option>
+          <option value="replies"{% if active_sort == 'replies' %} selected{% endif %}>Most Replies</option>
+          <option value="views"{% if active_sort == 'views' %} selected{% endif %}>Most Views</option>
+          {% if board.enable_topic_ratings -%}
+          <option value="rating"{% if active_sort == 'rating' %} selected{% endif %}>Highest Rated</option>
+          {% endif -%}
+          <option value="title"{% if active_sort == 'title' %} selected{% endif %}>Title (A–Z)</option>
+        </select>
+      </label>
+      <noscript><button class="bw-btn bw-btn--sm" type="submit">Go</button></noscript>
+    </form>
   </div>
-  {% endif -%}
 </section>
 
 {% if subboards | length > 0 -%}
@@ -75,12 +96,13 @@
   <table class="bw-table">
     <tbody>
       {% for sub in subboards -%}
-      <tr class="{% if sub.has_unread %}is-unread{% endif %}">
+      <tr class="bw-board-row{% if sub.has_unread %} is-unread{% endif %}">
         <td class="bw-col-icon">
-          {% if sub.has_unread %}{{ icons.icon("unread", "Unread") }}{% else %}{{ icons.icon("read", "Read") }}{% endif %}
+          {% if sub.has_unread %}{{ icons.icon("board_unread", "Unread") }}{% else %}{{ icons.icon("board_read", "Read") }}{% endif %}
         </td>
         <td>
           <a class="bw-board-name" href="{{ sub.url }}">{{ sub.name }}</a>
+          {% if sub.has_unread %}{{ ui.badge("New", "new") }}{% endif %}
           {% if sub.description %}<p class="bw-board-desc">{{ sub.description }}</p>{% endif %}
         </td>
         <td class="bw-col-stats">{{ sub.topic_count }} Topics<br>{{ sub.post_count }} Posts</td>
@@ -112,35 +134,71 @@
       </tr>
       {% else -%}
         {% for t in topics -%}
-        <tr class="{% if t.is_unread %}is-unread{% endif %}">
+        <tr class="bw-topic-row{% if t.is_unread %} is-unread{% endif %}">
           <td class="bw-col-icon">
             {% if t.is_sticky %}{{ icons.icon("sticky", "Sticky") }}{% endif %}
             {% if t.is_locked %}{{ icons.icon("locked", "Locked") }}{% endif %}
             {% if t.is_unread %}{{ icons.icon("unread", "Unread") }}{% elif not t.is_sticky and not t.is_locked %}{{ icons.icon("read", "Read") }}{% endif %}
           </td>
           <td>
-            {% if t.is_unread -%}
-              <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}">New</a>
-            {% endif -%}
-            {% if t.is_solved -%}
-              <span class="bw-badge">Solved</span>
-            {% endif -%}
-            {% if t.prefix_name -%}
-              <a class="bw-badge" href="{{ t.prefix_url }}">[{{ t.prefix_name }}]</a>
-            {% endif -%}
-            <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
-            {% if t.rating_count and t.rating_count > 0 -%}
-              <span class="bw-rating-badge" title="Average rating {{ t.rating_avg_label }} / 5 from {{ t.rating_count }} vote(s)">&#9733; {{ t.rating_avg_label }} ({{ t.rating_count }})</span>
-            {% endif -%}
-            <p class="bw-board-desc">by {{ t.author_name }} &middot; <time datetime="{{ t.created_iso }}">{{ t.created_label }}</time></p>
+            <div class="bw-topic-title-line">
+              {% if t.is_unread -%}
+                <a class="bw-badge bw-badge--new" href="{{ t.unread_url }}">New</a>
+              {% endif -%}
+              {% if t.is_solved -%}
+                <span class="bw-badge bw-badge--member">Solved</span>
+              {% endif -%}
+              {% if t.prefix_name -%}
+                <a class="bw-badge" href="{{ t.prefix_url }}">[{{ t.prefix_name }}]</a>
+              {% endif -%}
+              <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
+              {% if t.has_participated -%}
+                <span class="bw-topic-flag" title="You posted in this topic">{{ icons.icon("participated", "You posted here") }}</span>
+              {% endif -%}
+              {% if t.has_poll -%}
+                <span class="bw-topic-flag" title="Includes poll">{{ icons.icon("poll", "Poll") }}</span>
+              {% endif -%}
+              {% if t.has_attachments -%}
+                <span class="bw-topic-flag" title="Includes attachments">{{ icons.icon("attach", "Attachments") }}</span>
+              {% endif -%}
+              {% if t.rating_count and t.rating_count > 0 -%}
+                <span class="bw-rating-badge" title="Average rating {{ t.rating_avg_label }} / 5 from {{ t.rating_count }} vote(s)">&#9733; {{ t.rating_avg_label }} ({{ t.rating_count }})</span>
+              {% endif -%}
+              {% if t.inline_pages | length > 0 -%}
+              <span class="bw-inline-pages" aria-label="Topic pages">
+                {% for pg in t.inline_pages -%}
+                  {% if pg.num -%}
+                    <a class="bw-inline-page-link" href="{{ pg.url }}">{{ pg.num }}</a>
+                  {% else -%}
+                    <span class="bw-inline-page-ellipsis">&hellip;</span>
+                  {% endif -%}
+                {% endfor -%}
+              </span>
+              {% endif -%}
+            </div>
+            <p class="bw-board-desc">Started by {{ t.author_name }} &middot; <time datetime="{{ t.created_iso }}">{{ t.created_label }}</time></p>
           </td>
           <td class="bw-col-stats">{{ t.reply_count }} Replies<br>{{ t.view_count }} Views</td>
           <td class="bw-col-lastpost">
-            {% if t.last_post_url -%}
-              <a href="{{ t.last_post_url }}"><time datetime="{{ t.last_post_iso }}">{{ t.last_post_label }}</time></a>
-            {% else -%}
-              <time datetime="{{ t.last_post_iso }}">{{ t.last_post_label }}</time>
-            {% endif -%}
+            <div class="bw-lastpost-cell">
+              {% if t.show_avatar and t.last_post_author_name -%}
+                {% if t.last_post_author_avatar_url -%}
+                  <img class="bw-mini-avatar" src="{{ t.last_post_author_avatar_url }}" alt="{{ t.last_post_author_name }}" loading="lazy">
+                {% else -%}
+                  <span class="bw-mini-avatar bw-mini-avatar--initials" style="--bw-hue: {{ t.last_post_author_hue }};" aria-hidden="true">{{ t.last_post_author_initials }}</span>
+                {% endif -%}
+              {% endif -%}
+              <div class="bw-lastpost-meta">
+                {% if t.last_post_author_name -%}
+                  <span class="bw-lastpost-by">by {% if t.last_post_author_url %}<a href="{{ t.last_post_author_url }}">{{ t.last_post_author_name }}</a>{% else %}{{ t.last_post_author_name }}{% endif %}</span>
+                {% endif -%}
+                {% if t.last_post_url -%}
+                  <a href="{{ t.last_post_url }}"><time datetime="{{ t.last_post_iso }}">{{ t.last_post_label }}</time></a>
+                {% else -%}
+                  <time datetime="{{ t.last_post_iso }}">{{ t.last_post_label }}</time>
+                {% endif -%}
+              </div>
+            </div>
           </td>
         </tr>
         {% endfor -%}
@@ -152,4 +210,24 @@
 <div class="bw-toolbar">
   {% include "partials/pagination.html" %}
 </div>
+
+{% if viewers -%}
+<section class="bw-panel bw-viewers-strip" aria-label="Users viewing this board">
+  <strong>Viewing this board</strong> (Last {{ viewers.window_minutes }} min):
+  {% if viewers.members | length > 0 -%}
+    {% for m in viewers.members -%}
+      <a href="{{ m.url }}" class="bw-online-user"><span class="bw-online-dot" aria-hidden="true"></span>{{ m.display_name }}{% if m.is_hidden %} <em>(Hidden)</em>{% endif %}</a>{% if not loop.last %}, {% endif %}
+    {% endfor -%}
+  {% else -%}
+    <span class="bw-text-muted">No visible members</span>
+  {% endif -%}
+  {% if viewer_is_staff and viewers.hidden_members_count > 0 -%}
+    &middot; {{ viewers.hidden_members_count }} Hidden
+  {% endif -%}
+  {% if viewers.show_guests -%}
+    &middot; {{ viewers.spiders_online }} {{ viewers.spider_label }}
+    &middot; {{ viewers.guests_online }} {{ viewers.unknown_label }}
+  {% endif -%}
+</section>
+{% endif -%}
 {% endblock %}

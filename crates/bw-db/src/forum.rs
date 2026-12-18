@@ -1,6 +1,6 @@
 //! PostgreSQL repositories for categories, boards, topics, posts, FTS, and counter invariants.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
 use bw_core::types::{BoardId, BodyFormat, CategoryId, PostId, TopicId, UserId};
@@ -49,7 +49,18 @@ pub struct BoardLastPostSummary {
     pub topic_slug: String,
     pub author_id: Option<i64>,
     pub author_name_snapshot: String,
+    pub author_has_uploaded_avatar: bool,
+    pub author_avatar_url: Option<String>,
     pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, FromRow)]
+pub struct TopicLastPostInfo {
+    pub post_id: i64,
+    pub author_id: Option<i64>,
+    pub author_name_snapshot: String,
+    pub author_has_uploaded_avatar: bool,
+    pub author_avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -375,6 +386,9 @@ impl ForumRepo {
             "created" => "t.is_sticky DESC, t.created_at DESC, t.id DESC",
             "replies" => "t.is_sticky DESC, t.reply_count DESC, t.last_post_at DESC, t.id DESC",
             "views" => "t.is_sticky DESC, t.view_count DESC, t.last_post_at DESC, t.id DESC",
+            "rating" => {
+                "t.is_sticky DESC, t.rating_avg DESC, t.rating_count DESC, t.last_post_at DESC, t.id DESC"
+            }
             "title" => "t.is_sticky DESC, LOWER(t.title) ASC, t.id DESC",
             _ => "t.is_sticky DESC, t.last_post_at DESC, t.id DESC",
         };
@@ -1080,10 +1094,13 @@ impl ForumRepo {
                     t.slug AS topic_slug,
                     p.author_id,
                     p.author_name_snapshot,
+                    (u.avatar_attachment_id IS NOT NULL) AS author_has_uploaded_avatar,
+                    u.avatar_url AS author_avatar_url,
                     p.created_at
              FROM boards b
              JOIN posts p ON p.id = b.last_post_id
              JOIN topics t ON t.id = p.topic_id
+             LEFT JOIN users u ON u.id = p.author_id
              WHERE b.id = ANY($1)
                AND p.deleted_at IS NULL AND p.is_approved = TRUE
                AND t.deleted_at IS NULL AND t.is_approved = TRUE",
@@ -1093,6 +1110,92 @@ impl ForumRepo {
         .await?;
 
         Ok(rows.into_iter().map(|r| (BoardId(r.board_id), r)).collect())
+    }
+
+    pub async fn load_topic_last_posts(
+        pool: &PgPool,
+        last_post_ids: &[PostId],
+    ) -> Result<HashMap<PostId, TopicLastPostInfo>, DbError> {
+        if last_post_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let ids: Vec<i64> = last_post_ids.iter().map(|p| p.0).collect();
+        let rows = sqlx::query_as::<_, TopicLastPostInfo>(
+            "SELECT p.id AS post_id,
+                    p.author_id,
+                    p.author_name_snapshot,
+                    (u.avatar_attachment_id IS NOT NULL) AS author_has_uploaded_avatar,
+                    u.avatar_url AS author_avatar_url
+             FROM posts p
+             LEFT JOIN users u ON u.id = p.author_id
+             WHERE p.id = ANY($1)",
+        )
+        .bind(&ids)
+        .fetch_all(pool)
+        .await?;
+
+        Ok(rows.into_iter().map(|r| (PostId(r.post_id), r)).collect())
+    }
+
+    /// Returns the subset of `topic_ids` that contain at least one visible post with an attachment.
+    pub async fn load_topic_attachment_flags(
+        pool: &PgPool,
+        topic_ids: &[i64],
+    ) -> Result<HashSet<i64>, DbError> {
+        if topic_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let rows: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT p.topic_id
+             FROM posts p
+             JOIN attachments a ON a.post_id = p.id
+             WHERE p.topic_id = ANY($1)
+               AND p.deleted_at IS NULL
+               AND p.is_approved = TRUE
+               AND a.is_avatar = FALSE",
+        )
+        .bind(topic_ids)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Returns the subset of `topic_ids` in which `user_id` has authored a visible post.
+    pub async fn load_user_participated_topics(
+        pool: &PgPool,
+        user_id: UserId,
+        topic_ids: &[i64],
+    ) -> Result<HashSet<i64>, DbError> {
+        if topic_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let rows: Vec<i64> = sqlx::query_scalar(
+            "SELECT DISTINCT topic_id
+             FROM posts
+             WHERE topic_id = ANY($1)
+               AND author_id = $2
+               AND deleted_at IS NULL
+               AND is_approved = TRUE",
+        )
+        .bind(topic_ids)
+        .bind(user_id.0)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    /// Updates a post's cached HTML after attachments or post-processing transforms have been applied.
+    pub async fn update_post_html_cache(
+        pool: &PgPool,
+        post_id: PostId,
+        body_html_cache: &str,
+    ) -> Result<(), DbError> {
+        sqlx::query("UPDATE posts SET body_html_cache = $2 WHERE id = $1")
+            .bind(post_id.0)
+            .bind(body_html_cache)
+            .execute(pool)
+            .await?;
+        Ok(())
     }
 
     pub async fn load_forum_stats(pool: &PgPool) -> Result<ForumStatsRecord, DbError> {

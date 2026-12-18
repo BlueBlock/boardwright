@@ -14,6 +14,7 @@ pub mod search;
 pub mod ssrf;
 pub mod totp;
 pub mod types;
+pub mod ux;
 pub mod webauthn;
 
 pub const CRATE_NAME: &str = "bw-core";

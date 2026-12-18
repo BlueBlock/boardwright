@@ -41,7 +41,7 @@
 {% if categories | length == 0 -%}
 <section class="bw-panel">
   <div class="bw-panel-header">
-    <h1 class="bw-panel-title">{{ icons.icon("unread", "Forum Ready") }} Board Index</h1>
+    <h1 class="bw-panel-title">{{ icons.icon("board_unread", "Forum Ready") }} Board Index</h1>
   </div>
   <div class="bw-panel-body" style="padding: 16px;">
     <p>No boards are visible or configured yet.</p>
@@ -49,9 +49,10 @@
 </section>
 {% else -%}
   {% for cat in categories -%}
-  <section class="bw-panel" aria-labelledby="cat-{{ cat.id }}">
+  <section class="bw-panel{% if cat.is_collapsed_default %} is-collapsed{% endif %}" aria-labelledby="cat-{{ cat.id }}" data-bw-category-id="{{ cat.id }}">
     <div class="bw-panel-header">
       <h2 id="cat-{{ cat.id }}" class="bw-panel-title">{{ cat.name }}</h2>
+      <button type="button" class="bw-cat-toggle" data-bw-collapse-toggle data-category-id="{{ cat.id }}" aria-expanded="{% if cat.is_collapsed_default %}false{% else %}true{% endif %}" aria-label="Toggle {{ cat.name }}" title="Collapse or expand category">{% if cat.is_collapsed_default %}[+]{% else %}[-]{% endif %}</button>
     </div>
     <div class="bw-panel-body">
       <table class="bw-table">
@@ -65,28 +66,39 @@
         </thead>
         <tbody>
           {% for b in cat.boards -%}
-          <tr class="{% if b.has_unread %}is-unread{% endif %}">
+          <tr class="bw-board-row{% if b.has_unread %} is-unread{% endif %}">
             <td class="bw-col-icon">
               {% if b.redirect_url -%}
                 {{ icons.icon("external", "Redirect board") }}
+              {% elif b.has_direct_unread -%}
+                {{ icons.icon("board_unread", "Unread posts") }}
               {% elif b.has_unread -%}
-                {{ icons.icon("unread", "Unread posts") }}
+                {{ icons.icon("board_sub_unread", "Unread posts in sub-boards") }}
               {% else -%}
-                {{ icons.icon("read", "No unread posts") }}
+                {{ icons.icon("board_read", "No unread posts") }}
               {% endif -%}
             </td>
             <td>
-              <a class="bw-board-name" href="{{ b.url }}">{{ b.name }}</a>
-              {% if b.has_unread %}{{ ui.badge("New", "new") }}{% endif %}
+              <div class="bw-board-title-row">
+                <a class="bw-board-name" href="{{ b.url }}">{{ b.name }}</a>
+                {% if b.has_unread %}{{ ui.badge("New", "new") }}{% endif %}
+                {% if b.feed_url -%}
+                <a class="bw-rss-link" href="{{ b.feed_url }}" title="RSS Feed for {{ b.name }}" aria-label="RSS Feed for {{ b.name }}">{{ icons.icon("rss", "") }}</a>
+                {% endif -%}
+              </div>
               {% if b.description %}<p class="bw-board-desc">{{ b.description }}</p>{% endif %}
               {% if b.subboards | length > 0 -%}
-              <div class="bw-subboards">
-                {% for sub in b.subboards -%}
-                  <a class="bw-subboard-pill" href="{{ sub.url }}">
-                    {% if sub.has_unread %}<span class="bw-dot-unread" aria-hidden="true"></span>{% endif %}
-                    {{ sub.name }}
+              <div class="bw-subboards-block">
+                <div class="bw-subboards-label">Sub-boards:</div>
+                <div class="bw-subboards-grid">
+                  {% for sub in b.subboards -%}
+                  <a class="bw-subboard-item{% if sub.has_unread %} is-unread{% endif %}" href="{{ sub.url }}">
+                    {% if sub.has_unread %}{{ icons.icon("subboard_unread", "Unread posts") }}{% else %}{{ icons.icon("subboard_read", "No unread posts") }}{% endif %}
+                    <span class="bw-subboard-name">{{ sub.name }}</span>
+                    <span class="bw-subboard-counts">({{ sub.topic_count }}/{{ sub.post_count }})</span>
                   </a>
-                {% endfor -%}
+                  {% endfor -%}
+                </div>
               </div>
               {% endif -%}
             </td>
@@ -99,9 +111,20 @@
             </td>
             <td class="bw-col-lastpost">
               {% if b.last_post -%}
-                <a class="bw-lastpost-title" href="{{ b.last_post.post_url }}">{{ b.last_post.topic_title }}</a>
-                by {% if b.last_post.author_url %}<a href="{{ b.last_post.author_url }}">{{ b.last_post.author_name }}</a>{% else %}{{ b.last_post.author_name }}{% endif %}
-                &middot; <time datetime="{{ b.last_post.created_iso }}">{{ b.last_post.created_label }}</time>
+              <div class="bw-lastpost-cell">
+                {% if b.last_post.show_avatar -%}
+                  {% if b.last_post.author_avatar_url -%}
+                    <img class="bw-mini-avatar" src="{{ b.last_post.author_avatar_url }}" alt="{{ b.last_post.author_name }}" loading="lazy">
+                  {% else -%}
+                    <span class="bw-mini-avatar bw-mini-avatar--initials" style="--bw-hue: {{ b.last_post.author_hue }};" aria-hidden="true">{{ b.last_post.author_initials }}</span>
+                  {% endif -%}
+                {% endif -%}
+                <div class="bw-lastpost-meta">
+                  <a class="bw-lastpost-title" href="{{ b.last_post.post_url }}">{{ b.last_post.topic_title }}</a>
+                  <span class="bw-lastpost-by">by {% if b.last_post.author_url %}<a href="{{ b.last_post.author_url }}">{{ b.last_post.author_name }}</a>{% else %}{{ b.last_post.author_name }}{% endif %}</span>
+                  <time datetime="{{ b.last_post.created_iso }}">{{ b.last_post.created_label }}</time>
+                </div>
+              </div>
               {% else -%}
                 <span class="bw-text-muted">No posts yet</span>
               {% endif -%}
@@ -186,7 +209,11 @@
     </div>
     <div class="bw-info-box">
       <h3>Legend</h3>
-      <div>{{ icons.icon("unread", "Unread posts") }} Unread Posts &nbsp; {{ icons.icon("read", "All read") }} No Unread Posts</div>
+      <div class="bw-legend-row">
+        <span>{{ icons.icon("board_unread", "Unread posts") }} Unread Posts</span>
+        <span>{{ icons.icon("board_sub_unread", "Unread in sub-boards") }} Unread in Sub-boards</span>
+        <span>{{ icons.icon("board_read", "No unread posts") }} No Unread Posts</span>
+      </div>
     </div>
     {% endif -%}
   </div>

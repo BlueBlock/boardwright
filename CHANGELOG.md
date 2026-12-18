@@ -2,6 +2,20 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.5] - 2026-12-18
+
+### Added / Improved
+- **High-Contrast Board/Topic Status Icons & Multi-Column Sub-Board Grid (`BP-013`):** Replaced plain `currentColor` circles on the board index with 3-state double speech-bubble SVG icons (`board_unread`, `board_sub_unread`, and muted low-opacity `board_read` + matching `retro-bbs` ASCII glyphs), wired the 3px left unread row accent bar across board and topic lists, and replaced inline sub-board pills with a labeled responsive multi-column **Sub-boards** grid featuring per-sub-board status icons and rolled-up `(topics/posts)` counts.
+- **Last Poster Attribution & Compact Mini Avatars (`BP-014`):** Added last-poster display name attribution (`by <author>` linked to profile) on topic list rows (`board_view.html`) and compact 30px circular mini avatars (with deterministic color-coded initials fallback) in **Last Post** columns on both the board index and topic lists, respecting each viewer's `hide_avatars` preference.
+- **Composer Formatting Toolbar, Live Server Preview, File Picker & Edit-Post Uploads (`BP-015`):** Added a Markdown/BBCode-aware formatting toolbar (**Bold**, **Italic**, **Strike**, **Link**, **Img**, **Quote**, **Code**, **List**, **Spoiler** + `Ctrl+B`/`Ctrl+I`), live server-rendered **Write | Preview** tabs (`POST /composer/preview` now populated with site smileys, `base_path`, and draft/post attachments so BBCode `[attach=ID]` and smileys preview accurately), a clickable **Attach File** picker, format-aware drag-and-drop (with file-only dropzone overlay) & clipboard paste, visual **Uploaded Attachments** thumbnail chips with `Insert` / `Remove` (`DELETE /composer/attachments/{id}`), and a **Smiley Picker** popover across New Topic, Reply, Quick Reply, and **Edit Post**. Also raised Axum's `DefaultBodyLimit` to match `server.max_request_body_bytes` and enforced per-board `attachment.upload` permission on bind.
+- **Board Index Collapsible Categories, RSS Links & Sub-Board Activity Rollup (`BP-016`):** Wired persisted `[data-bw-collapse-toggle]` category collapse buttons (`localStorage`), surfaced subtle per-board RSS feed links (`/boards/{id}/feed`), and rolled up accessible descendant sub-board topic/post counts and newest `Last Post` bottom-up onto parent boards (strictly RBAC-filtered, excluding redirect boards).
+- **Topic List Ergonomics (`BP-017`):** Added compact inline multi-page jump links (`[1] [2] … [N]`) on multi-page topics, a topic **Sort** selector (`Last Post`, `Newest`, `Most Replies`, `Most Views`, `Highest Rated`, `Title`) preserving active filters/prefixes and sticky order, and batched **Participated**, **Poll**, and **Attachment** indicators.
+- **Thread Reading Polish (`BP-018`):** Added a 1-click **Quote** button (`GET /posts/{id}/quote`, stripping nested quotes and matching the replier's format), an **`OP`** badge on topic-starter posts, one-click **Copy Link** feedback on post permalinks, **Jump to Bottom / Back to Top** links, clean `<details>` popovers replacing always-open inline Report and Threadmark textboxes, and RBAC-aware **"Viewing this board / topic"** presence strips.
+
+### Fixed
+- **Edit Post Attachment Binding & Removal (`BP-015`):** `POST /posts/{id}/edit` now binds newly dragged/pasted/picked `attachment_ids` to the edited post, supports detaching/removing existing attachments (`remove_attachment_ids`) with `storage_key` ref-counting before blob deletion, and refreshes `body_html_cache` with the post's final attachment set and custom smileys.
+- **Mobile Board Index Card Alignment:** Fixed mobile (`<= 720px`) CSS specificity on `.bw-table td.bw-col-icon` so board titles and descriptions stay crisply aligned beside the status icon with zero clipping or horizontal overflow.
+
 ## [1.5.4] - 2026-12-18
 
 ### Added / Improved

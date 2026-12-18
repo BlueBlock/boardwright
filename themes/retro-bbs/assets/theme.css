@@ -248,6 +248,24 @@ html[data-theme-id="retro-bbs"] .bw-sparkline {
   color: var(--bw-accent);
 }
 
+html[data-theme-id="retro-bbs"] .bw-mini-avatar {
+  border-radius: 0;
+}
+
+html[data-theme-id="retro-bbs"] .bw-icon--board_read,
+html[data-theme-id="retro-bbs"] .bw-icon--subboard_read,
+html[data-theme-id="retro-bbs"] .bw-icon--read {
+  color: var(--bw-text-muted);
+  opacity: 0.55;
+}
+
+html[data-theme-id="retro-bbs"] .bw-composer-editor,
+html[data-theme-id="retro-bbs"] .bw-attach-chip,
+html[data-theme-id="retro-bbs"] .bw-inline-page-link,
+html[data-theme-id="retro-bbs"] .bw-badge--op {
+  border-radius: 0;
+}
+
 html[data-theme-id="retro-bbs"] .bw-palette-dialog,
 html[data-theme-id="retro-bbs"] .bw-mention-menu,
 html[data-theme-id="retro-bbs"] .bw-gallery-card,

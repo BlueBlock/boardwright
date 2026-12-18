@@ -16,9 +16,12 @@
   </div>
   <div class="bw-panel-body" style="padding: 16px;">
     {% if error %}{{ ui.flash_alert("danger", error) }}{% endif %}
-    <form method="post" action="{{ form_action }}" style="display: grid; gap: 12px;" data-bw-composer-form data-draft-url="{{ url_for('/composer/drafts') }}" data-upload-url="{{ url_for('/composer/attachments') }}">
+    <form method="post" action="{{ form_action }}" class="bw-composer-form" style="display: grid; gap: 12px;" data-bw-composer-form data-draft-url="{{ url_for('/composer/drafts') }}" data-upload-url="{{ url_for('/composer/attachments') }}" data-delete-attach-base="{{ url_for('/composer/attachments') }}"{% if edit_post_id %} data-edit-post-id="{{ edit_post_id }}"{% endif %}{% if locked_format %} data-locked-format="{{ locked_format }}"{% endif %}>
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="attachment_ids" value="{{ draft_attachment_ids | default('', true) }}" data-bw-attachment-ids>
+      {% if is_edit -%}
+      <input type="hidden" name="remove_attachment_ids" value="" data-bw-remove-attachment-ids>
+      {% endif -%}
       {% if show_title -%}
       {% if prefixes and prefixes | length > 0 -%}
       <label>
@@ -47,7 +50,7 @@
       {% endif -%}
 
       {% if is_edit -%}
-      <div>Format locked to preserve original post source: <code>{{ locked_format }}</code></div>
+      <div class="bw-text-muted" style="font-size: 0.85rem;">Format locked to preserve original post source: <code>{{ locked_format }}</code></div>
       {% elif allow_format_choice -%}
       <label>
         <span>Format</span>
@@ -58,14 +61,33 @@
       </label>
       {% endif -%}
 
-      <div style="display: grid; gap: 6px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
-          <label for="bw-composer-body"><span>Message Body</span></label>
-          {% if gif_picker_enabled -%}
-          <button type="button" class="bw-btn bw-btn--sm" data-bw-gif-open data-target-textarea="#bw-composer-body">GIF / Sticker</button>
+      <div class="bw-composer-editor" data-bw-dropzone>
+        {% set composer_textarea_id = "bw-composer-body" %}
+        {% include "partials/composer_toolbar.html" %}
+        <div class="bw-composer-body-wrap">
+          <textarea id="bw-composer-body" name="body_raw" rows="12" required placeholder="Write your message... (Paste, drag-and-drop, or click Attach File to upload images — EXIF/GPS metadata is stripped automatically)" style="width: 100%; padding: 10px;">{{ body_val }}</textarea>
+          <div class="bw-composer-preview" data-bw-preview-pane hidden></div>
+          <div class="bw-dropzone-overlay" aria-hidden="true">Drop files to attach</div>
+        </div>
+        <div class="bw-attach-tray" data-bw-attach-tray{% if not existing_attachments or existing_attachments | length == 0 %} hidden{% endif %}>
+          {% if existing_attachments and existing_attachments | length > 0 -%}
+            {% for att in existing_attachments -%}
+            <div class="bw-attach-chip" data-bw-existing-attach="{{ att.id }}" data-filename="{{ att.filename }}" data-is-image="{% if att.is_image %}1{% else %}0{% endif %}" data-url="{{ att.url }}">
+              {% if att.is_image -%}
+              <img class="bw-attach-chip-thumb" src="{{ att.url }}" alt="{{ att.filename }}" loading="lazy">
+              {% endif -%}
+              <div class="bw-attach-chip-info">
+                <span class="bw-attach-chip-name">{{ att.filename }}</span>
+                <span class="bw-text-muted">{{ att.size_label }}</span>
+              </div>
+              <div class="bw-attach-chip-actions">
+                <button type="button" class="bw-btn bw-btn--sm" data-bw-insert-attach="{{ att.id }}">Insert</button>
+                <button type="button" class="bw-btn bw-btn--sm" data-bw-toggle-remove-attach="{{ att.id }}">Remove</button>
+              </div>
+            </div>
+            {% endfor -%}
           {% endif -%}
         </div>
-        <textarea id="bw-composer-body" name="body_raw" rows="12" required style="width: 100%; padding: 8px;">{{ body_val }}</textarea>
       </div>
 
       {% if is_edit -%}
@@ -97,10 +119,11 @@
       </details>
       {% endif -%}
 
-      <div style="display: flex; gap: 8px; align-items: center;">
+      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
         <button class="bw-btn bw-btn--primary" type="submit">{{ submit_label }}</button>
         <a class="bw-btn" href="{{ back_url }}">Cancel</a>
-        <span data-bw-upload-status style="font-size: 0.85rem; opacity: 0.8;"></span>
+        <span data-bw-draft-status style="font-size: 0.82rem; opacity: 0.78;"></span>
+        <span data-bw-upload-status style="font-size: 0.85rem; opacity: 0.85;"></span>
       </div>
     </form>
   </div>

@@ -3,11 +3,11 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use tower_http::compression::CompressionLayer;
 use tower_http::limit::RequestBodyLimitLayer;
@@ -41,9 +41,10 @@ use crate::beyond_handlers::{
     threadmark_delete_post, threadmark_upsert_post, topic_slow_mode_post, topic_solution_post,
 };
 use crate::composer_handlers::{
-    attachment_download_by_id_get, attachment_download_with_name_get, attachment_upload_post,
-    avatar_get, composer_preview_post, draft_delete, draft_save_post, edit_post_get,
-    edit_post_post, new_topic_get, new_topic_post, post_revisions_get, reply_get, reply_post,
+    attachment_download_by_id_get, attachment_download_with_name_get, attachment_draft_delete,
+    attachment_upload_post, avatar_get, composer_preview_post, draft_delete, draft_save_post,
+    edit_post_get, edit_post_post, new_topic_get, new_topic_post, post_quote_get,
+    post_revisions_get, reply_get, reply_post,
 };
 use crate::ecosystem_handlers::{
     admin_federation_block_post, admin_federation_unblock_post, admin_registry_config_post,
@@ -136,12 +137,17 @@ pub fn build_router(state: AppState) -> Router {
             get(edit_post_get).post(edit_post_post),
         )
         .route("/posts/{post_id}/revisions", get(post_revisions_get))
+        .route("/posts/{post_id}/quote", get(post_quote_get))
         .route("/composer/preview", post(composer_preview_post))
         .route(
             "/composer/drafts",
             post(draft_save_post).delete(draft_delete),
         )
         .route("/composer/attachments", post(attachment_upload_post))
+        .route(
+            "/composer/attachments/{id}",
+            delete(attachment_draft_delete),
+        )
         .route("/attachments/{id}", get(attachment_download_by_id_get))
         .route(
             "/attachments/{id}/{filename}",
@@ -470,6 +476,7 @@ pub fn build_router(state: AppState) -> Router {
             state.clone(),
             security_headers_middleware,
         ))
+        .layer(DefaultBodyLimit::max(limit_bytes))
         .layer(RequestBodyLimitLayer::new(limit_bytes))
         .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())

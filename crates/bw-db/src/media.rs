@@ -177,6 +177,110 @@ impl MediaRepo {
         Ok(map)
     }
 
+    /// Lists unattached draft attachments owned by `uploader_id` matching `attachment_ids`.
+    pub async fn list_owned_draft_attachments(
+        pool: &PgPool,
+        uploader_id: UserId,
+        attachment_ids: &[AttachmentId],
+    ) -> Result<Vec<AttachmentRecord>, DbError> {
+        if attachment_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<i64> = attachment_ids.iter().map(|a| a.0).collect();
+        let rows = sqlx::query_as::<_, AttachmentRecord>(
+            "SELECT id, post_id, uploader_id, filename, mime_type, size_bytes, sha256,
+                    storage_key, width, height, thumbnail_key, download_count,
+                    is_inline, is_avatar, created_at
+             FROM attachments
+             WHERE id = ANY($1)
+               AND post_id IS NULL
+               AND uploader_id = $2
+               AND is_avatar = FALSE
+             ORDER BY id ASC",
+        )
+        .bind(&ids)
+        .bind(uploader_id.0)
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Deletes specified attachments belonging to `post_id` and returns `(storage_key, thumbnail_key)`
+    /// ONLY for keys no longer referenced by any remaining `attachments` row (ref-count safe).
+    pub async fn delete_post_attachments(
+        pool: &PgPool,
+        post_id: PostId,
+        attachment_ids: &[AttachmentId],
+    ) -> Result<Vec<(String, Option<String>)>, DbError> {
+        if attachment_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<i64> = attachment_ids.iter().map(|a| a.0).collect();
+        let mut tx = pool.begin().await?;
+        let deleted: Vec<(String, Option<String>)> = sqlx::query_as(
+            "DELETE FROM attachments
+             WHERE post_id = $1
+               AND id = ANY($2)
+               AND is_avatar = FALSE
+             RETURNING storage_key, thumbnail_key",
+        )
+        .bind(post_id.0)
+        .bind(&ids)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        let mut safe_to_purge = Vec::new();
+        for (sk, tk) in deleted {
+            let remaining: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE storage_key = $1")
+                    .bind(&sk)
+                    .fetch_one(&mut *tx)
+                    .await?;
+            if remaining == 0 {
+                safe_to_purge.push((sk, tk));
+            }
+        }
+        tx.commit().await?;
+        Ok(safe_to_purge)
+    }
+
+    /// Deletes a single owned unattached draft attachment, returning its keys only if unreferenced.
+    pub async fn delete_owned_draft_attachment(
+        pool: &PgPool,
+        uploader_id: UserId,
+        attachment_id: AttachmentId,
+    ) -> Result<Option<(String, Option<String>)>, DbError> {
+        let mut tx = pool.begin().await?;
+        let deleted: Option<(String, Option<String>)> = sqlx::query_as(
+            "DELETE FROM attachments
+             WHERE id = $1
+               AND uploader_id = $2
+               AND post_id IS NULL
+               AND is_avatar = FALSE
+             RETURNING storage_key, thumbnail_key",
+        )
+        .bind(attachment_id.0)
+        .bind(uploader_id.0)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        let Some((sk, tk)) = deleted else {
+            tx.commit().await?;
+            return Ok(None);
+        };
+        let remaining: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM attachments WHERE storage_key = $1")
+                .bind(&sk)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.commit().await?;
+        if remaining == 0 {
+            Ok(Some((sk, tk)))
+        } else {
+            Ok(None)
+        }
+    }
+
     pub async fn get_attachment_with_board(
         pool: &PgPool,
         attachment_id: AttachmentId,

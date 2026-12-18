@@ -1,22 +1,25 @@
 //! Composer handlers (New Topic, Reply, Edit keeping format, Revisions, Preview, Drafts,
 //! Multipart Attachments, and Sandboxed Serving + X-Accel-Redirect).
 
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 use axum::Json;
 use axum::extract::{Extension, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
+use bw_bbcode::{AttachmentRef, RenderContext, SmileyDef, render_bbcode, render_markdown};
 use bw_core::blob::attachment_storage_key;
 use bw_core::diff::{DiffLine, compute_line_diff};
 use bw_core::media::strip_image_metadata;
 use bw_core::plugin::{ModerationDecision, PostGuardInput};
 use bw_core::types::{AttachmentId, BoardId, BodyFormat, PostId, TopicId, UserId};
+use bw_core::ux::format_single_quote;
+use bw_db::admin::AdminRepo;
 use bw_db::beyond::{BacklinkRepo, SlowModeRepo};
 use bw_db::forum::{CreateReplyInput, CreateTopicInput, ForumRepo};
 use bw_db::jobs::JobsRepo;
-use bw_db::media::{MediaRepo, NewAttachmentInput};
+use bw_db::media::{AttachmentRecord, MediaRepo, NewAttachmentInput};
 use bw_db::polls::{NewPollInput, PollRepo};
 use bw_db::rbac::RbacRepo;
 use bw_db::social::{NotificationRepo, PrefixRepo, WatchRepo};
@@ -34,7 +37,8 @@ use crate::client_ip::ResolvedClientIp;
 use crate::ecosystem_handlers::maybe_enqueue_ap_post_fanout;
 use crate::error::WebError;
 use crate::forum_handlers::{
-    SiteChrome, fmt_time, load_viewer_context, resolve_page_theme, resource_path,
+    SiteChrome, fmt_time, human_size, load_toolbar_smileys_json, load_viewer_context,
+    resolve_page_theme, resource_path,
 };
 use crate::security_headers::CspNonce;
 use crate::state::{AppState, LiveEvent};
@@ -75,6 +79,8 @@ pub struct EditPostForm {
     subject: Option<String>,
     body_raw: String,
     edit_reason: Option<String>,
+    attachment_ids: Option<String>,
+    remove_attachment_ids: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +88,14 @@ pub struct PreviewForm {
     _csrf: Option<String>,
     body_raw: String,
     body_format: Option<String>,
+    attachment_ids: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    post_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct QuoteQuery {
+    format: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,6 +124,9 @@ pub struct UploadedAttachmentJson {
     pub filename: String,
     pub mime_type: String,
     pub size_bytes: i64,
+    pub size_label: String,
+    pub url: String,
+    pub is_image: bool,
 }
 
 pub async fn new_topic_get(
@@ -149,6 +166,11 @@ pub async fn new_topic_get(
         .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
         .collect();
     let can_create_poll = eval.can_board(Some(&sess.identity), "topic.create_poll", bid);
+    let can_upload_attachment = eval.can_board(Some(&sess.identity), "attachment.upload", bid);
+    let toolbar_smileys = AdminRepo::list_smileys(&state.pool)
+        .await
+        .map(|list| load_toolbar_smileys_json(&state.urls, &list))
+        .unwrap_or_default();
 
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
@@ -168,6 +190,10 @@ pub async fn new_topic_get(
             "unread_pms_badge": ctx.unread_pms_badge,
             "unread_notifs_badge": ctx.unread_notifs_badge,
             "gif_picker_enabled": gif_picker_enabled,
+            "can_upload_attachment": can_upload_attachment,
+            "toolbar_smileys": toolbar_smileys,
+            "existing_attachments": serde_json::json!([]),
+            "edit_post_id": serde_json::Value::Null,
             "back_url": state.urls.url_for(&resource_path("boards", board.id, &board.slug)),
             "back_label": board.name,
             "form_action": state.urls.url_for(&format!("/boards/{board_id}/new-topic")),
@@ -299,15 +325,17 @@ pub async fn new_topic_post(
     .await?;
 
     let attach_ids = parse_id_list(form.attachment_ids.as_deref());
-    MediaRepo::attach_drafts_to_post(
-        &state.pool,
-        PostId(first_post.id),
-        sess.user.user_id(),
-        &attach_ids,
-    )
-    .await?;
+    if !attach_ids.is_empty() && eval.can_board(Some(&sess.identity), "attachment.upload", bid) {
+        MediaRepo::attach_drafts_to_post(
+            &state.pool,
+            PostId(first_post.id),
+            sess.user.user_id(),
+            &attach_ids,
+        )
+        .await?;
+    }
     MediaRepo::delete_draft(&state.pool, sess.user.user_id(), Some(bid), None).await?;
-    apply_embeds_plugin_to_post(&state, first_post.id, &first_post.body_html_cache).await;
+    finalize_post_html(&state, first_post.id, &body_raw, format).await;
     if let Some(ref raw_tags) = form.tags
         && !raw_tags.trim().is_empty()
     {
@@ -451,6 +479,16 @@ pub async fn reply_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
     let theme_id = theme.id.clone();
 
+    let can_upload_attachment = eval.can_board(
+        Some(&sess.identity),
+        "attachment.upload",
+        BoardId(topic.board_id),
+    );
+    let toolbar_smileys = AdminRepo::list_smileys(&state.pool)
+        .await
+        .map(|list| load_toolbar_smileys_json(&state.urls, &list))
+        .unwrap_or_default();
+
     let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
     let html = state.themes.load().render(
         &theme_id,
@@ -467,6 +505,10 @@ pub async fn reply_get(
             "unread_pms_badge": ctx.unread_pms_badge,
             "unread_notifs_badge": ctx.unread_notifs_badge,
             "gif_picker_enabled": gif_picker_enabled,
+            "can_upload_attachment": can_upload_attachment,
+            "toolbar_smileys": toolbar_smileys,
+            "existing_attachments": serde_json::json!([]),
+            "edit_post_id": serde_json::Value::Null,
             "back_url": state.urls.url_for(&resource_path("topics", topic.id, &topic.slug)),
             "back_label": topic.title,
             "form_action": state.urls.url_for(&format!("/topics/{topic_id}/reply")),
@@ -599,15 +641,17 @@ pub async fn reply_post(
     .await?;
 
     let attach_ids = parse_id_list(form.attachment_ids.as_deref());
-    MediaRepo::attach_drafts_to_post(
-        &state.pool,
-        PostId(post.id),
-        sess.user.user_id(),
-        &attach_ids,
-    )
-    .await?;
+    if !attach_ids.is_empty() && eval.can_board(Some(&sess.identity), "attachment.upload", bid) {
+        MediaRepo::attach_drafts_to_post(
+            &state.pool,
+            PostId(post.id),
+            sess.user.user_id(),
+            &attach_ids,
+        )
+        .await?;
+    }
     MediaRepo::delete_draft(&state.pool, sess.user.user_id(), None, Some(tid)).await?;
-    apply_embeds_plugin_to_post(&state, post.id, &post.body_html_cache).await;
+    finalize_post_html(&state, post.id, &body_raw, format).await;
     let _ = BacklinkRepo::sync_for_post(&state.pool, PostId(post.id), tid, &body_raw).await;
 
     if is_approved {
@@ -705,6 +749,36 @@ pub async fn edit_post_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
     let tid = theme.id.clone();
 
+    let can_upload_attachment = eval.can_board(
+        Some(&sess.identity),
+        "attachment.upload",
+        BoardId(post.board_id),
+    );
+    let toolbar_smileys = AdminRepo::list_smileys(&state.pool)
+        .await
+        .map(|list| load_toolbar_smileys_json(&state.urls, &list))
+        .unwrap_or_default();
+    let existing_attachments_vm: Vec<serde_json::Value> = MediaRepo::list_attachments_for_posts(
+        &state.pool,
+        &[PostId(post.id)],
+    )
+    .await
+    .ok()
+    .and_then(|mut m| m.remove(&PostId(post.id)))
+    .unwrap_or_default()
+    .into_iter()
+    .map(|a| {
+        serde_json::json!({
+            "id": a.id,
+            "filename": a.filename,
+            "mime_type": a.mime_type,
+            "size_label": human_size(a.size_bytes),
+            "url": state.urls.url_for(&format!("/attachments/{}/{}", a.id, slugify(&a.filename))),
+            "is_image": is_safe_raster_mime(&a.mime_type),
+        })
+    })
+    .collect();
+
     let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
     let html = state.themes.load().render(
         &tid,
@@ -721,6 +795,10 @@ pub async fn edit_post_get(
             "unread_pms_badge": ctx.unread_pms_badge,
             "unread_notifs_badge": ctx.unread_notifs_badge,
             "gif_picker_enabled": gif_picker_enabled,
+            "can_upload_attachment": can_upload_attachment,
+            "toolbar_smileys": toolbar_smileys,
+            "existing_attachments": existing_attachments_vm,
+            "edit_post_id": post.id,
             "back_url": state.urls.url_for(&format!("/posts/{}", post.id)),
             "back_label": topic.title,
             "form_action": state.urls.url_for(&format!("/posts/{post_id}/edit")),
@@ -791,7 +869,43 @@ pub async fn edit_post_post(
         &ctx.settings.search_ts_config,
     )
     .await?;
-    apply_embeds_plugin_to_post(&state, updated.id, &updated.body_html_cache).await;
+
+    let remove_ids = parse_id_list(form.remove_attachment_ids.as_deref());
+    if !remove_ids.is_empty() {
+        let purge_keys =
+            MediaRepo::delete_post_attachments(&state.pool, PostId(updated.id), &remove_ids)
+                .await?;
+        for (sk, tk) in purge_keys {
+            let _ = state.blob_store.delete(&sk).await;
+            if let Some(thumb) = tk {
+                let _ = state.blob_store.delete(&thumb).await;
+            }
+        }
+    }
+
+    let attach_ids = parse_id_list(form.attachment_ids.as_deref());
+    if !attach_ids.is_empty()
+        && eval.can_board(
+            Some(&sess.identity),
+            "attachment.upload",
+            BoardId(post.board_id),
+        )
+    {
+        MediaRepo::attach_drafts_to_post(
+            &state.pool,
+            PostId(updated.id),
+            sess.user.user_id(),
+            &attach_ids,
+        )
+        .await?;
+    }
+
+    let format = if updated.body_format == "smf_bbcode" {
+        BodyFormat::SmfBbcode
+    } else {
+        BodyFormat::Markdown
+    };
+    finalize_post_html(&state, updated.id, body_raw, format).await;
     let _ = BacklinkRepo::sync_for_post(
         &state.pool,
         PostId(updated.id),
@@ -899,22 +1013,174 @@ pub async fn composer_preview_post(
     };
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
 
-    let rendered_html = {
-        let ctx = RenderContext::default();
-        if form.body_format.as_deref() == Some("smf_bbcode") {
-            render_bbcode(&form.body_raw, &ctx, &[]).html
-        } else {
-            render_markdown(&form.body_raw, &ctx).html
+    let mut att_records: Vec<AttachmentRecord> = Vec::new();
+    let draft_ids = parse_id_list(form.attachment_ids.as_deref());
+    if !draft_ids.is_empty()
+        && let Ok(list) =
+            MediaRepo::list_owned_draft_attachments(&state.pool, sess.user.user_id(), &draft_ids)
+                .await
+    {
+        att_records.extend(list);
+    }
+    if let Some(pid) = form.post_id
+        && let Ok(Some(post)) = ForumRepo::get_post(&state.pool, PostId(pid)).await
+    {
+        let ctx = load_viewer_context(&state, &auth).await?;
+        if ctx
+            .evaluator()
+            .can_board(Some(&sess.identity), "board.view", BoardId(post.board_id))
+            && let Ok(mut map) =
+                MediaRepo::list_attachments_for_posts(&state.pool, &[PostId(pid)]).await
+            && let Some(list) = map.remove(&PostId(pid))
+        {
+            att_records.extend(list);
+        }
+    }
+
+    let format = if form.body_format.as_deref() == Some("smf_bbcode") {
+        BodyFormat::SmfBbcode
+    } else {
+        BodyFormat::Markdown
+    };
+    let final_html =
+        render_html_with_site_context(&state, &form.body_raw, format, &att_records).await;
+    Ok(Html(final_html))
+}
+
+pub async fn post_quote_get(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    Path(post_id): Path<i64>,
+    Query(q): Query<QuoteQuery>,
+) -> Result<Json<serde_json::Value>, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    let ctx = load_viewer_context(&state, &auth).await?;
+    let eval = ctx.evaluator();
+    let Some(post) = ForumRepo::get_post(&state.pool, PostId(post_id)).await? else {
+        return Err(WebError::NotFound("Post not found".to_string()));
+    };
+    let bid = BoardId(post.board_id);
+    if !eval.can_board(Some(&sess.identity), "board.view", bid) {
+        return Err(WebError::NotFound("Post not found".to_string()));
+    }
+    if post.deleted_at.is_some() || !post.is_approved {
+        return Err(WebError::NotFound("Post not found".to_string()));
+    }
+    let src_fmt = if post.body_format == "smf_bbcode" {
+        BodyFormat::SmfBbcode
+    } else {
+        BodyFormat::Markdown
+    };
+    let target_fmt = match q.format.as_deref() {
+        Some("smf_bbcode") => BodyFormat::SmfBbcode,
+        Some("markdown") => BodyFormat::Markdown,
+        _ => ctx.settings.default_post_format,
+    };
+    let quote = format_single_quote(
+        &post.author_name_snapshot,
+        post.id,
+        &post.body_raw,
+        src_fmt,
+        target_fmt,
+    );
+    Ok(Json(serde_json::json!({
+        "post_id": post.id,
+        "author": post.author_name_snapshot,
+        "quote": quote,
+    })))
+}
+
+pub async fn attachment_draft_delete(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(attachment_id): Path<i64>,
+) -> Result<StatusCode, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, None)?;
+    if let Some((sk, tk)) = MediaRepo::delete_owned_draft_attachment(
+        &state.pool,
+        sess.user.user_id(),
+        AttachmentId(attachment_id),
+    )
+    .await?
+    {
+        let _ = state.blob_store.delete(&sk).await;
+        if let Some(thumb) = tk {
+            let _ = state.blob_store.delete(&thumb).await;
+        }
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn render_html_with_site_context(
+    state: &AppState,
+    body_raw: &str,
+    format: BodyFormat,
+    attachments: &[AttachmentRecord],
+) -> String {
+    let smiley_defs: Vec<SmileyDef> = AdminRepo::list_smileys(&state.pool)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| SmileyDef {
+            code: s.code,
+            filename: s.filename,
+            description: s.description,
+        })
+        .collect();
+    let att_map: HashMap<i64, AttachmentRef> = attachments
+        .iter()
+        .map(|a| {
+            (
+                a.id,
+                AttachmentRef {
+                    id: a.id,
+                    filename: a.filename.clone(),
+                    is_image: is_safe_raster_mime(&a.mime_type),
+                    has_thumbnail: a.thumbnail_key.is_some(),
+                },
+            )
+        })
+        .collect();
+    let rendered = {
+        let ctx = RenderContext {
+            base_path: &state.urls.base_path,
+            allow_http_images: false,
+            smileys: &smiley_defs,
+            post_attachments: &att_map,
+            custom_renderer: None,
+        };
+        match format {
+            BodyFormat::SmfBbcode => render_bbcode(body_raw, &ctx, &[]).html,
+            BodyFormat::Markdown => render_markdown(body_raw, &ctx).html,
         }
     };
-    let final_html = if state.is_plugin_enabled("embeds").await {
-        let opts = load_embed_options(&state).await;
-        bw_plugins::embeds::transform_rendered_html_with_options(&state.pool, &rendered_html, &opts)
+    if state.is_plugin_enabled("embeds").await {
+        let opts = load_embed_options(state).await;
+        bw_plugins::embeds::transform_rendered_html_with_options(&state.pool, &rendered, &opts)
             .await
     } else {
-        rendered_html
-    };
-    Ok(Html(final_html))
+        rendered
+    }
+}
+
+async fn finalize_post_html(state: &AppState, post_id: i64, body_raw: &str, format: BodyFormat) {
+    let attachments = MediaRepo::list_attachments_for_posts(&state.pool, &[PostId(post_id)])
+        .await
+        .ok()
+        .and_then(|mut m| m.remove(&PostId(post_id)))
+        .unwrap_or_default();
+    let html = render_html_with_site_context(state, body_raw, format, &attachments).await;
+    let _ = ForumRepo::update_post_html_cache(&state.pool, PostId(post_id), &html).await;
 }
 
 pub(crate) async fn load_embed_options(state: &AppState) -> bw_plugins::embeds::EmbedOptions {
@@ -936,23 +1202,6 @@ pub(crate) async fn load_embed_options(state: &AppState) -> bw_plugins::embeds::
         fetch_metadata: fetch_meta,
         x_fallback_enabled: x_fallback,
         x_fallback_base_url: None,
-    }
-}
-
-async fn apply_embeds_plugin_to_post(state: &AppState, post_id: i64, html_cache: &str) {
-    if !state.is_plugin_enabled("embeds").await {
-        return;
-    }
-    let opts = load_embed_options(state).await;
-    let enriched =
-        bw_plugins::embeds::transform_rendered_html_with_options(&state.pool, html_cache, &opts)
-            .await;
-    if enriched != html_cache {
-        let _ = sqlx::query("UPDATE posts SET body_html_cache = $2 WHERE id = $1")
-            .bind(post_id)
-            .bind(enriched)
-            .execute(&state.pool)
-            .await;
     }
 }
 
@@ -1094,6 +1343,13 @@ pub async fn attachment_upload_post(
         .await
         .map_err(|e| WebError::Internal(e.to_string()))?;
 
+    let url = state.urls.url_for(&format!(
+        "/attachments/{}/{}",
+        rec.id,
+        slugify(&rec.filename)
+    ));
+    let is_image = is_safe_raster_mime(&rec.mime_type);
+    let size_label = human_size(rec.size_bytes);
     Ok((
         StatusCode::CREATED,
         Json(UploadedAttachmentJson {
@@ -1101,6 +1357,9 @@ pub async fn attachment_upload_post(
             filename: rec.filename,
             mime_type: rec.mime_type,
             size_bytes: rec.size_bytes,
+            size_label,
+            url,
+            is_image,
         }),
     )
         .into_response())
