@@ -247,7 +247,7 @@ fn s3_blob_store_presigns_sigv4_url_and_clamps_ttl_to_300s() {
         bucket: "bw-test-bucket".to_string(),
         region: "us-east-1".to_string(),
         endpoint: "https://s3.example.invalid".to_string(),
-        access_key_id: "AKIAEXAMPLEKEY000001".to_string(),
+        access_key_id: "AKIAIOSFODNN7EXAMPLE".to_string(),
         secret_access_key: "secret-signing-key-example".to_string(),
         presign_ttl_seconds: 900,
     })
@@ -273,7 +273,7 @@ fn s3_blob_store_presigns_sigv4_url_and_clamps_ttl_to_300s() {
     );
     assert!(url.contains("X-Amz-Algorithm=AWS4-HMAC-SHA256"));
     assert!(url.contains(
-        "X-Amz-Credential=AKIAEXAMPLEKEY000001%2F20261205%2Fus-east-1%2Fs3%2Faws4_request"
+        "X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20261205%2Fus-east-1%2Fs3%2Faws4_request"
     ));
     assert!(url.contains("X-Amz-Date=20261205T120000Z"));
     assert!(url.contains("X-Amz-Expires=300"));
