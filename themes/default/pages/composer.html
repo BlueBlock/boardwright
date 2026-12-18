@@ -42,6 +42,39 @@
         <span>Tags (optional, comma-separated, up to 5)</span><br>
         <input type="text" name="tags" placeholder="e.g. rust, homelab, guide" style="width: 100%; padding: 6px 8px;">
       </label>
+      {% if classified_board -%}
+      <fieldset class="bw-classified-fieldset">
+        <legend>Classifieds Listing Details</legend>
+        <div class="bw-classified-form-grid">
+          <label>Listing Type
+            <select name="classified_status">
+              <option value="for_sale">For Sale</option>
+              <option value="want_to_buy">Want to Buy</option>
+            </select>
+          </label>
+          <label>Price (blank = Make Offer, 0 = Free)
+            <input type="text" name="classified_price" placeholder="e.g. 125.00">
+          </label>
+          <label>Currency
+            <input type="text" name="classified_currency" value="{{ classified_board.default_currency }}" maxlength="3">
+          </label>
+          <label>Condition
+            <select name="classified_condition">
+              <option value="">Unspecified</option>
+              {% for cond in classified_board.conditions -%}
+              <option value="{{ cond }}">{{ cond }}</option>
+              {% endfor -%}
+            </select>
+          </label>
+          <label>Location
+            <input type="text" name="classified_location" placeholder="City, State / Region">
+          </label>
+          <label>Expires in (days, 0 = none)
+            <input type="number" name="classified_expiry_days" value="{{ classified_board.default_expiry_days }}" min="0" max="365">
+          </label>
+        </div>
+      </fieldset>
+      {% endif -%}
       {% elif show_subject -%}
       <label>
         <span>Subject (optional)</span><br>

@@ -55,6 +55,8 @@ pub struct ViewerContext {
     pub nav_hidden_items: Vec<String>,
     pub sponsor_header_html: String,
     pub sponsor_footer_html: String,
+    pub nav_classifieds_enabled: bool,
+    pub nav_downloads_enabled: bool,
 }
 
 impl ViewerContext {
@@ -222,6 +224,11 @@ pub async fn load_viewer_context(
         (String::new(), String::new())
     };
 
+    let (nav_classifieds_enabled, nav_downloads_enabled) = tokio::join!(
+        state.is_plugin_enabled("classifieds"),
+        state.is_plugin_enabled("downloads"),
+    );
+
     Ok(ViewerContext {
         settings,
         snapshot,
@@ -235,6 +242,8 @@ pub async fn load_viewer_context(
         nav_hidden_items: nav_cfg.hidden_items,
         sponsor_header_html,
         sponsor_footer_html,
+        nav_classifieds_enabled,
+        nav_downloads_enabled,
     })
 }
 
@@ -273,6 +282,7 @@ pub struct BoardViewQuery {
     pub sort: Option<String>,
     pub filter: Option<String>,
     pub show_hidden: Option<String>,
+    pub classified_status: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -450,6 +460,8 @@ pub fn build_live_chrome_meta(
         nav_hide_watched: ctx.nav_hidden_items.iter().any(|x| x == "watched"),
         sponsor_header_html: ctx.sponsor_header_html.clone(),
         sponsor_footer_html: ctx.sponsor_footer_html.clone(),
+        nav_classifieds_enabled: ctx.nav_classifieds_enabled,
+        nav_downloads_enabled: ctx.nav_downloads_enabled,
     }
 }
 
@@ -928,6 +940,7 @@ struct TopicRowVm {
     last_post_author_initials: String,
     last_post_author_hue: u16,
     show_avatar: bool,
+    classified: Option<serde_json::Value>,
 }
 
 pub async fn board_view_get(
@@ -1122,6 +1135,27 @@ pub async fn board_view_get(
     };
     let enable_solutions = ctx.settings.feature_solutions && enable_solutions;
     let enable_topic_ratings = ctx.settings.feature_topic_ratings && enable_topic_ratings;
+    let classified_board_cfg = if state.is_plugin_enabled("classifieds").await {
+        bw_plugins::classifieds::ClassifiedsRepo::get_board_config(&state.pool, board_id)
+            .await
+            .ok()
+            .flatten()
+            .filter(|c| c.enabled)
+    } else {
+        None
+    };
+    let active_classified_status = q
+        .classified_status
+        .as_deref()
+        .and_then(bw_plugins::classifieds::normalize_status);
+    let classified_map = if classified_board_cfg.is_some() {
+        let tids_i64: Vec<i64> = topics.iter().map(|t| t.id).collect();
+        bw_plugins::classifieds::ClassifiedsRepo::get_listings_for_topics(&state.pool, &tids_i64)
+            .await
+            .unwrap_or_default()
+    } else {
+        HashMap::new()
+    };
     let hide_avatars = auth.session.as_ref().is_some_and(|s| s.user.hide_avatars);
     let viewer_is_staff_board = auth
         .session
@@ -1221,6 +1255,24 @@ pub async fn board_view_get(
         } else {
             0
         };
+        let classified_vm = classified_map.get(&t.id).map(|l| {
+            serde_json::json!({
+                "status": l.status,
+                "status_label": bw_plugins::classifieds::status_label(&l.status),
+                "is_closed": matches!(l.status.as_str(), "sold" | "expired"),
+                "price_label": bw_plugins::classifieds::format_price_label(l.price_cents, &l.currency),
+                "location": l.location,
+                "condition": l.item_condition,
+            })
+        });
+        if let Some(want_status) = active_classified_status {
+            let matches_status = classified_map
+                .get(&t.id)
+                .is_some_and(|l| l.status == want_status);
+            if !matches_status {
+                continue;
+            }
+        }
         let unread_count_label = crate::unread_handlers::format_unread_count_label(unread_count);
         topic_vms.push(TopicRowVm {
             id: t.id,
@@ -1262,6 +1314,7 @@ pub async fn board_view_get(
             last_post_author_initials: author_initials(&lp_author_name),
             last_post_author_hue: author_avatar_hue(&lp_author_name),
             show_avatar: !hide_avatars,
+            classified: classified_vm,
         });
     }
 
@@ -1333,8 +1386,14 @@ pub async fn board_view_get(
                 "max_last_post_id": max_last_post_id,
                 "enable_solutions": enable_solutions,
                 "enable_topic_ratings": enable_topic_ratings,
+                "enable_classifieds": classified_board_cfg.is_some(),
                 "feed_url": state.urls.url_for(&format!("/boards/{}/feed", board.id)),
             },
+            "active_classified_status": active_classified_status.unwrap_or(""),
+            "classified_statuses": bw_plugins::classifieds::CLASSIFIED_STATUSES
+                .iter()
+                .map(|(k, label)| serde_json::json!({ "key": k, "label": label, "active": active_classified_status == Some(*k) }))
+                .collect::<Vec<_>>(),
             "board_base_url": board_base_url,
             "prefixes": prefixes_vm,
             "active_prefix": prefix_id_filter,
@@ -2282,11 +2341,44 @@ pub async fn topic_view_get(
         )
         .await;
 
+    let classified_listing_vm = if state.is_plugin_enabled("classifieds").await {
+        bw_plugins::classifieds::ClassifiedsRepo::get_listing(&state.pool, topic_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|l| {
+                let can_manage = auth.session.as_ref().is_some_and(|s| {
+                    topic.author_id == Some(s.user.id)
+                        || s.identity.is_admin
+                        || s.identity.is_staff
+                        || eval.can_board(Some(&s.identity), "mod.lock", board_id)
+                });
+                serde_json::json!({
+                    "status": l.status,
+                    "status_label": bw_plugins::classifieds::status_label(&l.status),
+                    "is_closed": matches!(l.status.as_str(), "sold" | "expired"),
+                    "price_label": bw_plugins::classifieds::format_price_label(l.price_cents, &l.currency),
+                    "location": l.location,
+                    "condition": l.item_condition,
+                    "expires_label": l.expires_at.map(|ts| fmt_time(ts).1),
+                    "can_manage": can_manage,
+                    "status_action_url": state.urls.url_for(&format!("/plugins/classifieds/topics/{}/status", topic.id)),
+                    "statuses": bw_plugins::classifieds::CLASSIFIED_STATUSES
+                        .iter()
+                        .map(|(k, label)| serde_json::json!({ "key": k, "label": label, "current": l.status == *k }))
+                        .collect::<Vec<_>>(),
+                })
+            })
+    } else {
+        None
+    };
+
     let html = state.themes.load().render(
         &tid,
         "pages/topic_view.html",
         serde_json::json!({
             "sponsor_between_posts_html": sponsor_between_posts_html,
+            "classified_listing": classified_listing_vm,
             "site": SiteChrome {
                 name: ctx.settings.site_name,
                 tagline: "Classic High-Density Bulletin Board".to_string(),

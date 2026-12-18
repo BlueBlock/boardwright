@@ -204,6 +204,9 @@ pub async fn execute_scheduled_task_key(
             Ok(format!("Hard-purged {n} aged Recycle Bin topic(s)."))
         }
         "rss_importer_poll" => crate::plugin_ecosystem_handlers::poll_due_rss_feeds(state).await,
+        "classifieds_expiry_sweep" => {
+            crate::plugin_verticals_handlers::sweep_classifieds_expiries(state).await
+        }
         other => Err(format!("Unknown scheduled task key '{other}'")),
     }
 }

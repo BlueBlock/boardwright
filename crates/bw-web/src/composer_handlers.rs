@@ -62,6 +62,13 @@ pub struct NewTopicForm {
     poll_hide_results_mode: Option<String>,
     #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     poll_expires_days: Option<i64>,
+    classified_status: Option<String>,
+    classified_price: Option<String>,
+    classified_currency: Option<String>,
+    classified_location: Option<String>,
+    classified_condition: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    classified_expiry_days: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,10 +201,27 @@ pub async fn new_topic_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
     let gif_picker_enabled = crate::v15_handlers::gif_picker_enabled(&state).await;
+    let classified_board_vm = if state.is_plugin_enabled("classifieds").await {
+        bw_plugins::classifieds::ClassifiedsRepo::get_board_config(&state.pool, bid)
+            .await
+            .ok()
+            .flatten()
+            .filter(|c| c.enabled)
+            .map(|c| {
+                serde_json::json!({
+                    "default_currency": c.default_currency,
+                    "default_expiry_days": c.default_expiry_days,
+                    "conditions": bw_plugins::classifieds::CLASSIFIED_CONDITIONS,
+                })
+            })
+    } else {
+        None
+    };
     let html = state.themes.load().render(
         &tid,
         "pages/composer.html",
         serde_json::json!({
+            "classified_board": classified_board_vm,
             "site": SiteChrome { name: ctx.settings.site_name, tagline: "New Topic".to_string() },
             "theme": theme,
             "page_title": format!("New Topic — {}", board.name),
@@ -354,6 +378,48 @@ pub async fn new_topic_post(
         },
     )
     .await?;
+
+    if state.is_plugin_enabled("classifieds").await
+        && let Ok(Some(cb)) =
+            bw_plugins::classifieds::ClassifiedsRepo::get_board_config(&state.pool, bid).await
+        && cb.enabled
+    {
+        let price_cents = match form.classified_price.as_deref() {
+            Some(raw) => {
+                bw_plugins::classifieds::parse_price_cents(raw).map_err(WebError::BadRequest)?
+            }
+            None => None,
+        };
+        let status = form
+            .classified_status
+            .as_deref()
+            .and_then(bw_plugins::classifieds::normalize_status)
+            .filter(|s| matches!(*s, "for_sale" | "want_to_buy"))
+            .unwrap_or("for_sale");
+        let currency = form
+            .classified_currency
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&cb.default_currency);
+        let expiry_days = form
+            .classified_expiry_days
+            .or(Some(cb.default_expiry_days))
+            .filter(|&d| d > 0);
+        let _ = bw_plugins::classifieds::ClassifiedsRepo::upsert_listing(
+            &state.pool,
+            bw_plugins::classifieds::UpsertListingInput {
+                topic_id: TopicId(topic.id),
+                board_id: bid,
+                status,
+                price_cents,
+                currency,
+                location: form.classified_location.as_deref().unwrap_or(""),
+                item_condition: form.classified_condition.as_deref().unwrap_or(""),
+                expires_in_days: expiry_days,
+            },
+        )
+        .await;
+    }
 
     let attach_ids = parse_id_list(form.attachment_ids.as_deref());
     let max_per_post = usize::try_from(ctx.settings.upload_max_per_post.max(1)).unwrap_or(10);

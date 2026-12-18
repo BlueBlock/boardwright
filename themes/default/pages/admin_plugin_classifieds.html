@@ -1,0 +1,56 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  <span aria-hidden="true">›</span>
+  <span>Classifieds Boards</span>
+</nav>
+
+{% set admin_tab = "plugins" %}
+{% include "partials/admin_nav.html" %}
+
+{% if flash_msg -%}
+<div class="bw-alert bw-alert--info" style="margin-bottom: 12px;">{{ flash_msg }}</div>
+{% endif -%}
+{% if not plugin_enabled -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">
+  <strong>Plugin currently disabled.</strong> Enable <code>classifieds</code> in <a href="{{ url_for('/admin/plugins') }}">Manage Plugins</a> or <a href="{{ url_for('/admin/features') }}">Feature Packs</a> to activate structured classifieds boards and <code>/plugins/classifieds</code>.
+</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Classifieds / Marketplace Boards (<code>PLG-003</code>)</h1>
+  <p class="bw-text-muted" style="margin-top: 0;">Designate specific boards as Classifieds boards with structured Price, Currency, Location, Condition, Status pills, Sold strikethrough/auto-lock, and optional expiry reminders — zero payment processor lock-in.</p>
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th>Board</th>
+        <th>Classifieds Mode &amp; Defaults</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for b in boards -%}
+      <tr>
+        <td><strong>{{ b.name }}</strong></td>
+        <td>
+          <form method="post" action="{{ url_for('/admin/plugins/classifieds/boards/update') }}" style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="board_id" value="{{ b.id }}">
+            <label><input type="checkbox" name="enabled" value="1"{% if b.enabled %} checked{% endif %}> Enable Classifieds</label>
+            <label>Currency <input type="text" name="default_currency" value="{{ b.default_currency }}" maxlength="3" style="width: 64px; padding: 4px;"></label>
+            <label>Expiry (days) <input type="number" name="default_expiry_days" value="{{ b.default_expiry_days }}" min="0" max="365" style="width: 72px; padding: 4px;"></label>
+            <label><input type="checkbox" name="auto_lock_on_sold" value="1"{% if b.auto_lock_on_sold %} checked{% endif %}> Auto-lock on Sold</label>
+            <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save</button>
+          </form>
+        </td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="2" class="bw-text-muted">No boards available.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

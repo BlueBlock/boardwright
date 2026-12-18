@@ -106,6 +106,8 @@ pub struct LiveChromeMeta {
     pub nav_hide_watched: bool,
     pub sponsor_header_html: String,
     pub sponsor_footer_html: String,
+    pub nav_classifieds_enabled: bool,
+    pub nav_downloads_enabled: bool,
 }
 
 impl Default for LiveChromeMeta {
@@ -134,6 +136,8 @@ impl Default for LiveChromeMeta {
             nav_hide_watched: false,
             sponsor_header_html: String::new(),
             sponsor_footer_html: String::new(),
+            nav_classifieds_enabled: false,
+            nav_downloads_enabled: false,
         }
     }
 }

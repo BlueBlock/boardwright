@@ -63,6 +63,11 @@
       <a class="bw-btn bw-btn--sm{% if active_filter == 'solved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=solved{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">Solved</a>
       <a class="bw-btn bw-btn--sm{% if active_filter == 'unsolved' %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?filter=unsolved{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">Unsolved</a>
       {% endif -%}
+      {% if board.enable_classifieds -%}
+      {% for cs in classified_statuses -%}
+      <a class="bw-btn bw-btn--sm{% if cs.active %} bw-btn--primary{% endif %}" href="{{ board_base_url }}?classified_status={{ cs.key }}{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">{{ cs.label }}</a>
+      {% endfor -%}
+      {% endif -%}
       {% for pf in prefixes -%}
       <a class="bw-btn bw-btn--sm{% if pf.active %} bw-btn--primary{% endif %}" href="{{ pf.url }}{% if active_sort != 'last_post' %}&amp;sort={{ active_sort }}{% endif %}">[{{ pf.name }}]</a>
       {% endfor -%}
@@ -196,7 +201,11 @@
               {% if t.prefix_name -%}
                 <a class="bw-badge" href="{{ t.prefix_url }}">[{{ t.prefix_name }}]</a>
               {% endif -%}
-              <a class="bw-board-name" href="{{ t.url }}">{{ t.title }}</a>
+              {% if t.classified -%}
+                <span class="bw-classified-pill bw-classified-pill--{{ t.classified.status }}">{{ t.classified.status_label }}</span>
+                <span class="bw-classified-price">{{ t.classified.price_label }}</span>
+              {% endif -%}
+              <a class="bw-board-name{% if t.classified and t.classified.is_closed %} bw-classified-sold{% endif %}" href="{{ t.url }}">{{ t.title }}</a>
               {% if t.has_participated -%}
                 <span class="bw-topic-flag" title="You posted in this topic">{{ icons.icon("participated", "You posted here") }}</span>
               {% endif -%}
@@ -221,7 +230,7 @@
               </span>
               {% endif -%}
             </div>
-            <p class="bw-board-desc">Started by {{ t.author_name }} &middot; <time datetime="{{ t.created_iso }}">{{ t.created_label }}</time></p>
+            <p class="bw-board-desc">Started by {{ t.author_name }} &middot; <time datetime="{{ t.created_iso }}">{{ t.created_label }}</time>{% if t.classified %}{% if t.classified.condition %} &middot; {{ t.classified.condition }}{% endif %}{% if t.classified.location %} &middot; {{ t.classified.location }}{% endif %}{% endif %}</p>
           </td>
           <td class="bw-col-stats">{{ t.reply_count }} Replies<br>{{ t.view_count }} Views</td>
           <td class="bw-col-lastpost">

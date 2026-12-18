@@ -135,6 +135,14 @@ async fn load_enabled_feature_set(
         "plugin.sponsors.enabled",
         state.is_plugin_enabled("sponsors").await,
     );
+    put(
+        "plugin.classifieds.enabled",
+        state.is_plugin_enabled("classifieds").await,
+    );
+    put(
+        "plugin.downloads.enabled",
+        state.is_plugin_enabled("downloads").await,
+    );
 
     let fed_enabled = SettingsRepo::get_raw(&state.pool, "federation.enabled")
         .await
@@ -373,6 +381,8 @@ pub async fn admin_features_post(
         "plugin.rss_importer.enabled",
         "plugin.bluesky_crosspost.enabled",
         "plugin.sponsors.enabled",
+        "plugin.classifieds.enabled",
+        "plugin.downloads.enabled",
         "federation.enabled",
     ];
 

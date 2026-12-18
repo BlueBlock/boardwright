@@ -109,6 +109,33 @@
 </details>
 {% endif -%}
 
+{% if classified_listing -%}
+<section class="bw-panel bw-classified-card{% if classified_listing.is_closed %} is-closed{% endif %}" aria-label="Classifieds listing details">
+  <div class="bw-classified-card-head">
+    <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <span class="bw-classified-pill bw-classified-pill--{{ classified_listing.status }}">{{ classified_listing.status_label }}</span>
+      <strong class="bw-classified-price-lg">{{ classified_listing.price_label }}</strong>
+      {% if classified_listing.condition %}<span class="bw-badge">{{ classified_listing.condition }}</span>{% endif %}
+      {% if classified_listing.location %}<span class="bw-text-muted">Location: {{ classified_listing.location }}</span>{% endif %}
+      {% if classified_listing.expires_label %}<span class="bw-text-muted">Expires: {{ classified_listing.expires_label }}</span>{% endif %}
+    </div>
+    {% if classified_listing.can_manage -%}
+    <form method="post" action="{{ classified_listing.status_action_url }}" style="display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="next" value="{{ topic.base_url }}">
+      <label class="bw-sr-only" for="bw-classified-status-select">Listing status</label>
+      <select id="bw-classified-status-select" name="status">
+        {% for st in classified_listing.statuses -%}
+        <option value="{{ st.key }}"{% if st.current %} selected{% endif %}>{{ st.label }}</option>
+        {% endfor -%}
+      </select>
+      <button class="bw-btn bw-btn--sm bw-btn--primary" type="submit">Update Status</button>
+    </form>
+    {% endif -%}
+  </div>
+</section>
+{% endif -%}
+
 {% if solution_banner -%}
 <section class="bw-panel bw-solution-banner" style="padding: 12px 16px; margin-bottom: 12px; border-left: 4px solid var(--bw-accent, #22c55e);">
   <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">

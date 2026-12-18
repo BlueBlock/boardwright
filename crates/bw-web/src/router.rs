@@ -655,6 +655,68 @@ pub fn build_router(state: AppState) -> Router {
             "/plugins/sponsors/media/{id}",
             get(crate::plugin_ecosystem_handlers::sponsor_media_get),
         )
+        // Optional Plugin Ecosystem — Phase 2 (`PLG-003` Classifieds, `PLG-004` Downloads)
+        .route(
+            "/plugins/classifieds",
+            get(crate::plugin_verticals_handlers::classifieds_directory_get),
+        )
+        .route(
+            "/plugins/classifieds/topics/{topic_id}/status",
+            post(crate::plugin_verticals_handlers::classified_status_post),
+        )
+        .route(
+            "/admin/plugins/classifieds",
+            get(crate::plugin_verticals_handlers::admin_classifieds_get),
+        )
+        .route(
+            "/admin/plugins/classifieds/boards/update",
+            post(crate::plugin_verticals_handlers::admin_classifieds_board_update_post),
+        )
+        .route(
+            "/plugins/downloads",
+            get(crate::plugin_verticals_handlers::downloads_index_get),
+        )
+        .route(
+            "/plugins/downloads/new",
+            get(crate::plugin_verticals_handlers::downloads_new_get)
+                .post(crate::plugin_verticals_handlers::downloads_new_post),
+        )
+        .route(
+            "/plugins/downloads/screenshots/{sid}",
+            get(crate::plugin_verticals_handlers::downloads_screenshot_get),
+        )
+        .route(
+            "/plugins/downloads/{id}",
+            get(crate::plugin_verticals_handlers::downloads_detail_get),
+        )
+        .route(
+            "/plugins/downloads/{id}/versions",
+            post(crate::plugin_verticals_handlers::downloads_add_version_post),
+        )
+        .route(
+            "/plugins/downloads/{id}/screenshots",
+            post(crate::plugin_verticals_handlers::downloads_add_screenshot_post),
+        )
+        .route(
+            "/plugins/downloads/{id}/delete",
+            post(crate::plugin_verticals_handlers::downloads_delete_post),
+        )
+        .route(
+            "/plugins/downloads/{id}/versions/{vid}/download",
+            get(crate::plugin_verticals_handlers::downloads_file_get),
+        )
+        .route(
+            "/admin/plugins/downloads",
+            get(crate::plugin_verticals_handlers::admin_downloads_get),
+        )
+        .route(
+            "/admin/plugins/downloads/categories/create",
+            post(crate::plugin_verticals_handlers::admin_downloads_category_create_post),
+        )
+        .route(
+            "/admin/plugins/downloads/categories/{id}/delete",
+            post(crate::plugin_verticals_handlers::admin_downloads_category_delete_post),
+        )
         .route(
             "/admin/plugins/registry/config",
             post(admin_registry_config_post),

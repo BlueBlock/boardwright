@@ -2435,6 +2435,8 @@ pub async fn admin_plugins_get(
             "rss_importer" => Some(state.urls.url_for("/admin/plugins/rss-importer")),
             "bluesky_crosspost" => Some(state.urls.url_for("/admin/plugins/bluesky")),
             "sponsors" => Some(state.urls.url_for("/admin/plugins/sponsors")),
+            "classifieds" => Some(state.urls.url_for("/admin/plugins/classifieds")),
+            "downloads" => Some(state.urls.url_for("/admin/plugins/downloads")),
             _ => None,
         };
         plugins_vm.push(serde_json::json!({

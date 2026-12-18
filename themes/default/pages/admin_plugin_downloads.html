@@ -1,0 +1,75 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  <span aria-hidden="true">›</span>
+  <span>Downloads &amp; Resource Directory</span>
+</nav>
+
+{% set admin_tab = "plugins" %}
+{% include "partials/admin_nav.html" %}
+
+{% if flash_msg -%}
+<div class="bw-alert bw-alert--info" style="margin-bottom: 12px;">{{ flash_msg }}</div>
+{% endif -%}
+{% if not plugin_enabled -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">
+  <strong>Plugin currently disabled.</strong> Enable <code>downloads</code> in <a href="{{ url_for('/admin/plugins') }}">Manage Plugins</a> or <a href="{{ url_for('/admin/features') }}">Feature Packs</a> to expose <code>/plugins/downloads</code>.
+</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Downloads &amp; Resource Categories (<code>PLG-004</code>)</h1>
+  <p class="bw-text-muted" style="margin-top: 0;">Categories linked to a board automatically inherit that board's RBAC view/upload permissions and create a linked discussion topic whenever a member submits a resource.</p>
+  <form method="post" action="{{ url_for('/admin/plugins/downloads/categories/create') }}" style="display: grid; gap: 10px; max-width: 680px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div style="display: grid; gap: 8px; grid-template-columns: 2fr 1fr;">
+      <label>Category Name
+        <input type="text" name="name" required placeholder="e.g. Firmware & CAD Plans" style="width: 100%; padding: 6px;">
+      </label>
+      <label>Sort Order
+        <input type="number" name="sort_order" value="0" style="width: 100%; padding: 6px;">
+      </label>
+    </div>
+    <label>Description
+      <input type="text" name="description" placeholder="Community-contributed files and releases" style="width: 100%; padding: 6px;">
+    </label>
+    <label>Linked Discussion &amp; RBAC Board (optional)
+      <select name="linked_board_id" style="width: 100%; padding: 6px;">
+        <option value="">None (Global access subject to Private Forum Mode)</option>
+        {% for b in boards -%}
+        <option value="{{ b.id }}">{{ b.name }}</option>
+        {% endfor -%}
+      </select>
+    </label>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Category</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Existing Categories</h2>
+  <table class="bw-table">
+    <thead><tr><th>Category</th><th>Linked RBAC / Discussion Board</th><th>Order</th><th>Actions</th></tr></thead>
+    <tbody>
+      {% for c in categories -%}
+      <tr>
+        <td><strong>{{ c.name }}</strong> (<code>{{ c.slug }}</code>)<br><span class="bw-text-muted">{{ c.description }}</span></td>
+        <td>{{ c.board_label }}</td>
+        <td>{{ c.sort_order }}</td>
+        <td>
+          <form method="post" action="{{ url_for('/admin/plugins/downloads/categories/' ~ c.id ~ '/delete') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+          </form>
+        </td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="4" class="bw-text-muted">No download categories configured yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

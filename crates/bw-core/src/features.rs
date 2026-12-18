@@ -383,6 +383,22 @@ pub const FEATURE_CATALOG: &[FeatureDefinition] = &[
         default_enabled: false,
         outbound_network: false,
     },
+    FeatureDefinition {
+        id: "plugin.classifieds.enabled",
+        label: "Classifieds / Marketplace Boards (PLG-003)",
+        description: "Designates specific boards as structured Classifieds boards with Price, Currency, Location, Condition, status pills, Sold strikethrough/auto-lock, and expiry reminders.",
+        category: FeatureCategory::CommunityAndSocial,
+        default_enabled: false,
+        outbound_network: false,
+    },
+    FeatureDefinition {
+        id: "plugin.downloads.enabled",
+        label: "Downloads & Resource Directory (PLG-004)",
+        description: "Structured file & resource catalog with categories, version history, changelogs, EXIF-stripped screenshots, RBAC-scoped downloads, and auto-linked discussion topics.",
+        category: FeatureCategory::KnowledgeAndNavigation,
+        default_enabled: false,
+        outbound_network: false,
+    },
 ];
 
 pub const FEATURE_PACKS: &[FeaturePackDefinition] = &[

@@ -1,0 +1,72 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Downloads</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 14px;">
+  <div class="bw-toolbar" style="margin-bottom: 10px;">
+    <div>
+      <h1 style="margin: 0; font-size: 1.2rem;">Downloads &amp; Resource Directory</h1>
+      <p class="bw-text-muted" style="margin: 4px 0 0 0;">Versioned files, release notes, screenshots, and linked discussion threads.</p>
+    </div>
+    <div class="bw-toolbar-group">
+      {% if can_upload -%}
+      <a class="bw-btn bw-btn--primary" href="{{ url_for('/plugins/downloads/new') }}">+ Submit Resource</a>
+      {% endif -%}
+    </div>
+  </div>
+  <div class="bw-toolbar" style="margin-bottom: 0; flex-wrap: wrap; gap: 8px;">
+    <div class="bw-toolbar-group" style="flex-wrap: wrap;">
+      <a class="bw-btn bw-btn--sm{% if not active_category %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/downloads') }}">All Categories</a>
+      {% for c in categories -%}
+      <a class="bw-btn bw-btn--sm{% if c.active %} bw-btn--primary{% endif %}" href="{{ c.url }}">{{ c.name }}</a>
+      {% endfor -%}
+    </div>
+    <form method="get" action="{{ url_for('/plugins/downloads') }}" style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+      {% if active_category %}<input type="hidden" name="category" value="{{ active_category }}">{% endif %}
+      <input type="search" name="q" value="{{ search_q }}" placeholder="Search resources..." style="padding: 5px 8px;">
+      <select name="sort" aria-label="Sort resources">
+        <option value="latest"{% if sort == 'latest' %} selected{% endif %}>Recently Updated</option>
+        <option value="downloads"{% if sort == 'downloads' %} selected{% endif %}>Most Downloaded</option>
+        <option value="title"{% if sort == 'title' %} selected{% endif %}>Title (A–Z)</option>
+      </select>
+      <button class="bw-btn bw-btn--sm" type="submit">Go</button>
+    </form>
+  </div>
+</section>
+
+<section class="bw-panel">
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th>Resource</th>
+        <th>Category</th>
+        <th>Latest</th>
+        <th>Downloads</th>
+        <th>Updated</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in resources -%}
+      <tr class="bw-topic-row">
+        <td>
+          <a class="bw-board-name" href="{{ r.url }}">{{ r.title }}</a>
+          {% if r.tagline %}<p class="bw-board-desc">{{ r.tagline }}</p>{% endif %}
+          <small class="bw-text-muted">By {{ r.author_name }}{% if r.discussion_url %} &middot; <a href="{{ r.discussion_url }}">Discussion Topic</a>{% endif %}</small>
+        </td>
+        <td><span class="bw-badge">{{ r.category_name }}</span></td>
+        <td><code>{{ r.latest_version }}</code></td>
+        <td>{{ r.download_count }}</td>
+        <td><small>{{ r.updated_label }}</small></td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="5" style="padding: 16px;" class="bw-text-muted">No resources published yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

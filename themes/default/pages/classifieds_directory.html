@@ -1,0 +1,65 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Classifieds</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 14px;">
+  <div class="bw-toolbar" style="margin-bottom: 10px;">
+    <div>
+      <h1 style="margin: 0; font-size: 1.2rem;">Community Classifieds</h1>
+      <p class="bw-text-muted" style="margin: 4px 0 0 0;">Member-to-member listings across enabled marketplace boards (zero payment processor lock-in).</p>
+    </div>
+    <form method="get" action="{{ url_for('/plugins/classifieds') }}" style="display:flex; gap:6px; align-items:center;">
+      {% if active_status %}<input type="hidden" name="status" value="{{ active_status }}">{% endif %}
+      <input type="search" name="q" value="{{ search_q }}" placeholder="Filter title or location..." style="padding: 5px 8px;">
+      <button class="bw-btn bw-btn--sm" type="submit">Filter</button>
+    </form>
+  </div>
+  <div class="bw-toolbar-group" style="flex-wrap: wrap;">
+    <a class="bw-btn bw-btn--sm{% if not active_status %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/classifieds') }}">All Listings</a>
+    {% for st in statuses -%}
+    <a class="bw-btn bw-btn--sm{% if st.active %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/classifieds?status=' ~ st.key) }}">{{ st.label }}</a>
+    {% endfor -%}
+  </div>
+</section>
+
+<section class="bw-panel">
+  <table class="bw-table">
+    <thead>
+      <tr>
+        <th>Status &amp; Price</th>
+        <th>Listing</th>
+        <th>Board</th>
+        <th>Condition / Location</th>
+        <th>Posted</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for l in listings -%}
+      <tr class="bw-topic-row">
+        <td>
+          <span class="bw-classified-pill bw-classified-pill--{{ l.status }}">{{ l.status_label }}</span><br>
+          <strong class="bw-classified-price">{{ l.price_label }}</strong>
+        </td>
+        <td>
+          <a class="bw-board-name{% if l.is_closed %} bw-classified-sold{% endif %}" href="{{ l.url }}">{{ l.title }}</a>
+          <p class="bw-board-desc">By {{ l.author_name }}{% if l.expires_label %} &middot; Expires {{ l.expires_label }}{% endif %}</p>
+        </td>
+        <td><a href="{{ l.board_url }}">{{ l.board_name }}</a></td>
+        <td>
+          {% if l.condition %}<span class="bw-badge">{{ l.condition }}</span>{% endif %}
+          {% if l.location %}<div><small>{{ l.location }}</small></div>{% endif %}
+        </td>
+        <td><small>{{ l.created_label }}</small></td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="5" style="padding: 16px;" class="bw-text-muted">No matching classifieds listings found.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

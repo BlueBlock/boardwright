@@ -1,0 +1,52 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/plugins/downloads') }}">Downloads</a>
+  <span aria-hidden="true">›</span>
+  <span>Submit Resource</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Submit New Resource</h1>
+  <form method="post" action="{{ url_for('/plugins/downloads/new') }}" enctype="multipart/form-data" style="display: grid; gap: 12px; max-width: 720px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Category
+      <select name="category_id" required style="width: 100%; padding: 6px;">
+        {% for c in categories -%}
+        <option value="{{ c.id }}">{{ c.name }}</option>
+        {% endfor -%}
+      </select>
+    </label>
+    <label>Resource Title
+      <input type="text" name="title" required maxlength="140" placeholder="e.g. Custom Thermostat Firmware" style="width: 100%; padding: 6px;">
+    </label>
+    <label>Short Tagline
+      <input type="text" name="tagline" maxlength="200" placeholder="One-line summary of what this resource provides" style="width: 100%; padding: 6px;">
+    </label>
+    <label>Description (Markdown supported)
+      <textarea name="description_raw" rows="6" placeholder="Installation instructions, compatibility notes, license..." style="width: 100%; padding: 8px;"></textarea>
+    </label>
+    <div style="display: grid; gap: 8px; grid-template-columns: 1fr 2fr;">
+      <label>Initial Version Label
+        <input type="text" name="version_label" required value="1.0.0" maxlength="40" style="width: 100%; padding: 6px;">
+      </label>
+      <label>Resource File (up to 50 MB)
+        <input type="file" name="file" required style="width: 100%;">
+      </label>
+    </div>
+    <label>Initial Release Changelog (Markdown)
+      <textarea name="changelog_raw" rows="3" placeholder="Initial release notes..." style="width: 100%; padding: 8px;">Initial release</textarea>
+    </label>
+    <label>Optional Preview Screenshot (JPEG/PNG/WebP/GIF — EXIF/GPS stripped automatically)
+      <input type="file" name="screenshot" accept="image/jpeg,image/png,image/webp,image/gif" style="width: 100%;">
+    </label>
+    <div style="display: flex; gap: 8px;">
+      <button class="bw-btn bw-btn--primary" type="submit">Publish Resource</button>
+      <a class="bw-btn" href="{{ url_for('/plugins/downloads') }}">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
