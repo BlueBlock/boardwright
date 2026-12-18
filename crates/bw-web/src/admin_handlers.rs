@@ -2437,6 +2437,7 @@ pub async fn admin_plugins_get(
             "sponsors" => Some(state.urls.url_for("/admin/plugins/sponsors")),
             "classifieds" => Some(state.urls.url_for("/admin/plugins/classifieds")),
             "downloads" => Some(state.urls.url_for("/admin/plugins/downloads")),
+            "gallery" => Some(state.urls.url_for("/admin/plugins/gallery")),
             _ => None,
         };
         plugins_vm.push(serde_json::json!({

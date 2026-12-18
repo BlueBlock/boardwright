@@ -57,6 +57,7 @@ pub struct ViewerContext {
     pub sponsor_footer_html: String,
     pub nav_classifieds_enabled: bool,
     pub nav_downloads_enabled: bool,
+    pub nav_gallery_enabled: bool,
 }
 
 impl ViewerContext {
@@ -224,9 +225,10 @@ pub async fn load_viewer_context(
         (String::new(), String::new())
     };
 
-    let (nav_classifieds_enabled, nav_downloads_enabled) = tokio::join!(
+    let (nav_classifieds_enabled, nav_downloads_enabled, nav_gallery_enabled) = tokio::join!(
         state.is_plugin_enabled("classifieds"),
         state.is_plugin_enabled("downloads"),
+        state.is_plugin_enabled("gallery"),
     );
 
     Ok(ViewerContext {
@@ -244,6 +246,7 @@ pub async fn load_viewer_context(
         sponsor_footer_html,
         nav_classifieds_enabled,
         nav_downloads_enabled,
+        nav_gallery_enabled,
     })
 }
 
@@ -462,6 +465,7 @@ pub fn build_live_chrome_meta(
         sponsor_footer_html: ctx.sponsor_footer_html.clone(),
         nav_classifieds_enabled: ctx.nav_classifieds_enabled,
         nav_downloads_enabled: ctx.nav_downloads_enabled,
+        nav_gallery_enabled: ctx.nav_gallery_enabled,
     }
 }
 

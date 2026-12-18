@@ -6,6 +6,7 @@ pub mod bookmarks;
 pub mod classifieds;
 pub mod downloads;
 pub mod embeds;
+pub mod gallery;
 pub mod reactions;
 pub mod registry;
 pub mod rss_importer;
@@ -31,6 +32,7 @@ pub fn build_first_party_registry(pool: PgPool) -> PluginRegistry {
     reg.register(Arc::new(bluesky::BlueskyCrosspostPlugin::new(pool.clone())));
     reg.register(Arc::new(sponsors::SponsorsPlugin::new(pool.clone())));
     reg.register(Arc::new(classifieds::ClassifiedsPlugin::new(pool.clone())));
-    reg.register(Arc::new(downloads::DownloadsPlugin::new(pool)));
+    reg.register(Arc::new(downloads::DownloadsPlugin::new(pool.clone())));
+    reg.register(Arc::new(gallery::GalleryPlugin::new(pool)));
     reg
 }

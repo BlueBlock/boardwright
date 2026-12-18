@@ -19,6 +19,7 @@ pub mod mailer;
 pub mod metrics;
 pub mod mod_handlers;
 pub mod plugin_ecosystem_handlers;
+pub mod plugin_gallery_handlers;
 pub mod plugin_handlers;
 pub mod plugin_verticals_handlers;
 pub mod pm_handlers;

@@ -399,6 +399,14 @@ pub const FEATURE_CATALOG: &[FeatureDefinition] = &[
         default_enabled: false,
         outbound_network: false,
     },
+    FeatureDefinition {
+        id: "plugin.gallery.enabled",
+        label: "Site-Wide Media Gallery & Member Albums (PLG-005)",
+        description: "Aggregates RBAC-filtered thread photo attachments alongside member albums with lightbox browsing, captions/tags, and strict automatic EXIF/GPS stripping.",
+        category: FeatureCategory::ComposerAndMedia,
+        default_enabled: false,
+        outbound_network: false,
+    },
 ];
 
 pub const FEATURE_PACKS: &[FeaturePackDefinition] = &[

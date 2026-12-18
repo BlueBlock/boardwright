@@ -717,6 +717,39 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/plugins/downloads/categories/{id}/delete",
             post(crate::plugin_verticals_handlers::admin_downloads_category_delete_post),
         )
+        // Optional Plugin Ecosystem — Phase 3 (`PLG-005` Media Gallery & Member Albums)
+        .route(
+            "/plugins/gallery",
+            get(crate::plugin_gallery_handlers::gallery_index_get),
+        )
+        .route(
+            "/plugins/gallery/albums",
+            post(crate::plugin_gallery_handlers::gallery_create_album_post),
+        )
+        .route(
+            "/plugins/gallery/albums/{id}",
+            get(crate::plugin_gallery_handlers::gallery_album_detail_get),
+        )
+        .route(
+            "/plugins/gallery/albums/{id}/upload",
+            post(crate::plugin_gallery_handlers::gallery_album_upload_post),
+        )
+        .route(
+            "/plugins/gallery/albums/{id}/delete",
+            post(crate::plugin_gallery_handlers::gallery_album_delete_post),
+        )
+        .route(
+            "/plugins/gallery/items/{id}/image",
+            get(crate::plugin_gallery_handlers::gallery_item_image_get),
+        )
+        .route(
+            "/plugins/gallery/items/{id}/delete",
+            post(crate::plugin_gallery_handlers::gallery_item_delete_post),
+        )
+        .route(
+            "/admin/plugins/gallery",
+            get(crate::plugin_gallery_handlers::admin_gallery_get),
+        )
         .route(
             "/admin/plugins/registry/config",
             post(admin_registry_config_post),

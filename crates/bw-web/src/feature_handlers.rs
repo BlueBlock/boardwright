@@ -143,6 +143,10 @@ async fn load_enabled_feature_set(
         "plugin.downloads.enabled",
         state.is_plugin_enabled("downloads").await,
     );
+    put(
+        "plugin.gallery.enabled",
+        state.is_plugin_enabled("gallery").await,
+    );
 
     let fed_enabled = SettingsRepo::get_raw(&state.pool, "federation.enabled")
         .await
@@ -383,6 +387,7 @@ pub async fn admin_features_post(
         "plugin.sponsors.enabled",
         "plugin.classifieds.enabled",
         "plugin.downloads.enabled",
+        "plugin.gallery.enabled",
         "federation.enabled",
     ];
 

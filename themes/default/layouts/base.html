@@ -96,6 +96,7 @@
           {% if not theme.live.nav_hide_members -%}<li><a href="{{ url_for('/members') }}">Members</a></li>{% endif -%}
           {% if theme.live.nav_classifieds_enabled -%}<li><a href="{{ url_for('/plugins/classifieds') }}">Classifieds</a></li>{% endif -%}
           {% if theme.live.nav_downloads_enabled -%}<li><a href="{{ url_for('/plugins/downloads') }}">Downloads</a></li>{% endif -%}
+          {% if theme.live.nav_gallery_enabled -%}<li><a href="{{ url_for('/plugins/gallery') }}">Gallery</a></li>{% endif -%}
           {% for cl in theme.live.nav_header_links -%}
           <li><a href="{{ cl.url }}"{% if cl.open_new_tab %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ cl.label }}</a></li>
           {% endfor -%}

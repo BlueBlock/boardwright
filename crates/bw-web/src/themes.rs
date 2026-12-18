@@ -108,6 +108,7 @@ pub struct LiveChromeMeta {
     pub sponsor_footer_html: String,
     pub nav_classifieds_enabled: bool,
     pub nav_downloads_enabled: bool,
+    pub nav_gallery_enabled: bool,
 }
 
 impl Default for LiveChromeMeta {
@@ -138,6 +139,7 @@ impl Default for LiveChromeMeta {
             sponsor_footer_html: String::new(),
             nav_classifieds_enabled: false,
             nav_downloads_enabled: false,
+            nav_gallery_enabled: false,
         }
     }
 }

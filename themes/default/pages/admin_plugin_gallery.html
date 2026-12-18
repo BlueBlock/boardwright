@@ -1,0 +1,35 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/admin/plugins') }}">Plugins</a>
+  <span aria-hidden="true">›</span>
+  <span>Site-Wide Media Gallery</span>
+</nav>
+
+{% set admin_tab = "plugins" %}
+{% include "partials/admin_nav.html" %}
+
+{% if not plugin_enabled -%}
+<div class="bw-alert bw-alert--warn" style="margin-bottom: 12px;">
+  <strong>Plugin currently disabled.</strong> Enable <code>gallery</code> in <a href="{{ url_for('/admin/plugins') }}">Manage Plugins</a> or <a href="{{ url_for('/admin/features') }}">Feature Packs</a> to expose <code>/plugins/gallery</code>.
+</div>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Site-Wide Media Gallery &amp; Member Albums (<code>PLG-005</code>)</h1>
+  <p class="bw-text-muted" style="margin-top: 0;">Aggregates RBAC-filtered thread image attachments alongside member-organized photo albums with lightbox browsing, captions/tags, and strict automatic lossless EXIF/GPS metadata stripping on upload.</p>
+  <dl style="display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; max-width: 480px;">
+    <dt><strong>Member Albums</strong></dt><dd style="margin:0;">{{ album_count }}</dd>
+    <dt><strong>Album Photos</strong></dt><dd style="margin:0;">{{ item_count }}</dd>
+    <dt><strong>EXIF / GPS Stripping</strong></dt><dd style="margin:0;">Enforced automatically (JPEG / PNG / WebP)</dd>
+  </dl>
+  {% if plugin_enabled -%}
+  <div style="margin-top: 12px;">
+    <a class="bw-btn bw-btn--primary bw-btn--sm" href="{{ url_for('/plugins/gallery') }}">Open Media Gallery</a>
+  </div>
+  {% endif -%}
+</section>
+{% endblock %}

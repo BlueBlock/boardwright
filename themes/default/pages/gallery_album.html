@@ -1,0 +1,111 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/plugins/gallery?tab=albums') }}">Media Gallery</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ album.title }}</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 14px;">
+  <div class="bw-toolbar" style="margin-bottom: 6px;">
+    <div>
+      <h1 style="margin: 0; font-size: 1.2rem;">{{ album.title }} <span class="bw-badge">{{ album.visibility }}</span></h1>
+      {% if album.description %}<p style="margin: 4px 0 0 0;">{{ album.description }}</p>{% endif %}
+      <small class="bw-text-muted">Album by <a href="{{ album.owner_url }}">{{ album.owner_name }}</a> &middot; {{ album.item_count }} photo(s) &middot; EXIF/GPS metadata stripped automatically on upload</small>
+    </div>
+    {% if can_manage -%}
+    <form method="post" action="{{ url_for('/plugins/gallery/albums/' ~ album.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete Album</button>
+    </form>
+    {% endif -%}
+  </div>
+</section>
+
+{% if can_manage -%}
+<section class="bw-panel" style="padding: 16px; margin-bottom: 14px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Upload Photo to Album (EXIF/GPS Stripped Automatically)</h2>
+  <form method="post" action="{{ url_for('/plugins/gallery/albums/' ~ album.id ~ '/upload') }}" enctype="multipart/form-data" style="display: grid; gap: 10px; max-width: 620px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Image File (JPEG, PNG, WebP, or GIF — up to 12 MB)
+      <input type="file" name="image" required accept="image/jpeg,image/png,image/webp,image/gif" style="width: 100%;">
+    </label>
+    <div style="display: grid; gap: 8px; grid-template-columns: 1fr 1fr;">
+      <label>Caption (optional)
+        <input type="text" name="caption" maxlength="240" placeholder="Describe this photo..." style="width: 100%; padding: 6px;">
+      </label>
+      <label>Tags (optional, comma-separated)
+        <input type="text" name="tags" placeholder="e.g. landscape, build-log" style="width: 100%; padding: 6px;">
+      </label>
+    </div>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Upload Photo</button></div>
+  </form>
+</section>
+{% endif -%}
+
+<section class="bw-panel" style="padding: 16px;">
+  {% if items | length == 0 -%}
+    <p class="bw-text-muted">This album has no photos yet.</p>
+  {% else -%}
+  <div class="bw-gallery-grid">
+    {% for i in items -%}
+    <figure class="bw-gallery-card">
+      <button type="button" class="bw-gallery-thumb-btn" data-bw-gallery-lightbox data-src="{{ i.image_url }}" data-caption="{{ i.caption or i.filename }}">
+        <img src="{{ i.image_url }}" alt="{{ i.caption or i.filename }}" loading="lazy">
+      </button>
+      <figcaption>
+        <strong>{{ i.caption or i.filename }}</strong>
+        <small>{{ i.size_label }} &middot; {{ i.created_label }}{% if i.exif_stripped %} &middot; EXIF stripped{% endif %}</small>
+        {% if i.tags | length > 0 -%}
+        <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:4px;">
+          {% for tg in i.tags -%}
+          <a class="bw-tag-pill" href="{{ url_for('/plugins/gallery?tag=' ~ tg) }}">#{{ tg }}</a>
+          {% endfor -%}
+        </div>
+        {% endif -%}
+        {% if can_manage -%}
+        <form method="post" action="{{ url_for('/plugins/gallery/items/' ~ i.id ~ '/delete') }}" style="margin-top: 6px;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+        </form>
+        {% endif -%}
+      </figcaption>
+    </figure>
+    {% endfor -%}
+  </div>
+  {% endif -%}
+</section>
+
+<dialog id="bw-gallery-lightbox" class="bw-gallery-lightbox" aria-label="Photo Lightbox">
+  <div class="bw-gallery-lightbox-box">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+      <strong id="bw-lb-caption"></strong>
+      <button type="button" class="bw-btn bw-btn--sm" id="bw-lb-close">Close (Esc)</button>
+    </div>
+    <img id="bw-lb-img" src="" alt="" style="max-width: 100%; max-height: 75vh; display: block; margin: 0 auto;">
+  </div>
+</dialog>
+
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var dlg = document.getElementById("bw-gallery-lightbox");
+    var img = document.getElementById("bw-lb-img");
+    var cap = document.getElementById("bw-lb-caption");
+    var closeBtn = document.getElementById("bw-lb-close");
+    if (!dlg || !img) return;
+    document.querySelectorAll("[data-bw-gallery-lightbox]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        img.src = btn.getAttribute("data-src") || "";
+        img.alt = btn.getAttribute("data-caption") || "";
+        if (cap) cap.textContent = btn.getAttribute("data-caption") || "";
+        if (typeof dlg.showModal === "function") dlg.showModal();
+      });
+    });
+    if (closeBtn) closeBtn.addEventListener("click", function () { dlg.close(); });
+    dlg.addEventListener("click", function (ev) { if (ev.target === dlg) dlg.close(); });
+  })();
+</script>
+{% endblock %}

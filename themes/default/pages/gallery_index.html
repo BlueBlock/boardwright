@@ -1,0 +1,172 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Media Gallery</span>
+</nav>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 14px;">
+  <div class="bw-toolbar" style="margin-bottom: 10px;">
+    <div>
+      <h1 style="margin: 0; font-size: 1.2rem;">Site-Wide Media Gallery</h1>
+      <p class="bw-text-muted" style="margin: 4px 0 0 0;">RBAC-filtered thread photos &amp; member albums. All uploaded images have EXIF/GPS metadata stripped automatically.</p>
+    </div>
+    <form method="get" action="{{ url_for('/plugins/gallery') }}" style="display:flex; gap:6px; align-items:center;">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      {% if active_tag %}<input type="hidden" name="tag" value="{{ active_tag }}">{% endif %}
+      <input type="search" name="q" value="{{ search_q }}" placeholder="Search photos or albums..." style="padding: 5px 8px;">
+      <button class="bw-btn bw-btn--sm" type="submit">Search</button>
+    </form>
+  </div>
+  <div class="bw-toolbar-group" style="flex-wrap: wrap;">
+    <a class="bw-btn bw-btn--sm{% if tab == 'all' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/gallery') }}">All Media</a>
+    <a class="bw-btn bw-btn--sm{% if tab == 'threads' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/gallery?tab=threads') }}">Thread Photos</a>
+    <a class="bw-btn bw-btn--sm{% if tab == 'albums' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/gallery?tab=albums') }}">Member Albums</a>
+    {% if active_tag -%}
+    <span class="bw-badge">Tag: #{{ active_tag }}</span>
+    <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/gallery') }}">Clear Tag</a>
+    {% endif -%}
+  </div>
+</section>
+
+{% if can_create_album and tab != 'threads' -%}
+<details class="bw-panel" style="padding: 12px 16px; margin-bottom: 14px;">
+  <summary style="cursor: pointer; font-weight: 600;">+ Create Member Album</summary>
+  <form method="post" action="{{ url_for('/plugins/gallery/albums') }}" style="display: grid; gap: 10px; max-width: 560px; margin-top: 10px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Album Title
+      <input type="text" name="title" required maxlength="120" placeholder="e.g. Weekend Track Day" style="width: 100%; padding: 6px;">
+    </label>
+    <label>Description (optional)
+      <textarea name="description" rows="2" maxlength="600" style="width: 100%; padding: 6px;"></textarea>
+    </label>
+    <label>Visibility
+      <select name="visibility" style="padding: 6px;">
+        <option value="public">Public (follows forum guest policy)</option>
+        <option value="members">Signed-In Members Only</option>
+        <option value="private">Private (Only Me &amp; Staff)</option>
+      </select>
+    </label>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Album</button></div>
+  </form>
+</details>
+{% endif -%}
+
+{% if tab == 'albums' or (tab == 'all' and albums | length > 0) -%}
+<section class="bw-panel" style="padding: 16px; margin-bottom: 14px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Member Albums ({{ albums | length }})</h2>
+  {% if albums | length == 0 -%}
+    <p class="bw-text-muted">No albums available yet.</p>
+  {% else -%}
+  <div class="bw-gallery-grid">
+    {% for a in albums -%}
+    <article class="bw-gallery-card">
+      <a href="{{ a.url }}" class="bw-gallery-cover-link">
+        {% if a.cover_url -%}
+        <img src="{{ a.cover_url }}" alt="{{ a.title }}" loading="lazy">
+        {% else -%}
+        <div class="bw-gallery-empty-cover">Empty Album</div>
+        {% endif -%}
+      </a>
+      <div style="padding: 8px;">
+        <a href="{{ a.url }}"><strong>{{ a.title }}</strong></a>
+        <span class="bw-badge">{{ a.visibility }}</span>
+        <p class="bw-board-desc" style="margin: 4px 0 0 0;">By <a href="{{ a.owner_url }}">{{ a.owner_name }}</a> &middot; {{ a.item_count }} photo(s)</p>
+      </div>
+    </article>
+    {% endfor -%}
+  </div>
+  {% endif -%}
+</section>
+{% endif -%}
+
+{% if tab == 'all' and album_items | length > 0 -%}
+<section class="bw-panel" style="padding: 16px; margin-bottom: 14px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Album Photos ({{ album_items | length }})</h2>
+  <div class="bw-gallery-grid">
+    {% for i in album_items -%}
+    <figure class="bw-gallery-card">
+      <button type="button" class="bw-gallery-thumb-btn" data-bw-gallery-lightbox data-src="{{ i.image_url }}" data-caption="{{ i.caption or i.filename }}" data-source-url="{{ i.album_url }}" data-source-label="{{ i.album_title }}">
+        <img src="{{ i.image_url }}" alt="{{ i.caption or i.filename }}" loading="lazy">
+      </button>
+      <figcaption>
+        <strong>{{ i.caption or i.filename }}</strong>
+        <small>In <a href="{{ i.album_url }}">{{ i.album_title }}</a> by {{ i.uploader_name }}</small>
+        {% if i.tags | length > 0 -%}
+        <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:4px;">
+          {% for tg in i.tags -%}
+          <a class="bw-tag-pill" href="{{ url_for('/plugins/gallery?tag=' ~ tg) }}">#{{ tg }}</a>
+          {% endfor -%}
+        </div>
+        {% endif -%}
+      </figcaption>
+    </figure>
+    {% endfor -%}
+  </div>
+</section>
+{% endif -%}
+
+{% if tab != 'albums' and not active_tag -%}
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Thread Photos ({{ thread_photos | length }})</h2>
+  {% if thread_photos | length == 0 -%}
+    <p class="bw-text-muted">No visible thread photo attachments yet.</p>
+  {% else -%}
+  <div class="bw-gallery-grid">
+    {% for p in thread_photos -%}
+    <figure class="bw-gallery-card">
+      <button type="button" class="bw-gallery-thumb-btn" data-bw-gallery-lightbox data-src="{{ p.image_url }}" data-caption="{{ p.caption }}" data-source-url="{{ p.source_url }}" data-source-label="{{ p.source_label }}">
+        <img src="{{ p.image_url }}" alt="{{ p.filename }}" loading="lazy">
+      </button>
+      <figcaption>
+        <span>{{ p.filename }} ({{ p.size_label }})</span>
+        <a href="{{ p.source_url }}">{{ p.source_label }}</a>
+        <small>By {{ p.author_name }}</small>
+      </figcaption>
+    </figure>
+    {% endfor -%}
+  </div>
+  {% endif -%}
+</section>
+{% endif -%}
+
+<dialog id="bw-gallery-lightbox" class="bw-gallery-lightbox" aria-label="Photo Lightbox">
+  <div class="bw-gallery-lightbox-box">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+      <strong id="bw-lb-caption"></strong>
+      <div style="display:flex; gap:6px;">
+        <a id="bw-lb-source" class="bw-btn bw-btn--sm" href="#">View Source</a>
+        <button type="button" class="bw-btn bw-btn--sm" id="bw-lb-close">Close (Esc)</button>
+      </div>
+    </div>
+    <img id="bw-lb-img" src="" alt="" style="max-width: 100%; max-height: 75vh; display: block; margin: 0 auto;">
+  </div>
+</dialog>
+
+<script nonce="{{ csp_nonce }}">
+  (function () {
+    var dlg = document.getElementById("bw-gallery-lightbox");
+    var img = document.getElementById("bw-lb-img");
+    var cap = document.getElementById("bw-lb-caption");
+    var srcLink = document.getElementById("bw-lb-source");
+    var closeBtn = document.getElementById("bw-lb-close");
+    if (!dlg || !img) return;
+    document.querySelectorAll("[data-bw-gallery-lightbox]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        img.src = btn.getAttribute("data-src") || "";
+        img.alt = btn.getAttribute("data-caption") || "";
+        if (cap) cap.textContent = btn.getAttribute("data-caption") || "";
+        if (srcLink) {
+          srcLink.href = btn.getAttribute("data-source-url") || "#";
+          srcLink.textContent = btn.getAttribute("data-source-label") || "View Source";
+        }
+        if (typeof dlg.showModal === "function") dlg.showModal();
+      });
+    });
+    if (closeBtn) closeBtn.addEventListener("click", function () { dlg.close(); });
+    dlg.addEventListener("click", function (ev) { if (ev.target === dlg) dlg.close(); });
+  })();
+</script>
+{% endblock %}
