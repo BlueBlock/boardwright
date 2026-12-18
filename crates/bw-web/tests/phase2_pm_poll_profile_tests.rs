@@ -536,6 +536,23 @@ async fn rich_profiles_custom_fields_settings_and_session_revocation(pool: PgPoo
         .expect("state");
     let app = build_router(state);
 
+    // 0. Unset avatar_url must render empty string, never literal "None" (HTML5 type="url" blocker).
+    let prof_get = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/settings/profile")
+                .header(header::COOKIE, alice_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(prof_get.status(), StatusCode::OK);
+    let prof_form_html = body_text(prof_get).await;
+    assert!(prof_form_html.contains(r#"name="avatar_url" value="""#));
+    assert!(!prof_form_html.contains(r#"name="avatar_url" value="None""#));
+
     // 1. Update profile + custom field + signature
     let prof_post = app
         .clone()

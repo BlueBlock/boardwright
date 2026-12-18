@@ -88,10 +88,10 @@
   <form method="post" action="{{ url_for('/admin/plugins/registry/config') }}" style="display: grid; gap: 8px; max-width: 640px; margin-bottom: 14px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>Registry Index URL
-      <input type="text" name="registry_url" value="{{ registry.url | default('') }}" placeholder="https://plugins.example.com/index.json" style="width: 100%; padding: 6px;">
+      <input type="text" name="registry_url" value="{{ registry.url | default('', true) }}" placeholder="https://plugins.example.com/index.json" style="width: 100%; padding: 6px;">
     </label>
     <label>Pinned Trusted PQ Public Keys (one per line: <code>mldsa87:&lt;hex&gt;</code> or <code>slhdsa256f:&lt;hex&gt;</code>)
-      <textarea name="trusted_keys" rows="3" style="width: 100%; padding: 6px; font-family: monospace; font-size: 0.82rem;">{{ registry.trusted_keys_text | default('') }}</textarea>
+      <textarea name="trusted_keys" rows="3" style="width: 100%; padding: 6px; font-family: monospace; font-size: 0.82rem;">{{ registry.trusted_keys_text | default('', true) }}</textarea>
     </label>
     <div><button class="bw-btn bw-btn--sm" type="submit">Save Registry Settings</button></div>
   </form>

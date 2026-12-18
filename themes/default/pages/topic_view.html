@@ -313,7 +313,7 @@
   <article id="post-{{ p.id }}" class="bw-post">
     <div class="bw-post-mobile-bar">
       <div class="bw-post-mobile-user">
-        <a class="bw-author-name" href="{{ p.author_url | default('#') }}">{{ p.author_name }}</a>
+        <a class="bw-author-name" href="{{ p.author_url | default('#', true) }}">{{ p.author_name }}</a>
         {% if p.author_group %}{{ ui.badge(p.author_group, p.author_badge_variant) }}{% endif %}
       </div>
       <a href="{{ p.permalink_url }}">#{{ p.ordinal }} &middot; {{ p.created_label }}</a>

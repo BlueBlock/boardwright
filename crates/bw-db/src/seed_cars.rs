@@ -42,7 +42,7 @@ struct CarTopicSpec<'a> {
 }
 
 const DEMO_USERS: &[(&str, &str, i64, &str)] = &[
-    ("apex_pitcrew", "Apex Pit Crew", 1, "Sandbox Host"),
+    ("apex_pitcrew", "Boardwright AI Dev Crew", 1, "Sandbox Host"),
     ("wrench_mike", "Wrench Mike", 0, "Torque Spec Enthusiast"),
     ("track_elena", "Track Elena", 0, "HPDE Instructor"),
     ("classic_ray", "Classic Ray", 0, "Carburetor Whisperer"),
@@ -82,7 +82,7 @@ const CAR_TOPICS: &[CarTopicSpec<'static>] = &[
                 is_bbcode: true,
                 threadmark: None,
                 is_solution: false,
-                body: "[b]Quick tip for longtime BBCode users:[/b] Classic tags like [i]italics[/i], [color=teal]colors[/color], [spoiler=Hidden Spec]1994 NA8 Miata curb weight: 2,293 lbs[/spoiler], and [quote author=Apex Pit Crew]toggle between Markdown and classic BBCode[/quote] all render natively right alongside Markdown posts.",
+                body: "[b]Quick tip for longtime BBCode users:[/b] Classic tags like [i]italics[/i], [color=teal]colors[/color], [spoiler=Hidden Spec]1994 NA8 Miata curb weight: 2,293 lbs[/spoiler], and [quote author=Boardwright AI Dev Crew]toggle between Markdown and classic BBCode[/quote] all render natively right alongside Markdown posts.",
             },
         ],
     },
@@ -482,14 +482,18 @@ pub async fn seed_cars_sandbox(pool: &PgPool) -> Result<SeedSummary, DbError> {
                 .fetch_optional(pool)
                 .await?;
         let (uid, dname) = if let Some(row) = existing {
+            sqlx::query("UPDATE users SET is_bot = TRUE WHERE id = $1")
+                .bind(row.0)
+                .execute(pool)
+                .await?;
             row
         } else {
             sqlx::query_as(
                 "INSERT INTO users (
                     username, display_name, email, password_hash, password_scheme,
-                    status, primary_group_id, custom_title
+                    status, primary_group_id, custom_title, is_bot
                  )
-                 VALUES ($1, $2, $3, '', 'disabled', 'active', $4, $5)
+                 VALUES ($1, $2, $3, '', 'disabled', 'active', $4, $5, TRUE)
                  RETURNING id, display_name",
             )
             .bind(username)
@@ -849,7 +853,7 @@ pub async fn seed_cars_sandbox(pool: &PgPool) -> Result<SeedSummary, DbError> {
         let (op_uid, op_name) = author_map
             .get(first_post.author)
             .cloned()
-            .unwrap_or((1, "Apex Pit Crew".to_string()));
+            .unwrap_or((1, "Boardwright AI Dev Crew".to_string()));
         let base_time =
             now - Duration::hours(i64::try_from((CAR_TOPICS.len() - t_idx) * 6).unwrap_or(6));
         let prefix_id = spec

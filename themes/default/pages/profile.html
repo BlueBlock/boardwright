@@ -14,7 +14,7 @@
   <div class="bw-toolbar" style="margin-bottom: 8px;">
     <div style="display: flex; gap: 14px; align-items: center;">
       {% if profile.avatar_url -%}
-      <img class="bw-author-avatar" src="{{ profile.avatar_url }}" alt="{{ profile.display_name }} avatar" style="width: 72px; height: 72px; object-fit: cover;">
+      <img class="bw-author-avatar" src="{{ profile.avatar_url }}" alt="{{ profile.display_name }} avatar" style="max-width: 96px; max-height: 96px;">
       {% endif -%}
       <div>
         <h1 style="margin: 0;">{{ profile.display_name }} <small>@{{ profile.username }}</small></h1>

@@ -29,6 +29,7 @@
     <input type="email" name="email" placeholder="email@example.com" required style="padding: 6px;">
     <input type="password" name="password" placeholder="Password" required style="padding: 6px;">
     <select name="primary_group_id">{% for g in groups -%}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor -%}</select>
+    <label style="display: inline-flex; align-items: center; gap: 4px; font-size: 0.85rem;"><input type="checkbox" name="is_bot" value="1"> Bot / System</label>
     <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create User</button>
   </form>
 </section>
@@ -51,8 +52,8 @@
       {% for i in invites -%}
       <tr>
         <td><code>{{ i.hint }}...</code></td>
-        <td>{{ i.assign_group | default("Default") }}</td>
-        <td>{{ i.uses_count }} / {{ i.max_uses | default("∞") }}</td>
+        <td>{{ i.assign_group | default("Default", true) }}</td>
+        <td>{{ i.uses_count }} / {{ i.max_uses | default("∞", true) }}</td>
         <td>{% if i.revoked %}Revoked{% else %}Active{% endif %}</td>
         <td>
           {% if not i.revoked -%}
@@ -82,8 +83,10 @@
         <td>{{ u.display_name }} (@{{ u.username }})</td>
         <td>{{ u.email }}</td>
         <td>
-          <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/update') }}" style="display: flex; gap: 4px;">
+          <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/update') }}" style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="is_bot_present" value="1">
+            <input type="text" name="display_name" value="{{ u.display_name }}" aria-label="Display Name" style="padding: 4px; width: 150px;">
             <select name="status">
               <option value="active"{% if u.status == 'active' %} selected{% endif %}>active</option>
               <option value="pending_approval"{% if u.status == 'pending_approval' %} selected{% endif %}>pending_approval</option>
@@ -93,6 +96,7 @@
             <select name="primary_group_id">
               {% for g in groups -%}<option value="{{ g.id }}"{% if g.id == u.primary_group_id %} selected{% endif %}>{{ g.name }}</option>{% endfor -%}
             </select>
+            <label style="display: inline-flex; align-items: center; gap: 3px; font-size: 0.82rem;"><input type="checkbox" name="is_bot" value="1"{% if u.is_bot %} checked{% endif %}> Bot</label>
             <button class="bw-btn bw-btn--sm" type="submit">Save</button>
           </form>
         </td>

@@ -399,7 +399,7 @@ pub async fn settings_profile_get(
             "unread_badge": ctx.unread_badge,
             "display_name": sess.user.display_name,
             "custom_title": sess.user.custom_title,
-            "avatar_url": sess.user.avatar_url,
+            "avatar_url": sess.user.avatar_url.as_deref().unwrap_or(""),
             "signature_raw": sess.user.signature_raw,
             "signature_format": sess.user.signature_format,
             "custom_fields": field_vms,

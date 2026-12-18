@@ -30,7 +30,7 @@ pub const USER_SELECT_COLS: &str =
     status, primary_group_id, post_count, topic_count, custom_title,
     signature_raw, signature_format, signature_html_cache,
     avatar_attachment_id, avatar_url, theme_id, color_scheme, timezone,
-    default_post_format, hide_signatures, hide_avatars, hide_online,
+    default_post_format, hide_signatures, hide_avatars, hide_online, is_bot,
     read_cutoff_post_id, last_login_at, last_active_at, created_at";
 
 #[derive(Debug, Clone, FromRow)]
@@ -58,6 +58,7 @@ pub struct UserRecord {
     pub hide_signatures: bool,
     pub hide_avatars: bool,
     pub hide_online: bool,
+    pub is_bot: bool,
     pub read_cutoff_post_id: i64,
     pub last_login_at: Option<DateTime<Utc>>,
     pub last_active_at: Option<DateTime<Utc>>,

@@ -1100,9 +1100,9 @@ impl ForumRepo {
             "SELECT
                  COALESCE((SELECT SUM(topic_count) FROM boards), 0)::bigint AS total_topics,
                  COALESCE((SELECT SUM(post_count) FROM boards), 0)::bigint AS total_posts,
-                 (SELECT COUNT(*) FROM users WHERE status = 'active')::bigint AS total_members,
-                 (SELECT id FROM users WHERE status = 'active' ORDER BY id DESC LIMIT 1) AS newest_member_id,
-                 (SELECT display_name FROM users WHERE status = 'active' ORDER BY id DESC LIMIT 1) AS newest_member_name",
+                 (SELECT COUNT(*) FROM users WHERE status = 'active' AND NOT is_bot)::bigint AS total_members,
+                 (SELECT id FROM users WHERE status = 'active' AND NOT is_bot ORDER BY id DESC LIMIT 1) AS newest_member_id,
+                 (SELECT display_name FROM users WHERE status = 'active' AND NOT is_bot ORDER BY id DESC LIMIT 1) AS newest_member_name",
         )
         .fetch_one(pool)
         .await?;

@@ -22,7 +22,7 @@
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>Display Name <input type="text" name="display_name" required value="{{ display_name }}" style="width: 100%; padding: 8px;"></label>
     <label>Custom Title <input type="text" name="custom_title" value="{{ custom_title }}" style="width: 100%; padding: 8px;"></label>
-    <label>Avatar URL <input type="url" name="avatar_url" value="{{ avatar_url | default('') }}" style="width: 100%; padding: 8px;"></label>
+    <label>Avatar URL <input type="url" name="avatar_url" value="{{ avatar_url | default('', true) }}" style="width: 100%; padding: 8px;"></label>
     <label>
       Signature Format
       <select name="signature_format">

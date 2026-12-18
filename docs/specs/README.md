@@ -16,6 +16,7 @@ This directory holds the implementation-ready technical and product specificatio
 | 06 | [SMF_MIGRATION_SPEC.md](SMF_MIGRATION_SPEC.md) | `Draft` | Wave 0 `boardwright audit smf` CLI contract, JSON/Markdown report schemas, Wave 1–3 column mappings, parity checks & delta cutover |
 | 07 | [PLUGINS_AND_WEBHOOKS.md](PLUGINS_AND_WEBHOOKS.md) | `Draft` | `BoardwrightPlugin` Rust traits, UI/route/migration hooks, `bw-embeds`, `bw-bookmarks`, `bw-activity`, and HMAC-SHA256 webhooks |
 | 08 | [OPS_AND_CONFIG.md](OPS_AND_CONFIG.md) | `Draft` | `boardwright.toml` & env config, reverse-proxy/subpath setup, `boardwright setup`, Docker deployment, health/metrics & test strategy |
+| 09 | [V1_5_BETA_POLISH.md](V1_5_BETA_POLISH.md) | `Active` | Post-v1.5 beta polish master spec, approved release batches, triaged ideas backlog, and acceptance criteria |
 
 ---
 

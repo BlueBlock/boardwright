@@ -83,8 +83,8 @@
         <td><code>{{ j.kind }}</code></td>
         <td>{{ j.status }}</td>
         <td>{{ j.attempts }}/{{ j.max_attempts }}</td>
-        <td>{{ j.locked_by | default("-") }}</td>
-        <td>{{ j.last_error | default("-") }}</td>
+        <td>{{ j.locked_by | default("-", true) }}</td>
+        <td>{{ j.last_error | default("-", true) }}</td>
       </tr>
       {% else -%}
       <tr><td colspan="6" class="bw-text-muted">No background jobs queued yet.</td></tr>

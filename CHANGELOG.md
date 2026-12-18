@@ -2,6 +2,17 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.1] - 2026-12-17
+
+### Fixed
+- **Profile Settings (`avatar_url`):** Unset `Option::None` fields no longer render literal `"None"` in MiniJinja templates, fixing HTML5 URL validation errors when saving `/settings/profile` without an avatar URL (plus `| default(..., true)` cleanup across nullable admin/mod templates).
+- **Avatar Aspect Ratio:** Post and profile avatars (`.bw-author-avatar`) now preserve their natural aspect ratio (`width: auto; height: auto; max-width: 100%; max-height: 120px; object-fit: contain`) instead of forcing cropped square dimensions.
+- **Recent Community Activity (14d):** Background worker now runs a 30-day `bw-activity` rollup backfill immediately on startup instead of waiting for the hourly tick, and creating an approved topic or reply refreshes today's daily activity rollup immediately.
+
+### Added / Improved
+- **Bot / System Accounts (`users.is_bot`):** Added migration `0010_user_bot_flag.sql` to exclude bot/system accounts from board-index **Newest Member** and human member totals, updated the `--preset cars` sandbox host display name to **Boardwright AI Dev Crew**, and added inline **Display Name** (with automatic `author_name_snapshot` sync) and **Bot** controls in `/admin/users`.
+- **Beta Polish Master Spec:** Added `docs/specs/V1_5_BETA_POLISH.md` tracking approved release batches and triaged ideas.
+
 ## [1.5.0] - 2026-12-17
 
 ### Highlights

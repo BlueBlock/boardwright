@@ -99,7 +99,7 @@
         <td>#{{ d.webhook_id }}</td>
         <td><code>{{ d.event_kind }}</code></td>
         <td>{{ d.status }}</td>
-        <td>{{ d.response_status | default("-") }}</td>
+        <td>{{ d.response_status | default("-", true) }}</td>
         <td>{{ d.attempts }}</td>
         <td>{{ d.created_label }}</td>
       </tr>

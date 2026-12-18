@@ -880,3 +880,83 @@ async fn synthetic_seeder_small_smoke_test(pool: PgPool) {
     let allowed = eval.allowed_boards(Some(&regular));
     assert!(!allowed.contains(&summary.staff_board_id));
 }
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn bot_accounts_excluded_from_newest_member_and_admin_rename_syncs_snapshots(pool: PgPool) {
+    use bw_db::admin::AdminRepo;
+
+    let human = create_test_user(&pool, "human_member", REGISTERED_GROUP_ID, 0).await;
+    let bot = create_test_user(&pool, "triage_bot", REGISTERED_GROUP_ID, 0).await;
+
+    let cat = ForumRepo::create_category(&pool, "General", "general", 1)
+        .await
+        .expect("cat");
+    let board = ForumRepo::create_board(
+        &pool,
+        bw_core::types::CategoryId(cat.id),
+        None,
+        1,
+        "Feedback",
+        "feedback",
+        "",
+        1,
+        true,
+    )
+    .await
+    .expect("board");
+
+    let (topic, post) = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(board.id),
+            prefix_id: None,
+            author_id: bot.user_id(),
+            author_name_snapshot: bot.display_name.clone(),
+            title: "Bot Starter Thread".to_string(),
+            slug: "bot-starter-thread".to_string(),
+            body_raw: "Hello".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("topic");
+
+    // Mark bot as is_bot = true and rename its display_name via AdminRepo.
+    AdminRepo::admin_update_user(
+        &pool,
+        bot.user_id(),
+        "active",
+        REGISTERED_GROUP_ID,
+        &[],
+        Some("Boardwright AI Dev Crew"),
+        Some(true),
+    )
+    .await
+    .expect("admin update user");
+
+    let stats = ForumRepo::load_forum_stats(&pool).await.expect("stats");
+    assert_eq!(stats.total_members, 1);
+    assert_eq!(stats.newest_member_id, Some(human.id));
+    assert_eq!(
+        stats.newest_member_name.as_deref(),
+        Some(human.display_name.as_str())
+    );
+
+    let topic_author: String =
+        sqlx::query_scalar("SELECT author_name_snapshot FROM topics WHERE id = $1")
+            .bind(topic.id)
+            .fetch_one(&pool)
+            .await
+            .expect("topic author");
+    let post_author: String =
+        sqlx::query_scalar("SELECT author_name_snapshot FROM posts WHERE id = $1")
+            .bind(post.id)
+            .fetch_one(&pool)
+            .await
+            .expect("post author");
+    assert_eq!(topic_author, "Boardwright AI Dev Crew");
+    assert_eq!(post_author, "Boardwright AI Dev Crew");
+}

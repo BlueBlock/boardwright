@@ -21,6 +21,12 @@ pub async fn run_job_worker_loop(state: AppState) {
     let mailer = SmtpMailer::new(state.config.smtp.clone());
     let mut tick_count: u64 = 0;
 
+    // Backfill recent 30 days of activity rollups immediately on startup so the
+    // Recent Community Activity panel never sits at 0 waiting for the hourly tick.
+    if let Err(err) = ActivityRepo::rollup_daily(&state.pool, 30).await {
+        tracing::warn!(error = %err, "initial activity rollup backfill failed");
+    }
+
     while !state.shutting_down.load(Ordering::Relaxed) {
         match JobsRepo::claim_next(&state.pool, &worker_id).await {
             Ok(Some(job)) => {

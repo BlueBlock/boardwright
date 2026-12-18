@@ -484,3 +484,109 @@ async fn admin_ops_routes_rbac_and_prometheus_metrics_work(pool: PgPool) {
     assert!(metrics.contains("boardwright_db_pool_connections"));
     assert!(metrics.contains("boardwright_jobs_queue{status=\"pending\"}"));
 }
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn activity_panel_updates_immediately_after_topic_and_reply_creation(pool: PgPool) {
+    let tmp = TempDir::new().expect("tmp");
+    let cat = ForumRepo::create_category(&pool, "General", "general", 1)
+        .await
+        .expect("cat");
+    let board = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        1,
+        "Feedback",
+        "feedback",
+        "Live activity check",
+        1,
+        true,
+    )
+    .await
+    .expect("board");
+    let (_alice, alice_cookie) = seed_user(&pool, "alice_act", REGISTERED_GROUP_ID).await;
+
+    let state = AppState::build(
+        make_cfg(tmp.path().to_path_buf(), false),
+        pool.clone(),
+        None,
+        true,
+    )
+    .expect("state");
+    let app = build_router(state);
+
+    // Fetch CSRF token from new-topic form.
+    let form_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/boards/{}/new-topic", board.id))
+                .header(header::COOKIE, alice_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(form_res.status(), StatusCode::OK);
+    let form_html = body_text(form_res).await;
+    let marker = r#"name="_csrf" value=""#;
+    let start = form_html.find(marker).expect("csrf marker") + marker.len();
+    let end = form_html[start..].find('"').expect("csrf end") + start;
+    let csrf = form_html[start..end].to_string();
+
+    // Post a new topic via HTTP; activity rollup must refresh immediately without manual trigger.
+    let create_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/boards/{}/new-topic", board.id))
+                .header(header::COOKIE, alice_cookie.as_str())
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={csrf}&title=Live+Activity+Test&body_format=markdown&body_raw=First+post+body"
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(create_res.status(), StatusCode::SEE_OTHER);
+
+    let after_topic = ActivityRepo::load_panel_summary(&pool, &[board.id], 14)
+        .await
+        .expect("summary after topic");
+    assert_eq!(after_topic.total_topics, 1);
+    assert_eq!(after_topic.total_posts, 1);
+    assert_eq!(after_topic.avg_active_users, 1);
+
+    let topic_id: i64 = sqlx::query_scalar("SELECT id FROM topics ORDER BY id DESC LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .expect("topic id");
+
+    // Post a reply via HTTP; activity rollup must increment immediately.
+    let reply_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/topics/{topic_id}/reply"))
+                .header(header::COOKIE, alice_cookie.as_str())
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={csrf}&body_format=markdown&body_raw=Second+post+body"
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(reply_res.status(), StatusCode::SEE_OTHER);
+
+    let after_reply = ActivityRepo::load_panel_summary(&pool, &[board.id], 14)
+        .await
+        .expect("summary after reply");
+    assert_eq!(after_reply.total_topics, 1);
+    assert_eq!(after_reply.total_posts, 2);
+}

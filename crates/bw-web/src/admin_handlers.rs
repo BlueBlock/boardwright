@@ -198,13 +198,17 @@ pub struct AdminCreateUserForm {
     pub email: String,
     pub password: String,
     pub primary_group_id: i64,
+    pub is_bot: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct AdminUpdateUserForm {
     pub _csrf: Option<String>,
+    pub display_name: Option<String>,
     pub status: String,
     pub primary_group_id: i64,
+    pub is_bot_present: Option<String>,
+    pub is_bot: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1105,6 +1109,7 @@ pub async fn admin_users_get(
                 "status": u.status,
                 "primary_group_id": u.primary_group_id,
                 "primary_group_name": u.primary_group_name,
+                "is_bot": u.is_bot,
                 "post_count": u.post_count,
                 "created_label": fmt_time(u.created_at).1,
             })
@@ -1181,6 +1186,9 @@ pub async fn admin_create_user_post(
         },
     )
     .await?;
+    if form.is_bot.is_some() {
+        AdminRepo::set_user_is_bot(&state.pool, user.user_id(), true).await?;
+    }
     AuditRepo::record(
         &state.pool,
         Some(sess.user.user_id()),
@@ -1205,12 +1213,19 @@ pub async fn admin_update_user_post(
 ) -> Result<Response, WebError> {
     let sess = require_admin_post(&auth)?;
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let is_bot_opt = form
+        .is_bot_present
+        .as_deref()
+        .map(|_| form.is_bot.is_some())
+        .or_else(|| form.is_bot.as_deref().map(|_| true));
     AdminRepo::admin_update_user(
         &state.pool,
         UserId(user_id),
         &form.status,
         GroupId(form.primary_group_id),
         &[],
+        form.display_name.as_deref(),
+        is_bot_opt,
     )
     .await?;
     AuditRepo::record(
@@ -1221,7 +1236,12 @@ pub async fn admin_update_user_post(
         "user",
         Some(user_id),
         Some(IpNetwork::from(client_ip)),
-        serde_json::json!({ "status": form.status, "primary_group_id": form.primary_group_id }),
+        serde_json::json!({
+            "display_name": form.display_name,
+            "status": form.status,
+            "primary_group_id": form.primary_group_id,
+            "is_bot": is_bot_opt,
+        }),
     )
     .await?;
     Ok(Redirect::to(&state.urls.url_for("/admin/users")).into_response())

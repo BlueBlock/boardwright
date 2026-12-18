@@ -49,6 +49,7 @@ pub struct AdminUserRow {
     pub status: String,
     pub primary_group_id: i64,
     pub primary_group_name: String,
+    pub is_bot: bool,
     pub post_count: i32,
     pub created_at: DateTime<Utc>,
 }
@@ -392,7 +393,7 @@ impl AdminRepo {
         let rows = sqlx::query_as::<_, AdminUserRow>(
             "SELECT u.id, u.username, u.display_name, u.email, u.status,
                     u.primary_group_id, g.name AS primary_group_name,
-                    u.post_count, u.created_at
+                    u.is_bot, u.post_count, u.created_at
              FROM users u
              JOIN groups g ON g.id = u.primary_group_id
              WHERE ($1::text IS NULL OR LOWER(u.username) LIKE $1 OR LOWER(u.display_name) LIKE $1 OR LOWER(u.email) LIKE $1)
@@ -406,22 +407,62 @@ impl AdminRepo {
         Ok(rows)
     }
 
+    pub async fn set_user_is_bot(
+        pool: &PgPool,
+        user_id: UserId,
+        is_bot: bool,
+    ) -> Result<(), DbError> {
+        sqlx::query("UPDATE users SET is_bot = $2, updated_at = NOW() WHERE id = $1")
+            .bind(user_id.0)
+            .bind(is_bot)
+            .execute(pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn admin_update_user(
         pool: &PgPool,
         user_id: UserId,
         status: &str,
         primary_group_id: GroupId,
         secondary_group_ids: &[GroupId],
+        display_name: Option<&str>,
+        is_bot: Option<bool>,
     ) -> Result<(), DbError> {
         let mut tx = pool.begin().await?;
+        let trimmed_name = display_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(64).collect::<String>());
         sqlx::query(
-            "UPDATE users SET status = $2, primary_group_id = $3, updated_at = NOW() WHERE id = $1",
+            "UPDATE users
+             SET status = $2,
+                 primary_group_id = $3,
+                 display_name = COALESCE($4, display_name),
+                 is_bot = COALESCE($5, is_bot),
+                 updated_at = NOW()
+             WHERE id = $1",
         )
         .bind(user_id.0)
         .bind(status)
         .bind(primary_group_id.0)
+        .bind(trimmed_name.as_deref())
+        .bind(is_bot)
         .execute(&mut *tx)
         .await?;
+
+        if let Some(ref new_name) = trimmed_name {
+            sqlx::query("UPDATE topics SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(user_id.0)
+                .bind(new_name)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("UPDATE posts SET author_name_snapshot = $2 WHERE author_id = $1")
+                .bind(user_id.0)
+                .bind(new_name)
+                .execute(&mut *tx)
+                .await?;
+        }
 
         sqlx::query("DELETE FROM user_groups WHERE user_id = $1")
             .bind(user_id.0)

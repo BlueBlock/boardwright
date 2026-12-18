@@ -52,7 +52,7 @@
         <td><code>{{ b.scope }}</code></td>
         <td>{{ b.rule_type }}: {{ b.target_username or b.email_pattern or b.ip_cidr }}</td>
         <td>{{ b.reason }}</td>
-        <td>{{ b.expires_label | default("Never") }}</td>
+        <td>{{ b.expires_label | default("Never", true) }}</td>
         <td>
           <form method="post" action="{{ url_for('/mod/bans/' ~ b.ban_id ~ '/delete') }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">

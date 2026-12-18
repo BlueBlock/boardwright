@@ -382,6 +382,9 @@ pub async fn new_topic_post(
         )
         .await;
         maybe_enqueue_ap_post_fanout(&state, bid, PostId(first_post.id)).await;
+        if let Err(err) = bw_plugins::activity::ActivityRepo::rollup_daily(&state.pool, 1).await {
+            tracing::warn!(error = %err, "failed to refresh daily activity rollup after topic create");
+        }
         if state
             .config
             .search
@@ -632,6 +635,9 @@ pub async fn reply_post(
         )
         .await;
         maybe_enqueue_ap_post_fanout(&state, bid, PostId(post.id)).await;
+        if let Err(err) = bw_plugins::activity::ActivityRepo::rollup_daily(&state.pool, 1).await {
+            tracing::warn!(error = %err, "failed to refresh daily activity rollup after reply create");
+        }
         if state
             .config
             .search
