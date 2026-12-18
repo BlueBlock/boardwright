@@ -1404,7 +1404,8 @@ pub async fn attachment_upload_post(
     let has_upload_perm = ctx
         .allowed_boards
         .iter()
-        .any(|&bid| eval.can_board(Some(&sess.identity), "attachment.upload", bid));
+        .any(|&bid| eval.can_board(Some(&sess.identity), "attachment.upload", bid))
+        || eval.can_global(Some(&sess.identity), "pm.use");
     if !has_upload_perm {
         return Err(WebError::Forbidden(
             "Attachment uploads are not permitted.".to_string(),
@@ -1635,6 +1636,7 @@ async fn serve_attachment(
     let eval = ctx.evaluator();
     let viewer = auth.session.as_ref().map(|s| &s.identity);
 
+    let mut force_private_cache = !state.allow_guest_access.load(Ordering::Relaxed);
     let mut viewer_can_inline = is_safe_inline_mime(&att.mime_type);
     if let Some(bid) = att.board_id {
         if att.post_deleted_at.is_some() || att.post_is_approved != Some(true) {
@@ -1653,12 +1655,22 @@ async fn serve_attachment(
                 "Attachment download denied.".to_string(),
             ));
         }
+    } else if let Some(pm_mid) = att.pm_message_id {
+        // Strict PM attachment fence (`BP-058`): must be active participant AND `pm_mid > joined_at_pm_id`.
+        let Some(v) = viewer else {
+            return Err(WebError::NotFound("Attachment not found".to_string()));
+        };
+        if !MediaRepo::can_user_access_pm_attachment(&state.pool, pm_mid, v.id).await? {
+            return Err(WebError::NotFound("Attachment not found".to_string()));
+        }
+        force_private_cache = true;
     } else {
         // Draft unattached attachment: only visible to uploader
         let is_owner = viewer.is_some_and(|v| Some(v.id.0) == att.uploader_id);
         if !is_owner {
             return Err(WebError::NotFound("Attachment not found".to_string()));
         }
+        force_private_cache = true;
     }
 
     // Serve thumbnail/poster when `?thumb=1` is requested and `thumbnail_key` exists (`BP-052`).
@@ -1737,7 +1749,7 @@ async fn serve_attachment(
         );
     }
 
-    if !state.allow_guest_access.load(Ordering::Relaxed) {
+    if force_private_cache {
         headers.insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("private, no-store"),

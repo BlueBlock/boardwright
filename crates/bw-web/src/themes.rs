@@ -75,6 +75,13 @@ pub struct DevSwitcherMeta {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct NavLinkVm {
+    pub label: String,
+    pub url: String,
+    pub open_new_tab: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct LiveChromeMeta {
     pub enabled: bool,
     pub mode: String,
@@ -91,6 +98,12 @@ pub struct LiveChromeMeta {
     pub visual_composer_enabled: bool,
     pub mentions_enabled: bool,
     pub maintenance_mode: bool,
+    pub nav_header_links: Vec<NavLinkVm>,
+    pub nav_footer_links: Vec<NavLinkVm>,
+    pub nav_hide_recent: bool,
+    pub nav_hide_search: bool,
+    pub nav_hide_members: bool,
+    pub nav_hide_watched: bool,
 }
 
 impl Default for LiveChromeMeta {
@@ -111,6 +124,12 @@ impl Default for LiveChromeMeta {
             visual_composer_enabled: true,
             mentions_enabled: true,
             maintenance_mode: false,
+            nav_header_links: Vec::new(),
+            nav_footer_links: Vec::new(),
+            nav_hide_recent: false,
+            nav_hide_search: false,
+            nav_hide_members: false,
+            nav_hide_watched: false,
         }
     }
 }

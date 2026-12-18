@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   {% if csrf_token %}<meta name="csrf-token" content="{{ csrf_token }}">{% endif %}
   <title>{% block title %}{{ page_title }} — {{ site.name }}{% endblock %}</title>
+  {% if seo -%}
+  {% if seo.canonical_url -%}<link rel="canonical" href="{{ seo.canonical_url }}">{% endif -%}
+  {% if seo.description -%}<meta name="description" content="{{ seo.description }}">{% endif -%}
+  <meta property="og:title" content="{{ page_title }} — {{ site.name }}">
+  {% if seo.description -%}<meta property="og:description" content="{{ seo.description }}">{% endif -%}
+  <meta property="og:type" content="{{ seo.og_type | default('website', true) }}">
+  {% if seo.canonical_url -%}<meta property="og:url" content="{{ seo.canonical_url }}">{% endif -%}
+  <meta property="og:site_name" content="{{ site.name }}">
+  {% if seo.json_ld -%}<script type="application/ld+json" nonce="{{ csp_nonce }}">{{ seo.json_ld | safe }}</script>{% endif -%}
+  {% endif -%}
   {% for css_url in theme.stylesheets -%}
   <link rel="stylesheet" href="{{ css_url }}?v={{ asset_rev }}">
   {% endfor -%}
@@ -79,11 +89,14 @@
           {% set _unread = unread_badge | default(theme.live.unread_badge | default("0", true), true) %}
           <li><a href="{{ url_for('/unread') }}">Unread <span id="bw-nav-unread" class="bw-nav-badge" data-count="{{ _unread }}">{{ _unread }}</span></a></li>
           <li><a href="{{ url_for('/unread/replies') }}">Replies</a></li>
-          <li><a href="{{ url_for('/watched') }}">Watched</a></li>
+          {% if not theme.live.nav_hide_watched -%}<li><a href="{{ url_for('/watched') }}">Watched</a></li>{% endif -%}
           {% endif -%}
-          <li><a href="{{ url_for('/recent') }}">Recent</a></li>
-          <li><a href="{{ url_for('/search') }}">Search</a></li>
-          <li><a href="{{ url_for('/members') }}">Members</a></li>
+          {% if not theme.live.nav_hide_recent -%}<li><a href="{{ url_for('/recent') }}">Recent</a></li>{% endif -%}
+          {% if not theme.live.nav_hide_search -%}<li><a href="{{ url_for('/search') }}">Search</a></li>{% endif -%}
+          {% if not theme.live.nav_hide_members -%}<li><a href="{{ url_for('/members') }}">Members</a></li>{% endif -%}
+          {% for cl in theme.live.nav_header_links -%}
+          <li><a href="{{ cl.url }}"{% if cl.open_new_tab %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ cl.label }}</a></li>
+          {% endfor -%}
           {% if viewer_is_staff or viewer_is_admin -%}
           {% set _modq = theme.live.mod_queue_badge | default("0", true) %}
           <li><a href="{{ url_for('/mod') }}">Mod{% if theme.live.mod_badge_enabled %} <span id="bw-nav-mod" class="bw-nav-badge" data-count="{{ _modq }}">{{ _modq }}</span>{% endif %}</a></li>
@@ -116,8 +129,13 @@
   </main>
 
   <footer class="bw-site-footer">
-    <div class="bw-wrap" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
-      <span>Powered by Boardwright v{{ app_version }}</span>
+    <div class="bw-wrap" style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:center;">
+      <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+        <span>Powered by Boardwright v{{ app_version }}</span>
+        {% for fl in theme.live.nav_footer_links -%}
+        <a href="{{ fl.url }}"{% if fl.open_new_tab %} target="_blank" rel="noopener noreferrer"{% endif %}>{{ fl.label }}</a>
+        {% endfor -%}
+      </div>
       <time datetime="{{ now_utc_iso() }}" data-bw-local-clock>{{ now_utc() }}</time>
     </div>
   </footer>

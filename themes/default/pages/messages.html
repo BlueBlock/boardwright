@@ -12,6 +12,7 @@
   <div class="bw-toolbar">
     <div class="bw-toolbar-group">
       <a class="bw-btn{% if folder == 'inbox' %} bw-btn--primary{% endif %}" href="{{ url_for('/messages') }}">Inbox</a>
+      <a class="bw-btn{% if folder == 'starred' %} bw-btn--primary{% endif %}" href="{{ url_for('/messages?folder=starred') }}">Starred</a>
       <a class="bw-btn{% if folder == 'sent' %} bw-btn--primary{% endif %}" href="{{ url_for('/messages?folder=sent') }}">Sent</a>
       <a class="bw-btn{% if folder == 'archived' %} bw-btn--primary{% endif %}" href="{{ url_for('/messages?folder=archived') }}">Archived</a>
       {% for l in labels -%}
@@ -37,6 +38,9 @@
         {% for c in conversations -%}
         <tr class="{% if c.unread %}is-unread{% endif %}">
           <td>
+            {% if c.is_pinned %}<span class="bw-badge">Pinned</span> {% endif %}
+            {% if c.is_starred %}<span class="bw-badge" title="Starred">★</span> {% endif %}
+            {% if c.is_locked %}<span class="bw-badge">Locked</span> {% endif %}
             {% if c.unread %}{{ ui.badge("New", "new") }} {% endif %}
             <a class="bw-board-name" href="{{ c.url }}">{{ c.subject }}</a>
             {% if c.last_snippet %}<p class="bw-board-desc">{{ c.last_sender_name }}: {{ c.last_snippet }}</p>{% endif %}

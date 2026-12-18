@@ -18,6 +18,10 @@
     <button type="button" class="bw-btn bw-btn--sm" data-bw-fmt="spoiler" title="Spoiler">Spoiler</button>
   </div>
   <div class="bw-composer-media-group">
+    <div class="bw-emoji-picker-wrap" data-bw-emoji-wrap data-target-textarea="#{{ composer_textarea_id }}">
+      <button type="button" class="bw-btn bw-btn--sm" data-bw-emoji-toggle aria-expanded="false" aria-haspopup="dialog" title="Insert Emoji">Emoji 😀</button>
+      <div class="bw-emoji-popover" data-bw-emoji-popover role="dialog" aria-label="Emoji Picker" hidden></div>
+    </div>
     {% if toolbar_smileys and toolbar_smileys | length > 0 -%}
     <details class="bw-smiley-popover">
       <summary class="bw-btn bw-btn--sm" title="Insert Smiley">Smileys</summary>

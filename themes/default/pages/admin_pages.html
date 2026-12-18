@@ -1,0 +1,98 @@
+{% extends "layouts/base.html" %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/admin') }}">Admin</a>
+  <span aria-hidden="true">›</span>
+  <span>Pages &amp; Navigation</span>
+</nav>
+
+{% set admin_tab = "pages" %}
+{% include "partials/admin_nav.html" %}
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Create Custom Page</h1>
+  <p class="bw-text-muted" style="font-size: 0.85rem;">Create Markdown pages such as Rules, FAQ, About, or Privacy at <code>/pages/{slug}</code> and optionally pin them to the header or footer navigation.</p>
+  <form method="post" action="{{ url_for('/admin/pages/create') }}" style="display: grid; gap: 10px; max-width: 720px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div style="display: grid; grid-template-columns: 1fr 1fr 140px; gap: 8px;">
+      <label>Slug<br><input type="text" name="slug" placeholder="rules" required pattern="[a-z0-9-]+" style="width: 100%; padding: 6px;"></label>
+      <label>Title<br><input type="text" name="title" placeholder="Forum Rules" required style="width: 100%; padding: 6px;"></label>
+      <label>Order<br><input type="number" name="sort_order" value="0" style="width: 100%; padding: 6px;"></label>
+    </div>
+    <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+      <label>Visibility:
+        <select name="visibility">
+          <option value="public">Public (guests &amp; members)</option>
+          <option value="members_only">Members Only</option>
+          <option value="staff_only">Staff Only</option>
+        </select>
+      </label>
+      <label><input type="checkbox" name="pin_header" value="1"> Pin to Header Nav</label>
+      <label><input type="checkbox" name="pin_footer" value="1" checked> Pin to Footer</label>
+    </div>
+    <label>Markdown Body<br><textarea name="body_raw" rows="6" required style="width: 100%; padding: 8px;" placeholder="# Community Guidelines"></textarea></label>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Page</button></div>
+  </form>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Existing Custom Pages ({{ pages | length }})</h2>
+  {% if pages | length == 0 -%}
+  <p class="bw-text-muted">No custom pages created yet.</p>
+  {% else -%}
+  {% for p in pages -%}
+  <details style="border: 1px solid var(--bw-border-subtle); border-radius: var(--bw-radius-sm); padding: 10px; margin-bottom: 8px;">
+    <summary style="cursor: pointer; display: flex; justify-content: space-between; align-items: center;">
+      <span><strong>{{ p.title }}</strong> (<code>/pages/{{ p.slug }}</code>) &middot; <span class="bw-badge">{{ p.visibility }}</span>{% if p.pin_header %} <span class="bw-badge">Header</span>{% endif %}{% if p.pin_footer %} <span class="bw-badge">Footer</span>{% endif %}</span>
+      <a class="bw-btn bw-btn--sm" href="{{ p.url }}" target="_blank">View</a>
+    </summary>
+    <form method="post" action="{{ url_for('/admin/pages/' ~ p.id ~ '/update') }}" style="display: grid; gap: 8px; margin-top: 10px;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div style="display: grid; grid-template-columns: 1fr 1fr 120px; gap: 8px;">
+        <input type="text" name="slug" value="{{ p.slug }}" required style="padding: 6px;">
+        <input type="text" name="title" value="{{ p.title }}" required style="padding: 6px;">
+        <input type="number" name="sort_order" value="{{ p.sort_order }}" style="padding: 6px;">
+      </div>
+      <div style="display: flex; gap: 14px; flex-wrap: wrap; align-items: center;">
+        <select name="visibility">
+          <option value="public"{% if p.visibility == 'public' %} selected{% endif %}>Public</option>
+          <option value="members_only"{% if p.visibility == 'members_only' %} selected{% endif %}>Members Only</option>
+          <option value="staff_only"{% if p.visibility == 'staff_only' %} selected{% endif %}>Staff Only</option>
+        </select>
+        <label><input type="checkbox" name="pin_header" value="1"{% if p.pin_header %} checked{% endif %}> Header</label>
+        <label><input type="checkbox" name="pin_footer" value="1"{% if p.pin_footer %} checked{% endif %}> Footer</label>
+      </div>
+      <textarea name="body_raw" rows="5" required style="width: 100%; padding: 6px;">{{ p.body_raw }}</textarea>
+      <div style="display: flex; gap: 8px;">
+        <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Page</button>
+      </div>
+    </form>
+    <form method="post" action="{{ url_for('/admin/pages/' ~ p.id ~ '/delete') }}" style="margin-top: 6px;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete Page</button>
+    </form>
+  </details>
+  {% endfor -%}
+  {% endif -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Navigation Menu Editor</h2>
+  <p class="bw-text-muted" style="font-size: 0.85rem;">Add custom links (one per line: <code>Label|URL|header or footer|same or newtab</code>) or hide built-in nav tabs.</p>
+  <form method="post" action="{{ url_for('/admin/nav/update') }}" style="display: grid; gap: 10px; max-width: 720px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>Custom Links<br>
+      <textarea name="nav_links_text" rows="5" style="width: 100%; padding: 8px;" placeholder="Wiki|https://wiki.example.com|header|newtab&#10;Privacy|/pages/privacy|footer|same">{{ nav_links_text }}</textarea>
+    </label>
+    <div style="display: flex; gap: 14px; flex-wrap: wrap;">
+      <strong>Hide Built-in Links:</strong>
+      <label><input type="checkbox" name="hide_recent" value="1"{% if hide_recent %} checked{% endif %}> Recent</label>
+      <label><input type="checkbox" name="hide_search" value="1"{% if hide_search %} checked{% endif %}> Search</label>
+      <label><input type="checkbox" name="hide_members" value="1"{% if hide_members %} checked{% endif %}> Members</label>
+      <label><input type="checkbox" name="hide_watched" value="1"{% if hide_watched %} checked{% endif %}> Watched</label>
+    </div>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Navigation</button></div>
+  </form>
+</section>
+{% endblock %}

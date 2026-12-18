@@ -11,6 +11,7 @@ use crate::error::DbError;
 pub enum PmFolder {
     Inbox,
     Sent,
+    Starred,
     Archived,
     Label(i64),
 }
@@ -25,6 +26,9 @@ pub struct PmConversationSummary {
     pub last_read_pm_id: i64,
     pub joined_at_pm_id: i64,
     pub is_archived: bool,
+    pub is_starred: bool,
+    pub is_pinned: bool,
+    pub is_locked: bool,
     pub unread: bool,
     pub last_sender_name: Option<String>,
     pub last_snippet: Option<String>,
@@ -42,6 +46,9 @@ pub struct PmConversationHeader {
     pub joined_at_pm_id: i64,
     pub last_read_pm_id: i64,
     pub is_archived: bool,
+    pub is_starred: bool,
+    pub is_pinned: bool,
+    pub is_locked: bool,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -224,6 +231,17 @@ impl PmRepo {
             return Err(DbError::NotFound("Conversation not found".to_string()));
         }
 
+        let is_locked: bool =
+            sqlx::query_scalar("SELECT is_locked FROM pm_conversations WHERE id = $1")
+                .bind(input.conversation_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if is_locked {
+            return Err(DbError::InvalidInput(
+                "This conversation is locked and cannot receive new replies.".to_string(),
+            ));
+        }
+
         let other_ids: Vec<i64> = sqlx::query_scalar(
             "SELECT user_id FROM pm_participants
              WHERE conversation_id = $1 AND user_id <> $2 AND is_deleted = FALSE",
@@ -374,7 +392,8 @@ impl PmRepo {
     ) -> Result<Option<PmConversationHeader>, DbError> {
         let rec = sqlx::query_as::<_, PmConversationHeader>(
             "SELECT c.id, c.subject, c.created_by, c.message_count, c.last_message_id, c.last_message_at,
-                    p.joined_at_pm_id, p.last_read_pm_id, p.is_archived
+                    p.joined_at_pm_id, p.last_read_pm_id, p.is_archived,
+                    p.is_starred, p.is_pinned, c.is_locked
              FROM pm_conversations c
              JOIN pm_participants p ON p.conversation_id = c.id AND p.user_id = $2
              WHERE c.id = $1 AND p.is_deleted = FALSE",
@@ -486,16 +505,18 @@ impl PmRepo {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<PmConversationSummary>, DbError> {
-        let (is_archived_filter, require_sent, label_id_opt) = match folder {
-            PmFolder::Inbox => (Some(false), false, None),
-            PmFolder::Sent => (None, true, None),
-            PmFolder::Archived => (Some(true), false, None),
-            PmFolder::Label(lid) => (None, false, Some(lid)),
+        let (is_archived_filter, require_sent, require_starred, label_id_opt) = match folder {
+            PmFolder::Inbox => (Some(false), false, false, None),
+            PmFolder::Sent => (None, true, false, None),
+            PmFolder::Starred => (None, false, true, None),
+            PmFolder::Archived => (Some(true), false, false, None),
+            PmFolder::Label(lid) => (None, false, false, Some(lid)),
         };
 
         let rows = sqlx::query_as::<_, PmConversationSummary>(
             "SELECT c.id, c.subject, c.message_count, c.last_message_id, c.last_message_at,
                     p.last_read_pm_id, p.joined_at_pm_id, p.is_archived,
+                    p.is_starred, p.is_pinned, c.is_locked,
                     (c.last_message_id IS NOT NULL AND c.last_message_id > GREATEST(p.last_read_pm_id, p.joined_at_pm_id)) AS unread,
                     CASE WHEN lm.id IS NOT NULL AND lm.id > p.joined_at_pm_id THEN lm.sender_name_snapshot ELSE NULL END AS last_sender_name,
                     CASE WHEN lm.id IS NOT NULL AND lm.id > p.joined_at_pm_id THEN LEFT(lm.body_raw, 140) ELSE NULL END AS last_snippet,
@@ -519,16 +540,18 @@ impl PmRepo {
                    SELECT 1 FROM pm_messages m
                    WHERE m.conversation_id = c.id AND m.sender_id = $1 AND m.id > p.joined_at_pm_id
                ))
-               AND ($4::bigint IS NULL OR EXISTS (
+               AND (NOT $4 OR p.is_starred = TRUE)
+               AND ($5::bigint IS NULL OR EXISTS (
                    SELECT 1 FROM pm_conversation_labels l
-                   WHERE l.conversation_id = c.id AND l.user_id = $1 AND l.label_id = $4
+                   WHERE l.conversation_id = c.id AND l.user_id = $1 AND l.label_id = $5
                ))
-             ORDER BY c.last_message_at DESC, c.id DESC
-             LIMIT $5 OFFSET $6",
+             ORDER BY p.is_pinned DESC, c.last_message_at DESC, c.id DESC
+             LIMIT $6 OFFSET $7",
         )
         .bind(user_id.0)
         .bind(is_archived_filter)
         .bind(require_sent)
+        .bind(require_starred)
         .bind(label_id_opt)
         .bind(limit.clamp(1, 100))
         .bind(offset.max(0))
@@ -568,6 +591,53 @@ impl PmRepo {
         .bind(archived)
         .execute(pool)
         .await?;
+        Ok(())
+    }
+
+    pub async fn set_starred(
+        pool: &PgPool,
+        conversation_id: i64,
+        user_id: UserId,
+        starred: bool,
+    ) -> Result<(), DbError> {
+        sqlx::query(
+            "UPDATE pm_participants SET is_starred = $3 WHERE conversation_id = $1 AND user_id = $2 AND is_deleted = FALSE",
+        )
+        .bind(conversation_id)
+        .bind(user_id.0)
+        .bind(starred)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_pinned(
+        pool: &PgPool,
+        conversation_id: i64,
+        user_id: UserId,
+        pinned: bool,
+    ) -> Result<(), DbError> {
+        sqlx::query(
+            "UPDATE pm_participants SET is_pinned = $3 WHERE conversation_id = $1 AND user_id = $2 AND is_deleted = FALSE",
+        )
+        .bind(conversation_id)
+        .bind(user_id.0)
+        .bind(pinned)
+        .execute(pool)
+        .await?;
+        Ok(())
+    }
+
+    pub async fn set_locked(
+        pool: &PgPool,
+        conversation_id: i64,
+        locked: bool,
+    ) -> Result<(), DbError> {
+        sqlx::query("UPDATE pm_conversations SET is_locked = $2 WHERE id = $1")
+            .bind(conversation_id)
+            .bind(locked)
+            .execute(pool)
+            .await?;
         Ok(())
     }
 

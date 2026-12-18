@@ -13,8 +13,9 @@
 <section class="bw-panel" style="padding: 16px;">
   <h1 style="margin-top: 0;">Start Private Conversation</h1>
   {% if error %}{{ ui.flash_alert("danger", error) }}{% endif %}
-  <form method="post" action="{{ url_for('/messages/new') }}" style="display: grid; gap: 12px;">
+  <form method="post" action="{{ url_for('/messages/new') }}" class="bw-composer-form" data-bw-composer-form data-upload-url="{{ url_for('/composer/attachments') }}" data-delete-attach-base="{{ url_for('/composer/attachments') }}" style="display: grid; gap: 12px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="attachment_ids" value="" data-bw-attachment-ids>
     <label>
       <span>Recipients (comma-separated usernames)</span><br>
       <input type="text" name="recipients" required value="{{ to }}" style="width: 100%; padding: 8px;">

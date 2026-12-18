@@ -190,6 +190,42 @@ pub fn build_router(state: AppState) -> Router {
             "/media/embeds/{url_hash}",
             get(crate::v156_handlers::embed_thumbnail_get),
         )
+        .route(
+            "/robots.txt",
+            get(crate::v159_pages_seo_handlers::robots_txt_get),
+        )
+        .route(
+            "/sitemap.xml",
+            get(crate::v159_pages_seo_handlers::sitemap_xml_get),
+        )
+        .route(
+            "/sitemap/topics/{page}",
+            get(crate::v159_pages_seo_handlers::sitemap_topics_page_get),
+        )
+        .route(
+            "/pages/{slug}",
+            get(crate::v159_pages_seo_handlers::custom_page_get),
+        )
+        .route(
+            "/admin/pages",
+            get(crate::v159_pages_seo_handlers::admin_pages_get),
+        )
+        .route(
+            "/admin/pages/create",
+            post(crate::v159_pages_seo_handlers::admin_page_create_post),
+        )
+        .route(
+            "/admin/pages/{page_id}/update",
+            post(crate::v159_pages_seo_handlers::admin_page_update_post),
+        )
+        .route(
+            "/admin/pages/{page_id}/delete",
+            post(crate::v159_pages_seo_handlers::admin_page_delete_post),
+        )
+        .route(
+            "/admin/nav/update",
+            post(crate::v159_pages_seo_handlers::admin_nav_update_post),
+        )
         .route("/unread", get(unread_get))
         .route("/unread/replies", get(unread_replies_get))
         .route("/mark-read", post(mark_read_post))
@@ -292,6 +328,18 @@ pub fn build_router(state: AppState) -> Router {
             post(message_add_participant_post),
         )
         .route("/messages/{id}/archive", post(message_archive_post))
+        .route(
+            "/messages/{id}/star",
+            post(crate::pm_handlers::message_star_post),
+        )
+        .route(
+            "/messages/{id}/pin",
+            post(crate::pm_handlers::message_pin_post),
+        )
+        .route(
+            "/messages/{id}/lock",
+            post(crate::pm_handlers::message_lock_post),
+        )
         .route("/messages/{id}/leave", post(message_leave_post))
         .route("/messages/{id}/labels", post(message_labels_post))
         .route("/messages/{id}/report", post(message_report_post))

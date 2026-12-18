@@ -10,4 +10,4 @@ default_color_scheme = "midnight"
 
 [assets]
 stylesheets = ["assets/theme.css"]
-scripts = ["assets/visual-editor.js", "assets/app.js"]
+scripts = ["assets/emoji-data.js", "assets/visual-editor.js", "assets/app.js"]

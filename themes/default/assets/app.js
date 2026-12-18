@@ -2238,6 +2238,189 @@
     });
   }
 
+  function initEmojiPickers() {
+    const data = window.BW_EMOJI_DATA;
+    const tones = window.BW_EMOJI_SKIN_TONES || [{ id: "", label: "Default", swatch: "👋" }];
+    if (!Array.isArray(data) || !data.length) return;
+    const RECENT_KEY = "bw_recent_emojis_v1";
+    const TONE_KEY = "bw_emoji_skin_tone_v1";
+
+    function loadRecent() {
+      try {
+        const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+        return Array.isArray(raw) ? raw.filter((s) => typeof s === "string").slice(0, 24) : [];
+      } catch (_) { return []; }
+    }
+    function saveRecent(ch) {
+      try {
+        const list = [ch, ...loadRecent().filter((x) => x !== ch)].slice(0, 24);
+        localStorage.setItem(RECENT_KEY, JSON.stringify(list));
+      } catch (_) {}
+    }
+    function loadTone() {
+      try { return localStorage.getItem(TONE_KEY) || ""; } catch (_) { return ""; }
+    }
+    function saveTone(t) {
+      try { localStorage.setItem(TONE_KEY, t); } catch (_) {}
+    }
+    function applyTone(item, tone) {
+      if (!tone || !item[2]) return item[0];
+      return item[0].replace(/\uFE0F$/, "") + tone;
+    }
+
+    document.querySelectorAll("[data-bw-emoji-wrap]").forEach((wrap) => {
+      if (wrap.dataset.bwEmojiBound === "1") return;
+      wrap.dataset.bwEmojiBound = "1";
+      const btn = wrap.querySelector("[data-bw-emoji-toggle]");
+      const pop = wrap.querySelector("[data-bw-emoji-popover]");
+      if (!btn || !pop) return;
+
+      let activeCat = "Smileys";
+      let query = "";
+      let tone = loadTone();
+
+      function insertEmoji(ch) {
+        saveRecent(ch);
+        const form = wrap.closest("[data-bw-composer-form]") || wrap.closest("form");
+        const targetSel = wrap.getAttribute("data-target-textarea");
+        const textarea = (form && targetSel && form.querySelector(targetSel))
+          || (targetSel && document.querySelector(targetSel))
+          || (form && form.querySelector("textarea[name='body_raw']"));
+        if (form && form._bwComposer && form._bwComposer.isVisual()) {
+          form._bwComposer.insertText(ch);
+        } else if (textarea) {
+          insertTextAtCursor(textarea, ch);
+        }
+        pop.hidden = true;
+        btn.setAttribute("aria-expanded", "false");
+      }
+
+      function render() {
+        pop.textContent = "";
+        const top = document.createElement("div");
+        top.className = "bw-emoji-top";
+        const search = document.createElement("input");
+        search.type = "search";
+        search.className = "bw-emoji-search";
+        search.placeholder = "Search emoji...";
+        search.value = query;
+        search.setAttribute("aria-label", "Search emoji");
+        search.addEventListener("input", () => {
+          query = search.value.trim().toLowerCase();
+          renderGrid();
+        });
+        top.appendChild(search);
+
+        const toneBar = document.createElement("div");
+        toneBar.className = "bw-emoji-tones";
+        tones.forEach((t) => {
+          const tb = document.createElement("button");
+          tb.type = "button";
+          tb.className = "bw-emoji-tone-btn" + (tone === t.id ? " is-active" : "");
+          tb.title = `Skin tone: ${t.label}`;
+          tb.textContent = t.swatch;
+          tb.addEventListener("click", () => {
+            tone = t.id;
+            saveTone(tone);
+            render();
+          });
+          toneBar.appendChild(tb);
+        });
+        top.appendChild(toneBar);
+        pop.appendChild(top);
+
+        const tabs = document.createElement("div");
+        tabs.className = "bw-emoji-tabs";
+        const recentList = loadRecent();
+        const catNames = (recentList.length ? ["Recent"] : []).concat(data.map((d) => d.cat));
+        if (!catNames.includes(activeCat)) activeCat = catNames[0];
+        catNames.forEach((cname) => {
+          const tab = document.createElement("button");
+          tab.type = "button";
+          tab.className = "bw-btn bw-btn--sm" + (activeCat === cname ? " bw-btn--primary" : "");
+          tab.textContent = cname;
+          tab.addEventListener("click", () => {
+            activeCat = cname;
+            query = "";
+            search.value = "";
+            render();
+          });
+          tabs.appendChild(tab);
+        });
+        pop.appendChild(tabs);
+
+        const grid = document.createElement("div");
+        grid.className = "bw-emoji-grid";
+        pop.appendChild(grid);
+
+        function renderGrid() {
+          grid.textContent = "";
+          let items = [];
+          if (query) {
+            data.forEach((group) => {
+              group.items.forEach((it) => {
+                if (it[1].includes(query) || it[0].includes(query)) {
+                  items.push({ ch: applyTone(it, tone), title: it[1] });
+                }
+              });
+            });
+          } else if (activeCat === "Recent") {
+            items = loadRecent().map((ch) => ({ ch, title: "Recently used" }));
+          } else {
+            const grp = data.find((g) => g.cat === activeCat);
+            if (grp) {
+              items = grp.items.map((it) => ({ ch: applyTone(it, tone), title: it[1] }));
+            }
+          }
+          if (!items.length) {
+            const empty = document.createElement("div");
+            empty.className = "bw-text-muted";
+            empty.style.padding = "8px";
+            empty.textContent = "No matching emoji.";
+            grid.appendChild(empty);
+            return;
+          }
+          items.forEach(({ ch, title }) => {
+            const eb = document.createElement("button");
+            eb.type = "button";
+            eb.className = "bw-emoji-item";
+            eb.textContent = ch;
+            eb.title = title;
+            eb.setAttribute("data-bw-emoji-char", ch);
+            eb.addEventListener("click", () => insertEmoji(ch));
+            grid.appendChild(eb);
+          });
+        }
+        renderGrid();
+        search.focus();
+      }
+
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const opening = pop.hidden;
+        document.querySelectorAll("[data-bw-emoji-popover]").forEach((p) => { p.hidden = true; });
+        pop.hidden = !opening;
+        btn.setAttribute("aria-expanded", opening ? "true" : "false");
+        if (opening) render();
+      });
+
+      document.addEventListener("click", (ev) => {
+        if (!pop.hidden && !wrap.contains(ev.target)) {
+          pop.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
+        }
+      });
+
+      wrap.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && !pop.hidden) {
+          pop.hidden = true;
+          btn.setAttribute("aria-expanded", "false");
+          btn.focus();
+        }
+      });
+    });
+  }
+
   function initTopicRatingBar() {
     document.querySelectorAll("[data-bw-rating-bar]").forEach((bar) => {
       const form = bar.querySelector("form");
@@ -2919,6 +3102,7 @@
     initMultiQuoteAndComposer();
     initLightbox();
     initEmbedClickToLoad();
+    initEmojiPickers();
     initTopicRatingBar();
     initGifPicker();
     initHighlightAndMultiQuote();

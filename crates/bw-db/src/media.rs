@@ -31,6 +31,7 @@ pub struct AttachmentRecord {
 pub struct AttachmentWithBoardRecord {
     pub id: i64,
     pub post_id: Option<i64>,
+    pub pm_message_id: Option<i64>,
     pub board_id: Option<i64>,
     pub post_is_approved: Option<bool>,
     pub post_deleted_at: Option<DateTime<Utc>>,
@@ -160,6 +161,121 @@ impl MediaRepo {
         .execute(pool)
         .await?;
         Ok(res.rows_affected())
+    }
+
+    /// Binds owned unattached draft attachments to a PM message (`BP-058`).
+    pub async fn attach_drafts_to_pm_message(
+        pool: &PgPool,
+        pm_message_id: i64,
+        uploader_id: UserId,
+        attachment_ids: &[AttachmentId],
+    ) -> Result<u64, DbError> {
+        if attachment_ids.is_empty() {
+            return Ok(0);
+        }
+        let ids: Vec<i64> = attachment_ids.iter().map(|a| a.0).collect();
+        let res = sqlx::query(
+            "UPDATE attachments
+             SET pm_message_id = $1
+             WHERE id = ANY($2)
+               AND post_id IS NULL
+               AND pm_message_id IS NULL
+               AND uploader_id = $3
+               AND is_avatar = FALSE",
+        )
+        .bind(pm_message_id)
+        .bind(&ids)
+        .bind(uploader_id.0)
+        .execute(pool)
+        .await?;
+        Ok(res.rows_affected())
+    }
+
+    pub async fn list_attachments_for_pm_messages(
+        pool: &PgPool,
+        pm_message_ids: &[i64],
+    ) -> Result<HashMap<i64, Vec<AttachmentRecord>>, DbError> {
+        if pm_message_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = sqlx::query_as::<_, (i64, i64, Option<i64>, Option<i64>, String, String, i64, Vec<u8>, String, Option<i32>, Option<i32>, Option<String>, i32, bool, bool, DateTime<Utc>)>(
+            "SELECT pm_message_id, id, post_id, uploader_id, filename, mime_type, size_bytes, sha256,
+                    storage_key, width, height, thumbnail_key, download_count,
+                    is_inline, is_avatar, created_at
+             FROM attachments
+             WHERE pm_message_id = ANY($1)
+             ORDER BY id ASC",
+        )
+        .bind(pm_message_ids)
+        .fetch_all(pool)
+        .await?;
+
+        let mut map: HashMap<i64, Vec<AttachmentRecord>> = HashMap::new();
+        for (
+            pm_mid,
+            id,
+            post_id,
+            uploader_id,
+            filename,
+            mime_type,
+            size_bytes,
+            sha256,
+            storage_key,
+            width,
+            height,
+            thumbnail_key,
+            download_count,
+            is_inline,
+            is_avatar,
+            created_at,
+        ) in rows
+        {
+            map.entry(pm_mid).or_default().push(AttachmentRecord {
+                id,
+                post_id,
+                uploader_id,
+                filename,
+                mime_type,
+                size_bytes,
+                sha256,
+                storage_key,
+                width,
+                height,
+                thumbnail_key,
+                download_count,
+                is_inline,
+                is_avatar,
+                created_at,
+            });
+        }
+        Ok(map)
+    }
+
+    /// Strict PM attachment authorization fence (`BP-058`):
+    /// returns `true` ONLY if `user_id` is an active (not left) participant in the PM's conversation
+    /// AND `pm_message_id > joined_at_pm_id`.
+    pub async fn can_user_access_pm_attachment(
+        pool: &PgPool,
+        pm_message_id: i64,
+        user_id: UserId,
+    ) -> Result<bool, DbError> {
+        let allowed: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM pm_messages m
+                JOIN pm_participants p
+                  ON p.conversation_id = m.conversation_id
+                 AND p.user_id = $2
+                WHERE m.id = $1
+                  AND p.is_deleted = FALSE
+                  AND m.id > p.joined_at_pm_id
+             )",
+        )
+        .bind(pm_message_id)
+        .bind(user_id.0)
+        .fetch_one(pool)
+        .await?;
+        Ok(allowed)
     }
 
     pub async fn list_attachments_for_posts(
@@ -300,7 +416,7 @@ impl MediaRepo {
         attachment_id: AttachmentId,
     ) -> Result<Option<AttachmentWithBoardRecord>, DbError> {
         let rec = sqlx::query_as::<_, AttachmentWithBoardRecord>(
-            "SELECT a.id, a.post_id, p.board_id, p.is_approved AS post_is_approved,
+            "SELECT a.id, a.post_id, a.pm_message_id, p.board_id, p.is_approved AS post_is_approved,
                     p.deleted_at AS post_deleted_at, a.uploader_id, a.filename,
                     a.mime_type, a.size_bytes, a.storage_key, a.thumbnail_key,
                     a.download_count, a.is_inline, a.is_avatar

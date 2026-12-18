@@ -50,6 +50,9 @@ pub struct ViewerContext {
     pub unread_pms_badge: String,
     pub unread_notifs_badge: String,
     pub mod_queue_badge: String,
+    pub nav_header_links: Vec<crate::themes::NavLinkVm>,
+    pub nav_footer_links: Vec<crate::themes::NavLinkVm>,
+    pub nav_hidden_items: Vec<String>,
 }
 
 impl ViewerContext {
@@ -115,6 +118,60 @@ pub async fn load_viewer_context(
         )
     };
 
+    let is_auth = auth.session.is_some();
+    let is_staff = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| s.identity.is_staff || s.identity.is_admin);
+    let mut nav_header_links = Vec::new();
+    let mut nav_footer_links = Vec::new();
+    if settings.feature_custom_pages
+        && let Ok(pinned) = bw_db::v159_pages::CustomPagesRepo::list_pinned_for_viewer(
+            &state.pool,
+            is_auth,
+            is_staff,
+        )
+        .await
+    {
+        for p in pinned {
+            let url = state.urls.url_for(&format!("/pages/{}", p.slug));
+            if p.pin_header {
+                nav_header_links.push(crate::themes::NavLinkVm {
+                    label: p.title.clone(),
+                    url: url.clone(),
+                    open_new_tab: false,
+                });
+            }
+            if p.pin_footer {
+                nav_footer_links.push(crate::themes::NavLinkVm {
+                    label: p.title,
+                    url,
+                    open_new_tab: false,
+                });
+            }
+        }
+    }
+    let nav_cfg = bw_db::v159_pages::CustomPagesRepo::load_nav_config(&state.pool)
+        .await
+        .unwrap_or_default();
+    for link in nav_cfg.custom_links {
+        let resolved_url = if link.url.starts_with('/') {
+            state.urls.url_for(&link.url)
+        } else {
+            link.url
+        };
+        let vm = crate::themes::NavLinkVm {
+            label: link.label,
+            url: resolved_url,
+            open_new_tab: link.open_new_tab,
+        };
+        if link.placement == "footer" {
+            nav_footer_links.push(vm);
+        } else {
+            nav_header_links.push(vm);
+        }
+    }
+
     Ok(ViewerContext {
         settings,
         snapshot,
@@ -123,6 +180,9 @@ pub async fn load_viewer_context(
         unread_pms_badge,
         unread_notifs_badge,
         mod_queue_badge,
+        nav_header_links,
+        nav_footer_links,
+        nav_hidden_items: nav_cfg.hidden_items,
     })
 }
 
@@ -330,6 +390,12 @@ pub fn build_live_chrome_meta(
         visual_composer_enabled: ctx.settings.feature_visual_composer,
         mentions_enabled: ctx.settings.feature_mentions,
         maintenance_mode: ctx.settings.maintenance_mode,
+        nav_header_links: ctx.nav_header_links.clone(),
+        nav_footer_links: ctx.nav_footer_links.clone(),
+        nav_hide_recent: ctx.nav_hidden_items.iter().any(|x| x == "recent"),
+        nav_hide_search: ctx.nav_hidden_items.iter().any(|x| x == "search"),
+        nav_hide_members: ctx.nav_hidden_items.iter().any(|x| x == "members"),
+        nav_hide_watched: ctx.nav_hidden_items.iter().any(|x| x == "watched"),
     }
 }
 
@@ -1166,6 +1232,26 @@ pub async fn board_view_get(
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
 
+    let board_seo = if state.allow_guest_access.load(Ordering::Relaxed)
+        && eval.can_board(None, "board.view", board_id)
+    {
+        let canon = format!(
+            "{}{}",
+            state.urls.public_url.trim_end_matches('/'),
+            state
+                .urls
+                .url_for(&resource_path("boards", board.id, &board.slug))
+        );
+        Some(serde_json::json!({
+            "canonical_url": canon,
+            "description": board.description.chars().take(180).collect::<String>(),
+            "og_type": "website",
+            "json_ld": serde_json::Value::Null,
+        }))
+    } else {
+        None
+    };
+
     let html = state.themes.load().render(
         &tid,
         "pages/board_view.html",
@@ -1210,6 +1296,7 @@ pub async fn board_view_get(
             "viewers": board_viewers_vm,
             "pagination": pagination,
             "can_create_topic": can_create_topic,
+            "seo": board_seo,
         }),
     )?;
 
@@ -2068,6 +2155,49 @@ pub async fn topic_view_get(
         bw_core::types::BodyFormat::SmfBbcode => "smf_bbcode",
     };
 
+    let topic_seo = if state.allow_guest_access.load(Ordering::Relaxed)
+        && eval.can_board(None, "board.view", board_id)
+        && topic.is_approved
+        && topic.deleted_at.is_none()
+    {
+        let canon = format!(
+            "{}{}",
+            state.urls.public_url.trim_end_matches('/'),
+            state
+                .urls
+                .url_for(&resource_path("topics", topic.id, &topic.slug))
+        );
+        let first_snippet = topic.title.chars().take(180).collect::<String>();
+        let ld = serde_json::json!({
+            "@context": "https://schema.org",
+            "@type": "DiscussionForumPosting",
+            "headline": topic.title,
+            "url": canon,
+            "datePublished": topic.created_at.to_rfc3339(),
+            "author": {
+                "@type": "Person",
+                "name": topic.author_name_snapshot,
+            },
+            "interactionStatistic": {
+                "@type": "InteractionCounter",
+                "interactionType": "https://schema.org/CommentAction",
+                "userInteractionCount": topic.reply_count,
+            },
+            "text": first_snippet,
+        });
+        let ld_str = serde_json::to_string(&ld)
+            .unwrap_or_default()
+            .replace("</", "<\\/");
+        Some(serde_json::json!({
+            "canonical_url": canon,
+            "description": first_snippet,
+            "og_type": "article",
+            "json_ld": ld_str,
+        }))
+    } else {
+        None
+    };
+
     let html = state.themes.load().render(
         &tid,
         "pages/topic_view.html",
@@ -2129,6 +2259,7 @@ pub async fn topic_view_get(
             "reply_ban": reply_ban_vm,
             "allow_format_choice": ctx.settings.allow_format_choice,
             "default_post_format": default_post_format_str,
+            "seo": topic_seo,
         }),
     )?;
 

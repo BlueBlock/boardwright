@@ -367,3 +367,13 @@ html[data-theme-id="retro-bbs"] .bw-popover-item.is-unread a {
   border: 1px solid var(--bw-border);
   border-radius: 0;
 }
+
+/* Emoji Picker Retro BBS parity (BP-057) */
+.bw-emoji-popover {
+  border-radius: 0;
+  border: 1px solid var(--bw-border);
+  background: var(--bw-bg-panel);
+}
+.bw-emoji-item, .bw-emoji-tone-btn {
+  border-radius: 0;
+}

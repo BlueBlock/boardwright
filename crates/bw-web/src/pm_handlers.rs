@@ -7,7 +7,8 @@ use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use bw_bbcode::{RenderContext, render_bbcode, render_markdown};
 use bw_core::rbac::PermissionEffect;
-use bw_core::types::BodyFormat;
+use bw_core::types::{AttachmentId, BodyFormat};
+use bw_db::media::MediaRepo;
 use bw_db::pm::{CreatePmInput, PmFolder, PmRepo, ReplyPmInput};
 use bw_db::users::UserRepo;
 use serde::Deserialize;
@@ -43,6 +44,7 @@ pub struct NewPmForm {
     pub subject: String,
     pub body_raw: String,
     pub body_format: Option<String>,
+    pub attachment_ids: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,6 +52,13 @@ pub struct ReplyPmForm {
     pub _csrf: Option<String>,
     pub body_raw: String,
     pub body_format: Option<String>,
+    pub attachment_ids: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ToggleFlagForm {
+    pub _csrf: Option<String>,
+    pub value: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -115,6 +124,7 @@ pub async fn messages_list_get(
     } else {
         match q.folder.as_deref() {
             Some("sent") => (PmFolder::Sent, "sent".to_string()),
+            Some("starred") => (PmFolder::Starred, "starred".to_string()),
             Some("archived") => (PmFolder::Archived, "archived".to_string()),
             _ => (PmFolder::Inbox, "inbox".to_string()),
         }
@@ -138,6 +148,9 @@ pub async fn messages_list_get(
                 "message_count": c.message_count,
                 "unread": c.unread,
                 "is_archived": c.is_archived,
+                "is_starred": c.is_starred,
+                "is_pinned": c.is_pinned,
+                "is_locked": c.is_locked,
                 "last_sender_name": c.last_sender_name,
                 "last_snippet": c.last_snippet,
                 "last_message_iso": last_iso,
@@ -322,6 +335,18 @@ pub async fn messages_new_post(
     )
     .await?;
 
+    let att_ids = parse_pm_attachment_ids(form.attachment_ids.as_deref());
+    let max_per = usize::try_from(ctx.settings.upload_max_per_post.max(1)).unwrap_or(10);
+    if att_ids.len() > max_per {
+        return Err(WebError::BadRequest(format!(
+            "A message may include at most {max_per} attachments."
+        )));
+    }
+    if !att_ids.is_empty() {
+        MediaRepo::attach_drafts_to_pm_message(&state.pool, msg_id, sess.user.user_id(), &att_ids)
+            .await?;
+    }
+
     let recipient_i64: Vec<i64> = notify_users.iter().map(|u| u.0).collect();
     let pm_url = state.urls.url_for(&format!("/messages/{conv_id}"));
     // Best-effort in-app PM notification + live SSE push
@@ -407,6 +432,11 @@ pub async fn message_thread_get(
                 == Some(&PermissionEffect::Deny)
         });
 
+    let msg_ids: Vec<i64> = messages.iter().map(|m| m.id).collect();
+    let pm_att_map = MediaRepo::list_attachments_for_pm_messages(&state.pool, &msg_ids)
+        .await
+        .unwrap_or_default();
+
     let msg_vms: Vec<serde_json::Value> = messages
         .into_iter()
         .map(|m| {
@@ -418,6 +448,22 @@ pub async fn message_thread_get(
                 state.urls.url_for(&resource_path("users", uid, &slug))
             });
             let (created_iso, created_label) = fmt_time(m.created_at);
+            let atts: Vec<serde_json::Value> = pm_att_map
+                .get(&m.id)
+                .map(|list| {
+                    list.iter()
+                        .map(|a| {
+                            serde_json::json!({
+                                "id": a.id,
+                                "filename": a.filename,
+                                "size_label": crate::forum_handlers::human_size(a.size_bytes),
+                                "url": state.urls.url_for(&format!("/attachments/{}/{}", a.id, slugify(&a.filename))),
+                                "is_image": crate::composer_handlers::is_safe_raster_mime(&a.mime_type),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
             serde_json::json!({
                 "id": m.id,
                 "sender_name": m.sender_name_snapshot,
@@ -427,6 +473,7 @@ pub async fn message_thread_get(
                 "body_html": m.body_html_cache,
                 "created_iso": created_iso,
                 "created_label": created_label,
+                "attachments": atts,
             })
         })
         .collect();
@@ -473,6 +520,10 @@ pub async fn message_thread_get(
                 "id": header.id,
                 "subject": header.subject,
                 "is_archived": header.is_archived,
+                "is_starred": header.is_starred,
+                "is_pinned": header.is_pinned,
+                "is_locked": header.is_locked,
+                "can_lock": header.created_by == Some(sess.user.id) || sess.identity.is_staff || sess.identity.is_admin,
                 "last_msg_id": last_msg_id,
             },
             "messages": msg_vms,
@@ -536,6 +587,18 @@ pub async fn message_reply_post(
         },
     )
     .await?;
+
+    let att_ids = parse_pm_attachment_ids(form.attachment_ids.as_deref());
+    let max_per = usize::try_from(ctx.settings.upload_max_per_post.max(1)).unwrap_or(10);
+    if att_ids.len() > max_per {
+        return Err(WebError::BadRequest(format!(
+            "A message may include at most {max_per} attachments."
+        )));
+    }
+    if !att_ids.is_empty() {
+        MediaRepo::attach_drafts_to_pm_message(&state.pool, msg_id, sess.user.user_id(), &att_ids)
+            .await?;
+    }
 
     let recipient_i64: Vec<i64> = notify_users.iter().map(|u| u.0).collect();
     let pm_url = state.urls.url_for(&format!("/messages/{conversation_id}"));
@@ -650,6 +713,89 @@ pub async fn message_leave_post(
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
     PmRepo::leave_conversation(&state.pool, conversation_id, sess.user.user_id()).await?;
     Ok(Redirect::to(&state.urls.url_for("/messages")).into_response())
+}
+
+pub async fn message_star_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(conversation_id): Path<i64>,
+    axum::Form(form): axum::Form<ToggleFlagForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let val = form
+        .value
+        .as_deref()
+        .is_none_or(|v| v != "0" && v != "false");
+    PmRepo::set_starred(&state.pool, conversation_id, sess.user.user_id(), val).await?;
+    Ok(Redirect::to(&state.urls.url_for(&format!("/messages/{conversation_id}"))).into_response())
+}
+
+pub async fn message_pin_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(conversation_id): Path<i64>,
+    axum::Form(form): axum::Form<ToggleFlagForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let val = form
+        .value
+        .as_deref()
+        .is_none_or(|v| v != "0" && v != "false");
+    PmRepo::set_pinned(&state.pool, conversation_id, sess.user.user_id(), val).await?;
+    Ok(Redirect::to(&state.urls.url_for(&format!("/messages/{conversation_id}"))).into_response())
+}
+
+pub async fn message_lock_post(
+    State(state): State<AppState>,
+    Extension(auth): Extension<AuthContext>,
+    headers: HeaderMap,
+    Path(conversation_id): Path<i64>,
+    axum::Form(form): axum::Form<ToggleFlagForm>,
+) -> Result<Response, WebError> {
+    let Some(ref sess) = auth.session else {
+        return Err(WebError::Unauthorized(
+            "Authentication required".to_string(),
+        ));
+    };
+    verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
+    let Some(header) =
+        PmRepo::get_conversation_for_user(&state.pool, conversation_id, sess.user.user_id())
+            .await?
+    else {
+        return Err(WebError::NotFound("Conversation not found".to_string()));
+    };
+    if header.created_by != Some(sess.user.id) && !sess.identity.is_staff && !sess.identity.is_admin
+    {
+        return Err(WebError::Forbidden(
+            "Only the conversation starter or staff can lock this conversation.".to_string(),
+        ));
+    }
+    let val = form
+        .value
+        .as_deref()
+        .is_none_or(|v| v != "0" && v != "false");
+    PmRepo::set_locked(&state.pool, conversation_id, val).await?;
+    Ok(Redirect::to(&state.urls.url_for(&format!("/messages/{conversation_id}"))).into_response())
+}
+
+fn parse_pm_attachment_ids(raw: Option<&str>) -> Vec<AttachmentId> {
+    raw.unwrap_or("")
+        .split(',')
+        .filter_map(|p| p.trim().parse::<i64>().ok())
+        .map(AttachmentId)
+        .collect()
 }
 
 pub async fn pm_label_create_post(
