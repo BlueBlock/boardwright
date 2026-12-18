@@ -2,6 +2,39 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.9] - 2026-12-18
+
+### Added / Improved
+- **Admin Foundation, Complete CRUD, Control Tower & Scheduled DB Maintenance (`BP-045`–`BP-050`):**
+  - Unified all admin pages onto `partials/admin_nav.html`, pre-checked assigned board prefixes on `/admin/boards`, and replaced the free-text default color scheme input on `/admin/themes` with a theme-aware `<select>` validated against `ThemeRegistry`.
+  - Completed admin CRUD across categories/boards (rename, reorder, sub-board re-parenting with cycle guard, redirect URLs, safe delete/move, moderator removal), groups/permission profiles with visual **Allow / Deny / Inherit** matrix, filtered/paginated users (secondary groups, 2FA/Passkey badges, Last Active, Force Logout, password-reset trigger), reactions/smileys/prefixes, and announcements.
+  - Added **Maintenance Mode** (`503 Service Unavailable` + `Retry-After: 300` for guests/non-admins while keeping `/login`, `/healthz`, `/readyz`, `/assets/*`, and full admin access online), configurable **Upload & Attachment Policy UI**, **Anti-Spam Q&A challenges** (`registration_qa_challenges`), and email-domain blocklist (`registration.blocked_email_domains`).
+  - Upgraded `/admin` with live **Action Needed** counts, **System Health**, and recent **Audit Log**; organized `/admin/settings` into navigable sections; and turned `/admin/maintenance` into a unified **Control Tower** (storage breakdown, embed/thumbnail cache stats & purge, live SSE/presence metrics, search/federation health, retry/prune jobs, SMTP test email, and PostgreSQL diagnostics with non-blocking `ANALYZE` — never `VACUUM FULL`).
+  - Added migration `0018_v159_admin_control_tower_and_schedules.sql` with the `FOR UPDATE SKIP LOCKED`-coordinated `scheduled_tasks` registry and built-in recurring hygiene/retention jobs.
+- **Object Storage Parity, Streaming Inline Media & Privacy-First Embeds v3 (`BP-051`–`BP-054`):**
+  - Wired `boardwright import`, `maintain`, and `archive` to the configured `LocalBlobStore`/`S3BlobStore`, added `boardwright storage migrate` and `boardwright storage verify` (SHA-256 integrity across all referenced blobs), and extended short-lived RBAC/Private-Forum-Mode-gated `presign_get` parity to `/avatars/*`, `/media/external/*`, and `/media/embeds/*`.
+  - Added chunked zero-full-RAM `LocalBlobStore::get_range` HTTP `206 Partial Content` streaming, zero-FFmpeg client-captured raw video frame poster uploads (magic-byte validated, EXIF-stripped, `<= 256 KB`), inline `<video playsinline>` / `<audio>` rendering with `audio/flac` & `audio/aac`, single-active playback, and separate video/audio upload toggles and MB limits.
+  - Upgraded Rich Embeds to **v3** with strict zero-third-party-request initial page loads (two-click facades), 3-mode `embeds_mode = cached_thumbnails | text_only | offline` (`256 MB` default LRU cap), SSRF-pinned local cached thumbnails served via `/media/embeds/{hash}`, YouTube/Vimeo real titles + `?t=` start times + canonical watch links, expanded video/audio/social facades (Twitch, Streamable, PeerTube, Odysee, Rumble, Dailymotion, SoundCloud, Spotify, Bandcamp, Bluesky, Reddit, Mastodon, X), and lossless render-time normalization of legacy `[youtube]`, `[vimeo]`, and `[media]` BBCode without mutating `posts.body_raw`.
+- **SEO, Custom Markdown Pages, Nav Editor, Unicode Emoji Picker, PM Polish & Share Popover (`BP-055`–`BP-058`, `BP-062`):**
+  - Added RBAC-safe `/sitemap.xml` & `/sitemap/topics/{page}`, dynamic `/robots.txt`, canonical/OpenGraph/`DiscussionForumPosting` JSON-LD (automatically suppressed in Private Forum Mode).
+  - Added Custom Markdown Pages (`/pages/{slug}` with `public` / `members_only` / `staff_only` visibility and `?preview_theme` / `?preview_scheme` support) and the Admin Navigation Menu Editor (`/admin/pages`).
+  - Bundled a zero-CDN searchable Unicode Emoji Picker (`themes/default/assets/emoji-data.js`) with category tabs, skin tones, and recent history across Visual and Source composer modes.
+  - Added **PM attachments** (strict participant + `joined_at_pm_id` fence + `Cache-Control: private, no-store`), **Starred/Pinned PMs** (`?folder=starred`), and **Leave / Lock** conversation controls.
+  - Replaced the desktop-only `Copy Link` button with a compact **Share** icon (`icons.icon("share")` in `default`, `[Share]` in `retro-bbs`) and zero-CDN, no-JS-safe `<details>` popover on both desktop and mobile post headers (canonical URL copy, format-matched Markdown/BBCode forum reference feeding `topic_backlinks`, progressive `navigator.share` Web Share button, members-only indicator for Private Forum Mode/restricted boards, and full live SSE wiring).
+- **Opt-In Generic OIDC/OAuth2 Login & Threadiverse Federation (`BP-059`–`BP-061`):**
+  - Added strictly opt-in, disabled-by-default generic OIDC/OAuth2 login (`PKCE S256`, encrypted `state`/`nonce` cookie, `SecretKeyring`-encrypted client secrets, `/admin/oidc`, and `/settings/account` linking honoring `registration_mode` and `allowed_login_cidrs`).
+  - Added `FEP-1b12` board `Group` `Announce(Create(Note))`, `FEP-7888` `/federation/topics/{id}/context`, and allowlist-only **Subscribed Federated Boards** (`ap_board_subscriptions`, `Federated` badge, `read_only` reply guard, retention pruning).
+- **Opt-In First-Party Plugin Ecosystem (`PLG-001`–`PLG-006`, all `default_enabled = false`):**
+  - **`rss_importer` (`PLG-001`):** SSRF-pinned RSS 2.0 / Atom 1.0 feed-to-board importer with GUID/URL deduplication, `ammonia` sanitization, scheduled polling, and `/admin/plugins/rss-importer`.
+  - **`bluesky_crosspost` (`PLG-002`):** Opt-in Bluesky/ATProto outbound cross-poster with `SecretKeyring`-encrypted app passwords, UTF-8 byte-offset link facets, and hard blocks for private/restricted boards.
+  - **`classifieds` (`PLG-003`):** Structured Classifieds board mode (Price, Currency, Location, Condition, Status), `/plugins/classifieds` RBAC-filtered directory, and scheduled expiry sweep/reminders.
+  - **`downloads` (`PLG-004`):** RBAC-scoped Downloads & Resource Directory (`/plugins/downloads`) with version history, changelogs, EXIF-stripped screenshots, SHA-256 digests, and linked discussion topics.
+  - **`gallery` (`PLG-005`):** Site-Wide Photo/Media Gallery & Member Albums (`/plugins/gallery`) aggregating RBAC-filtered attachments and albums with zero-CDN lightbox and mandatory lossless EXIF/GPS stripping.
+  - **`sponsors` (`PLG-006`):** Privacy-first self-hosted Sponsor & Banner Slots (`/admin/plugins/sponsors`) with per-group exemptions and local aggregate counters (zero third-party ad scripts or tracking).
+
+### Fixed
+- Restored `svg` in the default `upload_allowed_extensions` policy (still served with strict sandbox CSP + attachment disposition), populated missing `admin_users.html` context fields on `admin_create_invite_post`, forwarded `?preview_theme`/`?preview_scheme` on `/pages/{slug}`, fixed Chromium `/v` regex `pattern="[a-z0-9\-]+"` escaping on `/admin/pages` & `/admin/oidc`, guarded composer draft autosave when `topic_id`/`board_id` is absent, and improved mobile post header flex-wrap layout around the Share popover.
+
 ## [1.5.8] - 2026-12-18
 
 ### Added / Improved

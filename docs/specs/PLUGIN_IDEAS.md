@@ -1,6 +1,6 @@
 # Boardwright — Optional Plugin Ecosystem Backlog
 
-> **Status:** Active (`PLG-001`–`PLG-006` Implemented on `feat/plugin-ecosystem-v1`; `PLG-007`–`PLG-008` Deferred)  
+> **Status:** Active (`PLG-001`–`PLG-006` Implemented in `v1.5.9`; `PLG-007`–`PLG-008` Deferred)  
 > **Scope:** Community-vertical, bridge, and optional extension ideas that belong cleanly **outside** Boardwright core—either as **drop-in sandboxed `.bwp` WASM plugins** (published to a signed plugin registry) or **opt-in first-party Rust plugins** (`crates/bw-plugins/`), enabled/disabled non-destructively via `/admin/plugins` and `/admin/features`.  
 > **Guiding Rule:** Keep Boardwright core fast, lean, and broadly useful for every forum. Specialized verticals (classifieds, downloads directories, photo albums, external platform bridges, gamification, chat) live here as optional plugins so owners install only what their community needs—and dogfood Boardwright's plugin SDK (`docs/PLUGIN_SDK.md`, `boardwright plugin init/pack/test`).
 
