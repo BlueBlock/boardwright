@@ -199,7 +199,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       mailpit:
-        image: axllent/mailpit:latest
+        image: axllent/mailpit:v1.35.1
         ports:
           - 1025:1025
           - 8025:8025
@@ -228,7 +228,7 @@ jobs:
             -e ROOT_ACCESS_KEY=minioadmin \
             -e ROOT_SECRET_KEY=minioadmin \
             -p 127.0.0.1:19000:7070 \
-            versity/versitygw:latest posix /tmp
+            versity/versitygw:v1.12.0 posix /tmp
           sleep 2
 
       - name: Install Rust toolchain

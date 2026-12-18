@@ -5,7 +5,11 @@
 [advisories]
 # Fail on any RUSTSEC vulnerability or unmaintained/unsound advisory.
 # Add advisory IDs here only with a reviewed, documented justification.
-ignore = []
+ignore = [
+  # `chrono` is marked unmaintained (no security vulnerability). Used across the workspace and
+  # tightly coupled to `sqlx` (`chrono` feature); migrating to `jiff` / `time` is a separate task.
+  "RUSTSEC-2026-0543",
+]
 # A dependency pinned to a yanked crates.io release is a warning, not a hard failure.
 yanked = "warn"
 
