@@ -650,192 +650,215 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ---
 
+## Approved (`v1.5.9` — Admin Control Tower, Streaming Media & Embeds v3, SEO/Pages/Emoji/PMs, Opt-In OIDC & Threadiverse Federation)
+
+> **Promoted from:** `IDEA-022`, `IDEA-023`, and `IDEA-025` through `IDEA-039`  
+> **Execution Milestones:**
+> - **Phase 1:** Admin foundation, complete CRUD, Maintenance Mode/Uploads/Anti-Spam, actionable dashboard, unified Control Tower & DB scheduled jobs (`BP-045`–`BP-050`)
+> - **Phase 2:** External object storage CLI & presign parity, chunked streaming video/audio + zero-FFmpeg posters, Privacy-First Rich Embeds v3 & legacy media BBCode (`BP-051`–`BP-054`)
+> - **Phase 3:** RBAC-safe SEO (`sitemap.xml`, `robots.txt`, OpenGraph, JSON-LD), Custom Markdown Pages & Nav Editor, zero-CDN Unicode Emoji Picker & PM Attachments/Star/Lock/Leave (`BP-055`–`BP-058`)
+> - **Phase 4:** Opt-in generic OIDC/OAuth2 login, `FEP-1b12` / `FEP-7888` Threadiverse ActivityPub alignment & allowlisted Subscribed Federated Boards (`BP-059`–`BP-061`)
+
+### Phase 1 — Admin Foundation, Complete CRUD, Control Tower & DB Scheduled Maintenance
+
+#### `BP-045` (`IDEA-030`) — Admin Navigation Parity & Quick Admin UI Bug Fixes
+- **Type:** Bug / Admin UX (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Standardize all 12 admin templates (`admin_dashboard`, `admin_settings`, `admin_features`, `admin_boards`, `admin_permissions`, `admin_users`, `admin_fields`, `admin_announcements`, `admin_themes`, `admin_plugins`, `admin_webhooks`, `admin_maintenance`) onto `partials/admin_nav.html` with accurate `admin_tab` highlighting (and add `Pages & Nav` / `OIDC` tabs cleanly).
+  - Pre-check currently assigned topic prefixes per board on `/admin/boards` so saving board settings never silently wipes existing prefix assignments.
+  - Replace the free-text `theme_default_color_scheme` input on `/admin/themes` with a theme-aware `<select>` populated from `ThemeRegistry` and validated server-side.
+- **Acceptance Criteria:**
+  - All admin pages render `partials/admin_nav.html` with zero hardcoded legacy nav bars.
+  - Assigned board prefixes render `checked` on `/admin/boards`, and invalid theme color schemes are rejected cleanly on `/admin/themes`.
+
+#### `BP-046` (`IDEA-031`) — Complete Admin CRUD: Boards/Categories, Permissions Matrix, Users, Reactions & Announcements
+- **Type:** Feature / Admin UX (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - **Categories & Boards (`/admin/boards`):** Category rename/reorder/delete (guarding non-empty categories), sub-board creation & re-parenting (`parent_board_id` with cycle check), redirect board URL (`redirect_url`), safe board delete/move-topics flow, and visible assigned board moderators list with **Remove** buttons.
+  - **Groups & Permissions Matrix (`/admin/permissions`):** Group edit/delete (name, badge color, `min_posts`, `is_staff`, `is_admin`, `require_2fa`, protecting system groups), permission profile rename/delete (guarding system/in-use profiles), and visual **Allow / Deny / Inherit** batch matrix per group/profile.
+  - **Users (`/admin/users`):** Filter tabs (*All · Pending Approval · Staff · Bots · Deactivated*), numbered pagination, secondary group (`user_groups`) management, 2FA/Passkey status & Last Active indicators, **Force Logout All Sessions**, and admin-initiated password reset token trigger (all audit-logged).
+  - **Fields, Prefixes, Smileys & Reactions (`/admin/fields`) & Announcements (`/admin/announcements`):** Inline edit/toggle/delete for reactions, smiley `<img>` previews, prefix color previews + edit, and editing existing announcements.
+- **Acceptance Criteria:**
+  - Every CRUD action enforces admin RBAC + CSRF, guards against cycles/system-group deletion, and records `audit_log` entries.
+
+#### `BP-047` (`IDEA-032`) — Admin Maintenance Mode Gate, Upload Limits Policy UI & Anti-Spam Q&A / Email-Domain Blocklist
+- **Type:** Feature / Security & Ops (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - **Maintenance Mode (`site.maintenance_mode`, `site.maintenance_message`):** Middleware gate returning `503 Service Unavailable` + `Retry-After: 300` to guests and non-admin members while keeping `/login`, `/healthz`, `/readyz`, `/assets/*`, and full admin access operational (with a visible top admin warning banner *"Maintenance Mode Active"*).
+  - **Upload & Attachment Policy UI:** Configurable max upload MB, max attachments per post, allowed extension groups, and max avatar upload KB in `/admin/settings` wired to upload validation.
+  - **Anti-Spam Q&A & Email-Domain Blocklist (`registration_qa_challenges` table + `registration.blocked_email_domains`):** Admin CRUD for case-insensitive registration Q&A questions and blocked/disposable email domains enforced on `POST /register` (zero third-party CAPTCHAs per `NON_GOALS.md` #7).
+- **Acceptance Criteria:**
+  - Maintenance Mode returns `503` + `Retry-After` to guests/members while admins continue browsing and can toggle it off.
+  - Registration enforces active Q&A challenges (case-insensitive) and rejects blocked email domains cleanly.
+
+#### `BP-048` (`IDEA-033`) — Actionable Admin Overview Dashboard & Sectioned Site Settings
+- **Type:** UX / Admin Polish (`P3`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Upgrade `/admin` (`admin_dashboard.html`) with an **"Action Needed"** strip (*Pending User Approvals*, *Open Reports*, *Mod Approval Queue*, *Dead Background Jobs*, *Quarantined WASM Plugins*), a **System Health** summary card (version, DB size, storage backend, SMTP status, active SSE count), and a **Recent Admin Audit Log** snippet linking to `/mod/audit`.
+  - Organize `/admin/settings` into clear navigable sections (*General · Posting & Uploads · Presence & Stats · Anti-Spam & Security · Media & Embeds · Federation*) preserving single-form / no-JS accessibility.
+- **Acceptance Criteria:**
+  - `/admin` displays live actionable counts, system health metrics, and recent audit log entries; `/admin/settings` saves cleanly with or without JS.
+
+#### `BP-049` (`IDEA-028`) — Unified Admin Control Tower (Subsystem Stats, Health Checks & Operator Controls)
+- **Type:** Ops / Admin UX (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Upgrade `/admin/maintenance` (using `partials/admin_nav.html`) into a unified Control Tower with:
+    - **Storage & Media Breakdown Card:** Active backend (`Local` vs. `S3/R2`), 1-click **Test Storage Connection** (never exposing credentials), byte/object breakdown by category (*Attachments · Avatars · Mirrored Images · Embed Thumbnails · Smileys/GIFs · Data Exports*), and **Prune Orphan Blobs**.
+    - **Embed & Thumbnail Cache Card:** Cached counts by provider, thumbnail cache MB vs. budget, failed/blocked counts, and 1-click **Purge / Re-fetch URL**.
+    - **Live SSE & Presence Card:** Active SSE subscribers, lagged/dropped broadcast count, active `live_updates` mode, and active presence rows.
+    - **Jobs & SMTP Operator Controls:** **Retry Dead Jobs**, **Prune Dead/Completed Jobs**, and **Send Test Email** (to signed-in admin email).
+    - **Federation & Search Health Cards:** Active followers, subscribed boards, recent `ap.deliver` errors, and PostgreSQL FTS / Meilisearch sync reachability.
+- **Acceptance Criteria:**
+  - Every card loads without N+1 queries or leaking credentials, and all operator actions require admin RBAC + CSRF and write `audit_log` entries.
+
+#### `BP-050` (`IDEA-029`) — PostgreSQL DB Maintenance, Health Diagnostics & Configurable Scheduled Jobs
+- **Type:** Ops / Database Reliability (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Add migration `0018_v159_admin_control_tower_and_schedules.sql` creating `scheduled_tasks` (id, name, description, enabled, interval_seconds, last_run_at, last_duration_ms, last_status, last_error, next_run_at) coordinated safely via `FOR UPDATE SKIP LOCKED` / advisory lock so multi-instance setups never double-run.
+  - Seed built-in recurring tasks: stale-lock reaper + auto-lock, presence sampling, activity rollups/heatmap, auth/session/draft/orphan-attachment pruning, completed/dead jobs retention pruning, expired data-export ZIP + blob pruning, LRU cache budget enforcement (external image mirror + embed thumbnails), subscribed federated board retention pruning, safe non-blocking `ANALYZE` (never `VACUUM FULL`), and opt-in (disabled by default) old read-notifications / Recycle Bin purge.
+  - Expose PostgreSQL DB health stats (`version`, `pg_database_size`, pool stats, largest tables + index sizes via `pg_total_relation_size`, dead tuples, last autovacuum/autoanalyze) and task enable/cadence/**Run Now** controls in `/admin/maintenance`.
+- **Acceptance Criteria:**
+  - Worker executes due `scheduled_tasks` safely with `SKIP LOCKED`, records run duration/status/errors, and Admin UI can toggle, adjust cadence, and trigger **Run Now** (audit-logged).
+
+### Phase 2 — Object Storage Parity, Streaming Inline Media & Privacy-First Embeds v3
+
+#### `BP-051` (`IDEA-027`) — External Object Storage CLI Parity, Local ↔ S3/R2 Migration Tool & Presign Parity
+- **Type:** Ops / Storage (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Add shared `BlobStore` builder in `bw-cli` honoring `storage.s3` vs. `storage.data_dir` from `boardwright.toml` across `import {smf,phpbb,mybb,discourse,xenforo}`, `maintain mirror-external-images`, and `archive export`.
+  - Add `boardwright storage migrate --from local|s3 --to s3|local [--config ...] [--database-url ...] [--dry-run] [--verify]` and `boardwright storage verify` checking all referenced attachments, thumbnails, avatars, mirrored external images, embed thumbnails, and data exports with SHA-256 integrity verification.
+  - Extend short-lived RBAC-preserving `presign_get` redirect support across `/avatars/{id}`, `/media/external/{url_hash}`, and `/media/embeds/{url_hash}` (strictly gated by Private Forum Mode).
+- **Acceptance Criteria:**
+  - `storage migrate` (dry-run + live + verify) and `storage verify` work cleanly between local and S3/VersityGW backends with zero broken keys.
+
+#### `BP-052` (`IDEA-034`) — Streaming Inline Video/Audio Playback, Zero-FFmpeg Poster Thumbnails & Separate Media Upload Policies
+- **Type:** Feature / Media & Performance (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Add chunked `get_range(key, start, end_inclusive)` on `BlobStore` / `LocalBlobStore` (using `tokio::fs::File` seek + bounded `take` reads, zero full-file RAM buffering) for HTTP `206 Partial Content` streaming on `/attachments/{id}`.
+  - Support optional client-captured raw video frame poster upload alongside video uploads (browser `<video>` + `<canvas>` at `min(1.0s, duration * 0.1)`, strictly raw decoded video pixels, zero server `ffmpeg`). Server validates JPEG/PNG/WebP magic bytes, strips EXIF/metadata, enforces `<= 256 KB`, and stores in `BlobStore` (`thumbnail_storage_key`); gracefully falls back when absent/no-JS.
+  - Support inline `<video controls playsinline poster="...">` and `<audio controls>` rendering inside post bodies for uploaded video/audio attachments, add `audio/flac` and `audio/aac` to the safe inline audio allowlist, auto-pause sibling `<video>`/`<audio>` players on play, and expose separate admin toggles + max MB caps for video/audio uploads vs. images in `/admin/features` and `/admin/settings`.
+- **Acceptance Criteria:**
+  - `LocalBlobStore::get_range` serves exact byte slices without loading the full file; invalid/oversized/non-image poster uploads are rejected; video/audio upload caps and toggles are enforced server-side.
+
+#### `BP-053` (`IDEA-025`) — Privacy-First Rich Video, Audio & Social Embeds v3 (Two-Click Facades & Local Cached Thumbnails)
+- **Type:** Feature / Privacy / Media (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Enforce strict zero-third-party-request page loads: never emit external `<iframe>`, third-party widget `<script>`, or hotlinked remote thumbnail URLs (`i.ytimg.com`, `pbs.twimg.com`, etc.); external hosts load only on explicit click with host disclosure label.
+  - Add `plugin.embeds.mode = cached_thumbnails | text_only | offline` (default `cached_thumbnails`, `256 MB` default LRU thumbnail budget, configurable provider allowlist) in `SiteSettings`, `/admin/features`, and `/admin/settings`.
+  - Serve server-cached, SSRF-pinned, magic-byte-validated, EXIF-stripped, downscaled (`<= 640px` wide) embed thumbnails from `/media/embeds/{url_hash}` (gated behind Private Forum Mode + `Cache-Control: private, no-store` when private, `X-Content-Type-Options: nosniff`).
+  - Upgrade YouTube & Vimeo with cached real titles, channel/author, local poster thumbnails, `?t=` / `#t=` start-time preservation, and canonical `https://www.youtube.com/watch?v={id}` footer links.
+  - Add click-to-load facades for Twitch (clips/VODs/channels), Streamable, PeerTube/Odysee/Rumble, Dailymotion, SoundCloud, Spotify, and Bandcamp; native theme-matched cached cards for Bluesky, Reddit, Mastodon/Fediverse, and enhanced X/Twitter; branded link cards by default for Instagram/TikTok/Facebook/Threads (with opt-in admin toggle for click-to-load iframes).
+- **Acceptance Criteria:**
+  - Page HTML contains zero third-party `<img src>` or `<iframe>` tags on initial load across all providers; `/media/embeds/{hash}` honors Private Forum Mode and `256 MB` LRU eviction; `?t=` timestamps and canonical YouTube watch URLs work cleanly.
+
+#### `BP-054` (`IDEA-026`) — Legacy `[youtube]` / `[vimeo]` / `[media]` BBCode Tag Normalization to Privacy-First Embed Facades
+- **Type:** Migration / Classic Parity (`P3`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Normalize `[youtube]ID|URL[/youtube]`, `[vimeo]ID|URL[/vimeo]`, and `[media=youtube|vimeo|twitch|streamable|soundcloud|spotify]ID|URL[/media]` during `bw-bbcode` / `bw-embeds` rendering without ever mutating `posts.body_raw` (`NON_GOALS.md` #4), emitting the same click-to-load `.bw-embed-card` privacy facades.
+- **Acceptance Criteria:**
+  - Legacy BBCode video/media tags render identical two-click `.bw-embed-card` facades while `posts.body_raw` stays byte-for-byte unchanged, and XSS payloads inside tag attributes/bodies are stripped by `ammonia`.
+
+### Phase 3 — SEO, Custom Pages & Nav Editor, Emoji Picker & PM Polish
+
+#### `BP-055` (`IDEA-035`) — Built-In SEO & Social-Share Meta (`sitemap.xml`, `robots.txt`, OpenGraph & JSON-LD)
+- **Type:** Feature / Discoverability (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Serve `/sitemap.xml` (and `/sitemap-topics-{page}.xml` index when large) listing strictly guest-readable public boards and topics (returning `404` / empty in Private Forum Mode).
+  - Serve dynamic `/robots.txt` (admin-customizable in `/admin/settings`, emitting `User-agent: *\nDisallow: /` automatically in Private Forum Mode and disallowing `/search`, `/login`, `/register`, `/mod`, `/admin` on public forums).
+  - Emit `<link rel="canonical">`, `<meta name="description">`, OpenGraph (`og:title`, `og:description`, `og:type`, `og:url`), and `DiscussionForumPosting` JSON-LD on public board/topic pages (strictly suppressed in Private Forum Mode).
+- **Acceptance Criteria:**
+  - Private Forum Mode never exposes any board/topic URLs in `/sitemap.xml`, emits `Disallow: /` in `/robots.txt`, and omits private titles from OG/JSON-LD; public forums exclude restricted boards from `/sitemap.xml`.
+
+#### `BP-056` (`IDEA-036`) — Simple Custom Markdown Pages (`/pages/{slug}`) & Admin Navigation Menu Editor
+- **Type:** Feature / Admin UX (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Add `custom_pages` table (`slug`, `title`, `body_raw`, `body_html_cache`, `visibility = public|members_only|staff_only`, `pin_header`, `pin_footer`, `sort_order`) rendered via `pulldown-cmark` + `ammonia` (zero arbitrary HTML/JS) at `GET /pages/{slug}` with RBAC + Private Forum Mode checks.
+  - Add `/admin/pages` for Custom Pages CRUD and **Navigation Menu Editor** (`nav.custom_links` / `nav.hidden_items` in `settings` JSONB) allowing admins to add, reorder, or hide custom internal/external links in the header and footer across `default` and `retro-bbs`.
+- **Acceptance Criteria:**
+  - `members_only` / `staff_only` pages enforce RBAC (`403`/redirect); hostile HTML/JS in Markdown is stripped; pinned pages and custom nav links render cleanly in both `default` and `retro-bbs`.
+
+#### `BP-057` (`IDEA-037`) — Zero-CDN Built-In Searchable Unicode Emoji Picker
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Bundle a compact self-hosted Unicode emoji dataset (`themes/default/assets/emoji-data.js`, zero CDNs) with category tabs, keyword search, skin-tone selector, and `localStorage` recent-emoji history wired into both Visual and Source composer modes alongside Custom Smileys and Local GIFs.
+- **Acceptance Criteria:**
+  - Emoji button is available out of the box on fresh installs with zero external network requests, inserts Unicode emoji cleanly in both Visual and Source composer modes, and works on desktop and mobile across `default` and `retro-bbs`.
+
+#### `BP-058` (`IDEA-038`) — PM Conversation Polish (PM Attachments, Starred/Pinned PMs & Lock/Leave Controls)
+- **Type:** Feature / Messaging (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Add `pm_message_id` support on `attachments` (plus `pm_participants.is_starred`, `pm_participants.is_pinned`, `pm_conversations.is_locked`) in migration.
+  - Allow uploading images/files in PM new/reply forms via existing EXIF-stripped `BlobStore` pipeline; enforce strict **participant-only + `joined_at_pm_id` fence** on `/attachments/{id}` so non-participants and later-joined participants can never access earlier PM attachments.
+  - Add per-user **Star / Pin** toggles (with `?folder=starred` tab and pinned-first ordering) plus clean **Leave Conversation** and starter/staff **Lock / Unlock Conversation** controls.
+- **Acceptance Criteria:**
+  - Non-participants and participants with `joined_at_pm_id > attachment.pm_message_id` receive `403`/`404` on `/attachments/{id}`; locked conversations reject non-staff replies; Star/Pin/Leave persist cleanly.
+
+### Phase 4 — Opt-In Generic OIDC/OAuth2 Login & Threadiverse Federation
+
+#### `BP-059` (`IDEA-039`) — Strictly Opt-In Generic OIDC / OAuth2 Login (Self-Hosted & Social Providers)
+- **Type:** Auth / Integration (`P2`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Add `oidc_providers` (slug, display_name, issuer_url, authorization_endpoint, token_endpoint, userinfo_endpoint, client_id, client_secret_encrypted via `SecretKeyring`, scopes, enabled, allow_registration) and `user_oidc_identities` (user_id, provider_id, subject, email, created_at) tables, disabled by default (`feature.oidc_login = false`).
+  - Implement PKCE (`S256`) + signed/hashed `state` & `nonce` CSRF cookies (`GET /auth/oidc/{slug}/start`, `GET /auth/oidc/{slug}/callback`), strict SSRF checks on token/userinfo endpoints (with optional admin-configured loopback allowance only in test harnesses via explicit config), honoring `registration_mode` (`open`/`approval`/`invite_only`/`closed`) and `allowed_login_cidrs`.
+  - Support Admin CRUD at `/admin/oidc` (linked from `admin_nav.html` & `/admin/features`) and linking/unlinking external identities in `/settings/account` (guarding against unlinking the sole login method if password/passkey is unset).
+- **Acceptance Criteria:**
+  - Disabled by default with zero OIDC buttons on `/login` until enabled and configured; PKCE + state mismatch rejected; `registration_mode = closed` blocks new signups via OIDC while allowing linked users; `allowed_login_cidrs` enforced.
+
+#### `BP-060` (`IDEA-022`) — Full Threadiverse ActivityPub Alignment (`FEP-1b12` Group `Announce` & `FEP-7888` Thread Context)
+- **Type:** Federation / Interoperability (`P3`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Expose `FEP-7888` canonical topic `context` OrderedCollection (`GET /federation/topics/{id}/context`) on public federated boards and attach `context` + `audience` to emitted `Note` / `Page` objects.
+  - Wrap new topics and approved replies on public federated boards in `FEP-1b12`-compliant `Announce(Create(Note))` activities emitted from the board's `Group` actor to followers via `"ap.deliver"`.
+  - Keep strictly opt-in, disabled by default, hard-blocked in Private Forum Mode or restricted boards.
+- **Acceptance Criteria:**
+  - `/federation/topics/{id}/context` returns valid `OrderedCollection` JSON-LD for public federated topics and `404` for private/restricted boards; `Announce` activities include `audience`, `context`, and `object`.
+
+#### `BP-061` (`IDEA-023`) — Opt-In "Subscribed Federated Board" (Allowlisted Remote `Group` Actor Mirror)
+- **Type:** Federation / Feature (`P3`)
+- **Status:** `Approved (v1.5.9)`
+- **Specification:**
+  - Add `ap_board_subscriptions` (board_id, remote_actor_uri, remote_inbox_uri, remote_domain, mode = `read_only | local_discussion | two_way`, max_retained_topics, hourly_rate_limit, status, last_synced_at, last_error) and `topics.is_federated` / `topics.remote_origin_url` metadata.
+  - Admin UI in `/admin/settings` (Federation section) to subscribe/unsubscribe a board to explicitly allowlisted remote ActivityPub `Group` actors (sending signed `Follow`/`Undo` activities and honoring `ap_domain_blocks`).
+  - Ingest remote `Announce(Create(Note))` / `Create(Note)` activities from allowlisted subscribed actors into the subscribed board with `ammonia` sanitization, `Federated` badge + origin link, per-board hourly rate limits, retention pruning via `scheduled_tasks`, and external image mirroring disabled for untrusted remote posts by default.
+- **Acceptance Criteria:**
+  - Non-allowlisted or domain-blocked remote actors are rejected; ingested remote topics render with a `Federated` badge, full FTS search, and cutoff-safe unread tracking; `read_only` mode blocks local replies cleanly; retention cap prunes oldest remote topics safely.
+
+---
+
+## Cross-Cutting Edge Cases & Implementation Guardrails (`v1.5.9`)
+
+1. **Private Forum Mode & `site.hide_stats_from_guests = true` Default:** `/sitemap.xml` returns `404`, `/robots.txt` returns `Disallow: /`, OG/JSON-LD suppress private titles, `/media/embeds/{hash}` and `/pages/{slug}` require auth when `allow_guest_access = false`, and ActivityPub (`FEP-1b12`/`FEP-7888`/subscribed boards) remains hard-blocked in Private Forum Mode.
+2. **Strict Zero Third-Party Browser Requests & Zero CDNs (`NON_GOALS.md` #6):** Embeds v3 never emit third-party `<img src>` or `<iframe>` on initial page load; external video/audio URLs never preload; Emoji Picker dataset is 100% self-hosted; `boardwright theme validate` passes on `default` and `retro-bbs`.
+3. **Non-Blocking DB Maintenance & Safe Coordination (`BP-050`):** Never execute `VACUUM FULL` or blocking table locks; coordinate `scheduled_tasks` with `FOR UPDATE SKIP LOCKED` so multi-instance workers never double-execute.
+4. **PM Attachment Privacy Fences (`BP-058`):** Attachment downloads check `pm_participants` membership AND `pm_message_id >= joined_at_pm_id` (plus left-conversation checks), returning `403`/`404` for unauthorized viewers.
+5. **OIDC & Auth Invariants (`BP-059`):** PKCE `S256` + HttpOnly SameSite=Lax state/nonce cookie, encrypted client secrets via `SecretKeyring`, `registration_mode` and `allowed_login_cidrs` strictly enforced, and local auth + passkeys remain 100% first-class without external SSO.
+6. **Lossless `body_raw` (`NON_GOALS.md` #4):** Legacy `[youtube]`/`[vimeo]`/`[media]` BBCode normalization happens strictly at render/embed-enrichment time without mutating `posts.body_raw`.
+
+---
+
 ## Ideas / Under Review (Not Committed Yet)
 
-> *(Previous `IDEA-001`–`IDEA-021` items were promoted and shipped in `v1.5.8` as `BP-024`–`BP-044` above. Optional out-of-core plugin ideas live in the separate [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) work list.)*
-
-### `IDEA-022` — Full Threadiverse ActivityPub Alignment (`FEP-1b12` Group `Announce` & `FEP-7888` Thread Context)
-- **Type:** Federation / Interoperability (`P3`)
-- **Status:** `Under Review`
-- **Problem:** Boardwright already exposes opt-in per-board ActivityPub `Group` actors and moderated remote replies, but full cross-platform forum interoperability with NodeBB, Discourse, Lemmy, and PieFed relies on the newer Threadiverse FEPs (`FEP-1b12` group `Announce` wrapping and `FEP-7888` canonical topic `context` collections).
-- **Proposed Scope:**
-  - Emit `FEP-1b12`-compliant `Announce` activities from board `Group` actors for new topics/replies on public federated boards and expose `FEP-7888` `context` collection URLs per topic so remote Threadiverse servers (and `Bridgy Fed` bridges) preserve full thread structure cleanly.
-  - Keep federation strictly opt-in, disabled by default, hard-blocked in Private Forum Mode or restricted boards, and gated via `/admin/features` (`Federation & External Integrations` pack).
-
-### `IDEA-023` — Opt-In "Subscribed Federated Board" (Allowlisted Remote `Group` Actor Mirror)
-- **Type:** Federation / Feature (`P3`)
-- **Status:** `Under Review`
-- **Problem:** New public forums face a cold-start problem, sister communities sometimes want to share a common announcements/classifieds board without merging servers, and self-hosters may want a clean chronological classic-forum view of curated external Threadiverse communities.
-- **Proposed Scope:**
-  - Allow admins to optionally subscribe a specific Boardwright board to one or more explicitly allowlisted remote ActivityPub `Group` actors (e.g., another Boardwright, NodeBB, Discourse, or Lemmy community).
-  - Render ingested discussions inside Boardwright's classic chronological numbered-page UI with a clear **`Federated`** / remote-origin badge, full PostgreSQL FTS search, and cutoff-safe unread tracking.
-  - **Safety & operational guardrails:**
-    - Strictly admin-allowlisted actors/domains only (never an open Fediverse firehose); honor existing `ap_domain_blocks` (`suspend`/`silence`).
-    - Default to read-only or local-replies-only mode (optional per-board opt-in for federating local replies back).
-    - Enforce per-board rate limits, remote-topic retention/pruning caps (preventing unbounded DB/FTS bloat), `ammonia` sanitization, and external-image mirroring disabled for untrusted remote posts by default.
+> *(All core backlog items `IDEA-001`–`IDEA-023` and `IDEA-025`–`IDEA-039` have been promoted into `v1.5.8` [`BP-024`–`BP-044`] and `v1.5.9` [`BP-045`–`BP-061`]. Optional out-of-core plugin ideas live in the separate [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) work list [`PLG-001`–`PLG-008`].)*
 
 ### `IDEA-024` — Moved to [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) (`PLG-001` & `PLG-002`)
 - **Status:** `Moved to Plugin Backlog`
 - **Details:** RSS/Atom-to-Board feed importer and Bluesky/ATProto outbound cross-poster are tracked out-of-core in [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) as `PLG-001` and `PLG-002`.
-
-### `IDEA-025` — Privacy-First Rich Video, Audio & Social Embeds v3 (Two-Click Facades & Local Cached Thumbnails)
-- **Type:** Feature / Privacy / Media (`P2`)
-- **Status:** `Under Review`
-- **Problem:**
-  - `bw-embeds` currently renders hardcoded placeholder text for YouTube/Vimeo (no real title, channel name, thumbnail poster, or `?t=` start-time preservation, and YouTube's footer link points to `/embed/{id}` instead of `/watch?v={id}`).
-  - Embed cards currently show zero thumbnails (`og:image`, video posters, or X/Bluesky images), and major platforms (**Twitch**, **Streamable**, **PeerTube/Odysee/Rumble**, **SoundCloud/Spotify/Bandcamp**, **Bluesky**, **Reddit**, **Mastodon**) lack dedicated rich-card or click-to-load player support.
-  - Directly hotlinking third-party thumbnails (e.g., `i.ytimg.com`, `pbs.twimg.com`) would leak reader IPs to third parties on page load, undermining Boardwright's privacy-first click-to-load model.
-- **Proposed Scope:**
-  - **Strict zero-third-party-request page load (Two-Click Facade):** Never load external iframes, widget scripts, or hotlinked third-party thumbnails on page render; external domains are contacted by the reader's browser *only* after an explicit click, with a clear label showing which external host will load (e.g., *"Click to load player from youtube-nocookie.com"*).
-  - **Server-cached local thumbnails (`/media/embeds/{hash}`), on by default with owner controls:**
-    - Expose an admin mode setting (`plugin.embeds.mode`, also surfaced in `/admin/features` under *Rich Media & Visual Authoring*):
-      - **`cached_thumbnails` (default):** Server fetches oEmbed/OpenGraph metadata + poster/preview image via the SSRF-pinned HTTP client, verifies raster magic bytes, strips EXIF/metadata, downscales/compresses to a compact thumbnail (e.g., max `640px` wide, ~20–50 KB) in `BlobStore` (SHA-256 deduplicated, gated by Private Forum Mode auth), and serves from Boardwright's own origin—bounded by a configurable **thumbnail cache budget** (e.g., default `256 MB`, holding thousands of thumbnails) with **automatic LRU eviction** so disk usage stays strictly capped.
-      - **`text_only` (zero image storage):** Caches titles, authors, and excerpts while storing zero thumbnail blobs on disk (ideal for low-storage hosts).
-      - **`offline` (zero outbound server HTTP):** Renders clean CSS-only click-to-load facades for recognized video/social URLs using URL parsing alone with zero server egress.
-    - Keep `BP-021` full-size `[img]` mirroring strictly separate (still opt-in / `off` by default) since full external images are much larger than standardized embed thumbnails.
-  - **YouTube & Vimeo upgrades:** Fetch & cache real video title, channel/author, and local poster thumbnail; preserve `?t=` / `#t=` start timestamps on click-to-load; fix YouTube's external footer link to canonical `https://www.youtube.com/watch?v={id}`.
-  - **Expanded Video & Audio click-to-load providers:** Add privacy-first click-to-load facades for **Twitch** (clips/VODs/channels), **Streamable**, **PeerTube / Odysee / Rumble**, **Dailymotion**, and audio players (**SoundCloud**, **Spotify**, **Bandcamp**), with an admin-configurable provider allowlist in `/admin/features` / `/admin/settings`.
-  - **Expanded Social cards:**
-    - Native theme-matched cached cards (zero third-party scripts) for **Bluesky** (`public.api.bsky.app`), **Reddit**, **Mastodon / Fediverse**, alongside enhanced **X / Twitter** cards (with local cached photo previews).
-    - For scraper-hostile platforms (**Instagram**, **TikTok**, **Facebook**, **Threads**), render clean branded link cards by default, with strictly opt-in admin control if an owner chooses to allow click-to-load official iframes.
-
-### `IDEA-026` — Legacy `[youtube]` / `[media]` BBCode Tag Normalization to Privacy-First Embed Facades
-- **Type:** Migration / Classic Parity (`P3`)
-- **Status:** `Under Review`
-- **Problem:** Posts imported from SMF, phpBB, MyBB, and XenForo frequently wrap video/social links inside legacy mod tags like `[youtube]ID[/youtube]`, `[vimeo]ID[/vimeo]`, or `[media=youtube]ID[/media]` rather than standalone bare URLs.
-- **Proposed Scope:**
-  - Recognize common legacy video/media BBCode tags during rendering/backfill (without mutating `posts.body_raw`, preserving `NON_GOALS.md` #4) and render them through the same click-to-load `.bw-embed-card` privacy facade pipeline as standalone URLs.
-
-### `IDEA-027` — External Object Storage CLI Parity, Local ↔ S3/R2 Migration Tool & Admin Diagnostics
-- **Type:** Ops / Storage (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Boardwright's web server already supports S3-compatible external object storage (`S3BlobStore` for Cloudflare R2, AWS S3, Backblaze B2, Wasabi, Garage, VersityGW) with short-lived RBAC-preserving presigned redirects, but CLI commands (`import`, `maintain mirror-external-images`, `archive export`) currently hardcode `LocalBlobStore`, there is no built-in Local ↔ S3 migration/verify tool, and `/admin/maintenance` lacks storage health/footprint diagnostics.
-- **Proposed Scope:**
-  - **CLI `BlobStore` parity:** Wire `import {smf,phpbb,mybb,discourse,xenforo}`, `maintain mirror-external-images`, and `archive export` in `bw-cli` through a shared storage builder that honors the configured `LocalBlobStore` or `S3BlobStore` from `boardwright.toml`.
-  - **Storage Migration & Verification CLI:** Add `boardwright storage migrate --from local|s3 --to s3|local [--dry-run] [--verify]` and `boardwright storage verify` to copy and SHA-256-verify all referenced attachments, avatars, smileys, GIFs, mirrored images, and embed thumbnails across backends with zero broken links.
-  - **Admin Storage Diagnostics (`/admin/maintenance`):** Display active backend (`Local` vs. `S3/R2`), read-only bucket/directory connectivity check (never displaying credentials), and byte-size breakdown by category (attachments, avatars, mirrored external images, embed thumbnails).
-  - **Presigned redirect parity:** Extend optional short-lived RBAC-preserving `presign_get` offloading cleanly across avatars, `/media/external/*`, and `/media/embeds/*` (respecting Private Forum Mode auth).
-
-### `IDEA-028` — Unified Admin Control Tower (Subsystem Stats, Health Checks & Operator Controls)
-- **Type:** Ops / Admin UX (`P2`)
-- **Status:** `Under Review`
-- **Problem:** `/admin/maintenance` already surfaces jobs queue counts, activity sampler health, and external image mirror stats, but lacks unified visibility and safe operator actions across storage, embed caches, live SSE connections, dead-letter jobs, SMTP testing, search health, and federation—and `admin_maintenance.html` still uses a hardcoded old nav bar instead of `partials/admin_nav.html`.
-- **Proposed Scope:**
-  - Establish an explicit **Admin Observability Contract**: every subsystem consuming disk, background jobs, outbound HTTP, or live connections surfaces stats, health status, and safe operator actions (test, retry, purge, prune) on `/admin/maintenance` (switching `admin_maintenance.html` to `partials/admin_nav.html`).
-  - **Storage & Media Breakdown Card:** Active backend (`Local` vs. `S3/R2`), 1-click **Test Storage Connection** (never exposing credentials), byte/object breakdown by category (*Attachments · Avatars · Mirrored Images · Embed Thumbnails · Smileys/GIFs · Data Exports*), and **Prune Orphan Blobs**.
-  - **Embed & Thumbnail Cache Card (paired with `IDEA-025`):** Cached count by provider, thumbnail cache MB vs. budget, failed/blocked count, and 1-click **Purge / Re-fetch URL**.
-  - **Live SSE & Presence Card:** Active SSE subscribers, lagged/dropped broadcast events, active `live_updates` mode, and active presence rows.
-  - **Jobs & SMTP Operator Controls:** Add **Retry Dead Jobs**, **Prune Dead/Completed Jobs**, and **Send Test Email** (to the signed-in admin's address) on `/admin/maintenance`.
-  - **Federation & Search Health Cards (shown when enabled):** Active followers, subscribed boards, recent `ap.deliver` errors, and PostgreSQL FTS / Meilisearch sync reachability.
-
-### `IDEA-029` — PostgreSQL DB Maintenance, Health Diagnostics & Configurable Scheduled Jobs
-- **Type:** Ops / Database Reliability (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Background maintenance in `crates/bw-web/src/worker.rs` currently runs via hardcoded `tick_count` intervals (60s / 5m / 1h) with no admin UI showing last-run status, next run, errors, or configurable schedules, and lacks routine PostgreSQL table/bloat health visibility and retention pruning for completed jobs, expired exports, and cache budgets.
-- **Proposed Scope:**
-  - **Scheduled Maintenance Registry (`scheduled_tasks` table + Admin UI in `/admin/maintenance`):**
-    - Replace opaque hardcoded timers with a visible, PostgreSQL-backed schedule registry (coordinated safely via `FOR UPDATE SKIP LOCKED` / advisory lock so multi-instance setups never double-run a job).
-    - Display every recurring maintenance job in `/admin/maintenance` with **Enable/Disable toggle**, **Cadence selector** (e.g., hourly / daily / weekly / custom interval), **Last Run**, **Duration**, **Status/Error**, **Next Run**, and a **Run Now** button (all audit-logged).
-  - **PostgreSQL DB Health & Safe Maintenance Tools:**
-    - Surface DB version, total DB size (`pg_database_size`), connection pool stats (`active / idle / max`), largest tables + index sizes (`pg_total_relation_size`), dead-tuple counts, and last autovacuum/autoanalyze timestamps.
-    - Provide safe, non-blocking maintenance tasks (`ANALYZE` on high-churn tables, optional non-locking `VACUUM ANALYZE`—explicitly never `VACUUM FULL`—and counter/sequence drift verification).
-  - **Built-In Scheduled Retention & Hygiene Jobs:**
-    - Prune completed/dead `jobs` rows older than configurable retention (e.g., 14d completed / 30d dead).
-    - Prune expired self-serve ZIP data exports (and remove their blobs from `BlobStore`), expired sessions/WebAuthn challenges/drafts/orphan draft attachments, and stale `auth_lockouts`.
-    - Enforce LRU cache budgets on mirrored external images (`BP-021`) and embed thumbnails (`IDEA-025`), plus retention caps on subscribed federated boards (`IDEA-023`).
-    - Strictly opt-in (off by default) scheduled purge of old read notifications and aged soft-deleted Recycle Bin items.
-
-### `IDEA-030` — Admin Navigation Parity & Quick Admin UI Bug Fixes
-- **Type:** Bug / Admin UX (`P2`)
-- **Status:** `Under Review`
-- **Problem:**
-  - Five admin templates (`admin_users.html`, `admin_permissions.html`, `admin_themes.html`, `admin_webhooks.html`, `admin_maintenance.html`) still render hardcoded old nav bars instead of `partials/admin_nav.html`, hiding newer admin sections (**Feature Packs**, **Announcements**, and on three pages **Webhooks** / **Maintenance**).
-  - On `/admin/boards`, topic-prefix checkboxes omit `checked` state for already-assigned prefixes, risking accidental prefix wipes on save.
-  - On `/admin/themes`, `theme_default_color_scheme` is a free-text `<input>` instead of a validated dropdown of the selected theme's schemes.
-- **Proposed Scope:**
-  - Standardize all 12 admin templates onto `partials/admin_nav.html` with accurate `admin_tab` highlighting.
-  - Load and pre-check currently assigned prefixes per board on `/admin/boards`.
-  - Replace the free-text scheme field on `/admin/themes` with a theme-aware `<select>` populated from `ThemeRegistry` (validated server-side on submit).
-
-### `IDEA-031` — Complete Admin CRUD: Boards/Categories, Permissions Matrix, Users, Reactions & Announcements
-- **Type:** Feature / Admin UX (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Several admin entities can currently be created but not fully edited, inspected, or deleted from the web UI (categories, sub-boards/redirect boards, board moderators, groups/profiles, secondary user groups, reactions, and announcements), and permissions can only be set one key at a time via dropdowns.
-- **Proposed Scope:**
-  - **Categories & Boards (`/admin/boards`):** Add category rename/reorder/delete (guarding non-empty categories), sub-board creation & re-parenting (`parent_board_id` with cycle check), redirect board URL (`redirect_url`), safe board delete/move-topics flow, and a visible list of assigned board moderators with **Remove** buttons.
-  - **Groups & Permissions Matrix (`/admin/permissions`):** Add group edit/delete (name, badge color, `min_posts` rank threshold, `is_staff`, `is_admin`, `require_2fa`, protecting system groups), permission profile rename/delete, and a visual **Allow / Deny / Inherit Matrix** table per group/profile so admins can inspect and batch-save permissions cleanly.
-  - **Users (`/admin/users`):** Add filter tabs (*All · Pending Approval · Staff · Bots · Deactivated*), pagination, secondary group (`user_groups`) management, 2FA/Passkey status & Last Active indicators, **Force Logout All Sessions**, and admin-initiated password reset trigger (all audit-logged).
-  - **Fields, Prefixes, Smileys & Reactions (`/admin/fields`) & Announcements (`/admin/announcements`):** Add inline edit/toggle/delete controls for reactions (`bw-reactions`), smiley `<img>` previews, prefix color previews + edit, and edit support for existing announcements.
-
-### `IDEA-032` — Admin Maintenance Mode Gate, Upload Limits Policy UI & Anti-Spam Q&A / Email-Domain Blocklist
-- **Type:** Feature / Security & Ops (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Forum owners currently lack a web toggle to put the forum temporarily offline for maintenance, cannot tune upload/attachment size & extension policies from `/admin/settings`, and have no web UI to configure built-in zero-CAPTCHA registration Q&A challenges (`NON_GOALS.md` #7) or disposable email-domain blocklists.
-- **Proposed Scope:**
-  - **Maintenance Mode (`site.maintenance_mode` + `site.maintenance_message`):** Admin-only toggle that returns a clean `503 Service Unavailable` maintenance page (`Retry-After`) to guests and regular members while keeping `/login`, `/healthz`, `/readyz`, and all routes accessible to signed-in admins (with a prominent top admin banner warning *"Maintenance Mode Active"*).
-  - **Upload & Attachment Policy UI:** Expose configurable max upload size (MB), max attachments per post, allowed extensions/MIME groups, and max avatar upload size in `/admin/settings` (wired cleanly to multipart body limits and upload validation).
-  - **Anti-Spam Q&A & Email-Domain Blocklist UI:** Let admins create/edit/delete registration Q&A challenge questions + accepted answers (case-insensitive) and manage blocked/disposable email domains directly in Admin, keeping registration 100% self-contained with zero third-party CAPTCHAs.
-
-### `IDEA-033` — Actionable Admin Overview Dashboard & Tabbed Site Settings
-- **Type:** UX / Admin Polish (`P3`)
-- **Status:** `Under Review`
-- **Problem:** `/admin` currently renders a minimal 6-bullet count list without surfacing pending work items or recent staff/admin actions, and `/admin/settings` is growing into a single long vertical form.
-- **Proposed Scope:**
-  - Upgrade `/admin` (`admin_dashboard.html`) into an actionable command center with an **"Action Needed"** strip (*Pending User Approvals*, *Open Reports*, *Mod Approval Queue*, *Dead Background Jobs*, *Quarantined WASM Plugins*) linking directly to `/mod/approval`, `/mod/reports`, `/admin/plugins`, and `/admin/maintenance`, plus a **System Health** summary card (version, DB size, storage backend, SMTP, active SSE count) and a **Recent Admin Audit Log** snippet linking to `/mod/audit`.
-  - Organize `/admin/settings` into clear, navigable sections/tabs (*General · Posting & Uploads · Presence & Stats · Anti-Spam & Security · Media & Embeds · Federation*) while preserving single-form / no-JS accessibility.
-
-### `IDEA-034` — Streaming Inline Video/Audio Playback, Zero-FFmpeg Poster Thumbnails & Separate Media Upload Policies
-- **Type:** Feature / Media & Performance (`P2`)
-- **Status:** `Under Review`
-- **Problem:**
-  - Inline `<video>`/`<audio>` attachment playback currently loads the full file into memory in `composer_handlers.rs` before slicing HTTP `206 Range` responses on `LocalBlobStore`, risking memory spikes on large clips.
-  - Uploaded videos render only in the bottom Attachments box (not inline inside post bodies), show no poster preview frame in posts or Thread Gallery (`?gallery=1`), omit `playsinline` for iOS Safari, and do not auto-pause sibling players on the page.
-  - Admins cannot independently toggle or set a separate file-size cap for video/audio uploads vs. images.
-- **Proposed Scope:**
-  - **Streaming Range reads:** Add chunked `get_range` streaming on `BlobStore` / `LocalBlobStore` so HTTP `206 Partial Content` video/audio scrubbing uses constant low memory without buffering whole files in RAM (while retaining `X-Accel-Redirect` and S3/R2 `presign_get` offloading).
-  - **Zero-FFmpeg client-captured poster thumbnails:** When uploading a video in the composer, capture an optional raw decoded video frame via browser `<video>` + `<canvas>` (`drawImage` of raw video pixels only—completely theme/dark-mode independent, seeking to `min(1.0s, duration * 0.1)` to avoid black fade-in frames, zero server `ffmpeg` binary required). Treat the poster strictly as untrusted upload input server-side (validate JPEG/WebP/PNG magic bytes, strip EXIF/metadata, enforce a `256 KB` cap), falling back gracefully to a clean themed video card if the browser cannot decode the codec or JS is disabled.
-  - **Inline playback polish:** Support placing uploaded video/audio attachments inline inside post bodies, add `playsinline` on `<video>`, expand safe audio types (`audio/flac`, `audio/aac`), and auto-pause other active `<video>`/`<audio>` players on the same page when a user starts playing a new clip.
-  - **Privacy & admin controls:** Keep external direct `.mp4`/`.webm`/`.mp3` URLs strictly click-to-load (zero external preloading on page load per `IDEA-025`), and expose separate admin toggles + max size caps for video/audio uploads vs. image attachments in `/admin/features` and `/admin/settings`.
-
-### `IDEA-035` — Built-In SEO & Social-Share Meta (`sitemap.xml`, `robots.txt`, OpenGraph & JSON-LD)
-- **Type:** Feature / Discoverability (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Public Boardwright forums currently lack `/sitemap.xml`, `/robots.txt`, OpenGraph share previews, and Schema.org structured data, limiting search-engine indexing and link-preview quality when topics are shared in chat apps.
-- **Proposed Scope:**
-  - Serve RBAC-safe `/sitemap.xml` (and chunked sitemap index for large forums) listing **only guest-readable public boards and topics** (strictly empty/404 in Private Forum Mode).
-  - Serve dynamic `/robots.txt` (admin-customizable, automatically emitting `Disallow: /` in Private Forum Mode and disallowing `/search`, `/login`, `/mod`, `/admin` on public forums).
-  - Emit clean `<link rel="canonical">`, `<meta name="description">`, OpenGraph (`og:title`, `og:description`, `og:type`, `og:url`), and `DiscussionForumPosting` JSON-LD on public topic/board pages (omitted or minimized in Private Forum Mode so private titles never leak).
-
-### `IDEA-036` — Simple Custom Markdown Pages (`/pages/{slug}`) & Admin Navigation Menu Editor
-- **Type:** Feature / Admin UX (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Forum owners routinely need simple static pages (Rules, FAQ, About, Privacy Policy) and custom navigation links (e.g., main website, Wiki, Discord) without editing theme templates or introducing an unsafe PHP/HTML CMS.
-- **Proposed Scope:**
-  - Add an Admin **Custom Pages** manager (`custom_pages` table) rendering sanitized Markdown (`pulldown-cmark` + `ammonia`, zero arbitrary HTML/JS execution) at `/pages/{slug}` with optional visibility (`public` / `members_only` / `staff_only`) and a one-click option to pin in the header nav or footer.
-  - Add an Admin **Navigation Menu Editor** letting owners reorder, hide, or add custom external/internal links to the primary nav bar and footer (stored in `settings` JSONB, cleanly themed across `default` and `retro-bbs`).
-
-### `IDEA-037` — Zero-CDN Built-In Searchable Unicode Emoji Picker
-- **Type:** Feature / UX (`P2`)
-- **Status:** `Under Review`
-- **Problem:** The composer currently provides custom Smiley packs and self-hosted GIFs, but has no built-in Unicode Emoji picker, leaving fresh forums without an out-of-the-box emoji button until an admin uploads custom smiley packs.
-- **Proposed Scope:**
-  - Bundle a compact, self-hosted Unicode emoji dataset (zero third-party CDNs) with category tabs, keyword search, skin-tone selector, and recent-emoji history (`localStorage`) wired into both Visual and Source composer modes alongside Custom Smileys and Local GIFs.
-
-### `IDEA-038` — PM Conversation Polish (PM Attachments, Starred/Pinned PMs & Lock/Leave Controls)
-- **Type:** Feature / Messaging (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Threaded Private Messages currently lack image/file attachments, starring/pinning important conversations, and clean leave/lock controls for multi-participant threads.
-- **Proposed Scope:**
-  - Allow uploading images/files in Private Messages using the existing EXIF-stripped `BlobStore` pipeline, enforcing strict **participant-only RBAC** (plus `joined_at_pm_id` visibility fences!) on `/attachments/{id}` so PM attachments can never be accessed by non-participants.
-  - Add per-user **Star / Pin** toggles on PM conversations (with a Starred filter tab) plus clean **Leave Conversation** and starter/staff **Lock Conversation** controls.
-
-### `IDEA-039` — Strictly Opt-In Generic OIDC / OAuth2 Login (Self-Hosted & Social Providers)
-- **Type:** Auth / Integration (`P2`)
-- **Status:** `Under Review`
-- **Problem:** Many self-hosters run centralized identity providers (Authentik, Keycloak, Authelia, Pocket ID) and many public communities want optional GitHub/Discord/Google sign-in, while Boardwright currently supports only local passwords and passkeys.
-- **Proposed Scope:**
-  - Add strictly **opt-in, disabled-by-default** generic OpenID Connect (OIDC) / OAuth2 provider support (multiple configured providers via Admin/config, PKCE + state/nonce CSRF protection, encrypted client secrets via `SecretKeyring`).
-  - Preserve [NON_GOALS.md](../NON_GOALS.md) #7: local username/password + TOTP 2FA + passkeys remain 100% first-class and never require external SSO; support linking/unlinking OIDC identities in `/settings/account` and honoring `registration_mode` (`open` / `approval` / `invite_only` / `closed`) and `allowed_login_cidrs` on OIDC sign-in.
 
 ---
 
