@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.100-bookworm AS builder
+FROM rust:1.100-bookworm@sha256:348bbd81d9ca743b08e1093f830fb4c0460cedbf34e99689bb8f68872a33efd8 AS builder
 WORKDIR /build
 
 # 1. Dependency pre-compile layer: copy manifests only and build third-party crates once.
@@ -46,7 +46,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cargo build --release --locked -p bw-cli \
     && cp /build/target/release/boardwright /usr/local/bin/boardwright
 
-FROM debian:bookworm-slim AS runtime
+FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
 LABEL org.opencontainers.image.source="https://github.com/BlueBlock/boardwright" \
       org.opencontainers.image.description="Boardwright classic bulletin-board forum" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"

@@ -163,7 +163,7 @@ jobs:
       - name: Install Playwright Chromium
         working-directory: tests/e2e
         run: |
-          npm install
+          npm ci
           npx playwright install --with-deps chromium
 
       - name: Run Playwright E2E suite & generate offline screenshot gallery

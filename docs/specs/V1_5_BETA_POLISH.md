@@ -15,11 +15,11 @@
 
 ---
 
-## Approved for Next Build (`v1.5.1`)
+## Shipped (`v1.5.1`)
 
 ### `BP-001` — Fix Nullable Field Rendering (`Option::None` → Literal `"None"`) in Forms & Tables
 - **Type:** Bug (`P2`)
-- **Status:** `Implemented (Pending Release)`
+- **Status:** `Shipped (v1.5.1)`
 - **Problem:** MiniJinja's `| default('')` only handles `undefined`, not JSON `null` (`Option::None`). On `/settings/profile`, users without an `avatar_url` received `value="None"` inside `<input type="url" name="avatar_url">`, causing HTML5 URL validation to block saving profile edits.
 - **Specification:**
   - Pass `sess.user.avatar_url.as_deref().unwrap_or("")` in `settings_profile_get`.
@@ -30,7 +30,7 @@
 
 ### `BP-002` — Bot / System Account Flag (`users.is_bot`) & Admin User Display-Name Editing
 - **Type:** UX / Admin (`P2`)
-- **Status:** `Implemented (Pending Release)`
+- **Status:** `Shipped (v1.5.1)`
 - **Problem:** Non-human helper, sandbox, and QA accounts appeared in the board index footer as **Newest Member** and inflated the human member count. Additionally, admins could not rename a user's `display_name` (and sync historical `author_name_snapshot` labels) from `/admin/users`.
 - **Specification:**
   - Add migration `0010_user_bot_flag.sql` adding `users.is_bot BOOLEAN NOT NULL DEFAULT FALSE`.
@@ -44,7 +44,7 @@
 
 ### `BP-003` — Preserve Natural Aspect Ratio on Post & Profile Avatars
 - **Type:** Bug / UI (`P2`)
-- **Status:** `Implemented (Pending Release)`
+- **Status:** `Shipped (v1.5.1)`
 - **Problem:** Fixed square `.bw-author-avatar` dimensions (`84px × 84px` / `72px × 72px` with `object-fit: cover`) cropped non-square imported avatars and upscaled small classic avatars.
 - **Specification:**
   - Update `.bw-author-avatar` in `themes/default/assets/theme.css` to `display: block; width: auto; height: auto; max-width: 100%; max-height: 120px; align-self: flex-start; object-fit: contain;`.
@@ -54,7 +54,7 @@
 
 ### `BP-004` — Startup Backfill & Immediate Refresh for `bw-activity` Daily Rollups
 - **Type:** Bug (`P2`)
-- **Status:** `Implemented (Pending Release)`
+- **Status:** `Shipped (v1.5.1)`
 - **Problem:** The **Recent Community Activity (14d)** panel on the board index stays at `0 Posts / 0 Topics / 0 Avg Daily Authors` on a fresh instance or after new posts because `worker.rs` waits ~60 minutes (`tick_count % 1800`) before its first rollup and `composer_handlers.rs` never refreshes today's rollup when topics or replies are posted.
 - **Specification:**
   - Run a 30-day `ActivityRepo::rollup_daily(&state.pool, 30)` backfill once at startup in `run_job_worker_loop`.
