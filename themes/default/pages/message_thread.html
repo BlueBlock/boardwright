@@ -53,15 +53,15 @@
   {% endif -%}
 </section>
 
-<div class="bw-post-list" style="display: grid; gap: 12px; margin-bottom: 16px;">
+<div id="bw-pm-list" class="bw-post-list" data-pm-id="{{ conversation.id }}" data-last-pm-id="{{ conversation.last_msg_id | default(0) }}" data-pm-after-base="{{ url_for('/messages/' ~ conversation.id ~ '/after') }}" style="display: grid; gap: 12px; margin-bottom: 16px;">
   {% for m in messages -%}
-  <article id="pm-{{ m.id }}" class="bw-panel" style="padding: 16px;">
+  <article id="pm-{{ m.id }}" class="bw-panel bw-pm-message" style="padding: 16px;">
     <header style="display: flex; justify-content: space-between; margin-bottom: 8px;">
       <div>
         {% if m.sender_url %}<a href="{{ m.sender_url }}"><strong>{{ m.sender_name }}</strong></a>{% else %}<strong>{{ m.sender_name }}</strong>{% endif %}
         {% if m.sender_group %} &middot; <small>{{ m.sender_group }}</small>{% endif %}
       </div>
-      <small>{{ m.created_label }}</small>
+      <small><time datetime="{{ m.created_iso }}">{{ m.created_label }}</time></small>
     </header>
     <div class="bw-post-body">{{ m.body_html | safe }}</div>
     <form method="post" action="{{ url_for('/messages/' ~ conversation.id ~ '/report') }}" style="margin-top: 8px; display: flex; gap: 6px;">
@@ -72,6 +72,12 @@
     </form>
   </article>
   {% endfor -%}
+</div>
+
+<div id="bw-live-pm-pill" class="bw-live-pill" role="status" aria-live="polite" hidden>
+  <span class="bw-live-pill-dot" aria-hidden="true"></span>
+  <span data-bw-live-pm-text>New messages</span>
+  <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" data-bw-live-pm-load>Load</button>
 </div>
 
 <section class="bw-panel" style="padding: 16px;">

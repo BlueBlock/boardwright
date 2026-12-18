@@ -8,6 +8,11 @@
   <span>{{ page_title }}</span>
 </nav>
 
+<div id="bw-live-activity-bar" class="bw-alert bw-alert--info bw-activity-live-bar" data-bw-sse-scope="unread" role="status" hidden>
+  <span data-bw-activity-text>New unread topics available</span>
+  <a class="bw-btn bw-btn--sm bw-btn--primary" href="{{ url_for('/unread') }}">Refresh list</a>
+</div>
+
 <div class="bw-toolbar">
   <div class="bw-toolbar-group">
     <a class="bw-btn bw-btn--sm" href="{{ url_for('/unread') }}">All Unread</a>

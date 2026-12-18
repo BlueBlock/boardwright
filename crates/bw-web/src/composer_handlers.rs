@@ -441,6 +441,11 @@ pub async fn new_topic_post(
             )
             .await;
         }
+    } else {
+        let _ = state.live_tx.send(LiveEvent::ModQueueUpdate {
+            delta: 1,
+            kind: "topic_approval".to_string(),
+        });
     }
 
     Ok(Redirect::to(
@@ -723,6 +728,11 @@ pub async fn reply_post(
             )
             .await;
         }
+    } else {
+        let _ = state.live_tx.send(LiveEvent::ModQueueUpdate {
+            delta: 1,
+            kind: "post_approval".to_string(),
+        });
     }
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{}", post.id))).into_response())
@@ -929,6 +939,14 @@ pub async fn edit_post_post(
         body_raw,
     )
     .await;
+
+    let _ = state.live_tx.send(LiveEvent::PostEdited {
+        topic_id: updated.topic_id,
+        board_id: updated.board_id,
+        post_id: updated.id,
+        editor_id: Some(sess.user.id),
+        editor_name: sess.user.display_name.clone(),
+    });
 
     let wants_json = headers
         .get(header::ACCEPT)

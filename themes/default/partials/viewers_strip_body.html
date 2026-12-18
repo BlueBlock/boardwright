@@ -1,0 +1,15 @@
+<strong>{{ scope_label }}</strong> (Last {{ viewers.window_minutes }} min):
+{% if viewers.members | length > 0 -%}
+  {% for m in viewers.members -%}
+    <a href="{{ m.url }}" class="bw-online-user"><span class="bw-online-dot" aria-hidden="true"></span>{{ m.display_name }}{% if m.is_hidden %} <em>(Hidden)</em>{% endif %}</a>{% if not loop.last %}, {% endif %}
+  {% endfor -%}
+{% else -%}
+  <span class="bw-text-muted">No visible members</span>
+{% endif -%}
+{% if viewer_is_staff and viewers.hidden_members_count > 0 -%}
+  &middot; {{ viewers.hidden_members_count }} Hidden
+{% endif -%}
+{% if viewers.show_guests -%}
+  &middot; {{ viewers.spiders_online }} {{ viewers.spider_label }}
+  &middot; {{ viewers.guests_online }} {{ viewers.unknown_label }}
+{% endif -%}

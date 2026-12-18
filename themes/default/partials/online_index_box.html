@@ -1,0 +1,21 @@
+<h3><a href="{{ online.who_url }}">Users Online</a> (Last {{ online.window_minutes }} min)</h3>
+<div class="bw-online-counts">
+  <strong>{{ online.total_members_online }}</strong> Members{% if viewer_is_staff and online.hidden_members_count > 0 %} ({{ online.hidden_members_count }} Hidden){% endif %}
+  {% if online.show_guests -%}
+    &middot; <strong>{{ online.spiders_online }}</strong> {{ online.spider_label }}
+    &middot; <strong>{{ online.guests_online }}</strong> {{ online.unknown_label }}
+  {% endif -%}
+</div>
+<div class="bw-online-list">
+  {% if online.members | length > 0 -%}
+    {% for m in online.members -%}
+      <a href="{{ m.url }}" class="bw-online-user"><span class="bw-online-dot" aria-hidden="true"></span>{{ m.display_name }}{% if m.is_hidden %} <em>(Hidden)</em>{% endif %}</a>{% if not loop.last %}, {% endif %}
+    {% endfor -%}
+  {% else -%}
+    <span class="bw-text-muted">No visible members active in the last {{ online.window_minutes }} minutes.</span>
+  {% endif -%}
+</div>
+<div class="bw-text-muted" style="font-size: 0.82rem; margin-top: 4px;">
+  Most Members Online Today: <strong>{{ online.peak_today_members }}</strong>
+  &middot; Most Members Online Ever: <strong>{{ online.peak_ever_members }}</strong>{% if online.peak_ever_label %} ({{ online.peak_ever_label }}){% endif %}
+</div>

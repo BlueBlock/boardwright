@@ -341,3 +341,14 @@ html[data-theme-id="retro-bbs"] .bw-live-pill-dot {
   border-radius: 0;
   background: var(--bw-accent);
 }
+
+html[data-theme-id="retro-bbs"] .bw-popover-panel {
+  border-radius: 0;
+  border-width: 2px;
+  border-color: var(--bw-border-strong);
+  box-shadow: none;
+}
+
+html[data-theme-id="retro-bbs"] .bw-popover-item.is-unread a {
+  border-left: 3px solid var(--bw-accent);
+}

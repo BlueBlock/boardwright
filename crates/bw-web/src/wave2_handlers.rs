@@ -494,6 +494,15 @@ pub async fn reaction_toggle_post(
     )
     .await?;
 
+    let _ = state.live_tx.send(LiveEvent::ReactionUpdate {
+        topic_id: post.topic_id,
+        board_id: post.board_id,
+        post_id: post.id,
+        reaction_key: form.reaction_key.clone(),
+        count,
+        actor_id: Some(sess.user.id),
+    });
+
     let wants_json = headers
         .get(header::ACCEPT)
         .and_then(|v| v.to_str().ok())

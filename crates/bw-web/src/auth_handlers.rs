@@ -962,6 +962,10 @@ pub async fn register_post(
     }
 
     if initial_status == AccountStatus::PendingApproval {
+        let _ = state.live_tx.send(crate::state::LiveEvent::ModQueueUpdate {
+            delta: 1,
+            kind: "user_approval".to_string(),
+        });
         let html = render_register(
             &state,
             &settings.site_name,

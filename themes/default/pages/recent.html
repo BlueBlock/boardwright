@@ -7,6 +7,11 @@
   <span>Recent Posts</span>
 </nav>
 
+<div id="bw-live-activity-bar" class="bw-alert bw-alert--info bw-activity-live-bar" data-bw-sse-scope="recent" role="status" hidden>
+  <span data-bw-activity-text>New posts available</span>
+  <a class="bw-btn bw-btn--sm bw-btn--primary" href="{{ url_for('/recent') }}">Refresh list</a>
+</div>
+
 <section class="bw-panel">
   <div class="bw-panel-header">
     <h1 class="bw-panel-title">Recent Posts</h1>

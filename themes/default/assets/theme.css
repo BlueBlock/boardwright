@@ -3429,3 +3429,109 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
     justify-content: center;
   }
 }
+
+/* ==========================================================================
+   v1.5.8 Phase 3: Header Quick-Peek Popovers & Live Activity Bar
+   ========================================================================== */
+.bw-popover-wrap {
+  position: relative;
+  display: inline-block;
+}
+
+.bw-popover-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 920;
+  width: min(360px, 92vw);
+  max-height: 420px;
+  overflow-y: auto;
+  background: var(--bw-bg-surface);
+  color: var(--bw-text-primary);
+  border: 1px var(--bw-border-style) var(--bw-border-strong);
+  border-radius: var(--bw-radius-md);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  text-align: left;
+}
+
+.bw-popover-panel[hidden] {
+  display: none;
+}
+
+.bw-popover-inner {
+  padding: 10px 12px;
+}
+
+.bw-popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--bw-border-subtle);
+}
+
+.bw-popover-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.bw-popover-item a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 8px;
+  border-radius: var(--bw-radius-sm);
+  text-decoration: none;
+  color: var(--bw-text-primary);
+}
+
+.bw-popover-item a:hover {
+  background: var(--bw-bg-row-hover, var(--bw-bg-subtle));
+}
+
+.bw-popover-item.is-unread a {
+  background: var(--bw-bg-unread-tint, var(--bw-bg-subtle));
+  border-left: 3px solid var(--bw-warning, #f59e0b);
+}
+
+.bw-popover-title {
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.bw-popover-sub {
+  font-size: 0.8rem;
+  color: var(--bw-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bw-popover-time {
+  font-size: 0.74rem;
+  color: var(--bw-text-muted);
+}
+
+.bw-popover-empty {
+  margin: 8px 0;
+  font-size: 0.85rem;
+  color: var(--bw-text-muted);
+}
+
+.bw-activity-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.bw-activity-live-bar[hidden] {
+  display: none;
+}

@@ -1,7 +1,8 @@
 //! Social & discovery HTTP handlers: User Ignore, Topic/Board Watch & `/watched`, Notifications bell.
 
+use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, header};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use bw_core::types::{BoardId, TopicId, UserId};
 use bw_db::social::{IgnoreRepo, NotificationRepo, TopicWatchMode, WatchRepo};
@@ -259,6 +260,7 @@ pub async fn notifications_get(
                 "pm_conversation" => state.urls.url_for(&format!("/messages/{}", n.target_id)),
                 _ => state.urls.url_for("/notifications"),
             };
+            let (created_iso, created_label) = fmt_time(n.created_at);
             serde_json::json!({
                 "id": n.id,
                 "kind": n.kind,
@@ -267,7 +269,8 @@ pub async fn notifications_get(
                 "target_id": n.target_id,
                 "url": link,
                 "is_read": n.is_read,
-                "created_label": fmt_time(n.created_at).1,
+                "created_iso": created_iso,
+                "created_label": created_label,
             })
         })
         .collect();
@@ -313,6 +316,23 @@ pub async fn notifications_read_post(
         NotificationRepo::mark_read(&state.pool, sess.user.user_id(), nid).await?;
     } else {
         NotificationRepo::mark_all_read(&state.pool, sess.user.user_id()).await?;
+    }
+    let wants_json = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|a| a.contains("application/json"));
+    if wants_json {
+        let cnt = NotificationRepo::unread_count(&state.pool, sess.user.user_id()).await?;
+        let badge = if cnt >= 100 {
+            "99+".to_string()
+        } else {
+            cnt.to_string()
+        };
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "unread_notifs_badge": badge,
+        }))
+        .into_response());
     }
     let dest = form
         .next

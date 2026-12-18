@@ -307,7 +307,7 @@
 </div>
 
 {% if poll -%}
-<section class="bw-panel bw-poll-card" style="padding: 16px; margin-bottom: 16px;">
+<section class="bw-panel bw-poll-card" data-bw-poll-id="{{ poll.id }}" style="padding: 16px; margin-bottom: 16px;">
   <h2 style="margin: 0 0 8px 0; font-size: 1.05rem;">Poll: {{ poll.question }}</h2>
   {% if poll.is_locked %}<p>{{ ui.badge("Poll Locked", "warn") }}</p>{% endif %}
   {% if poll.can_vote -%}
@@ -328,17 +328,17 @@
     <div>
       <div style="display: flex; justify-content: space-between; font-size: 0.9rem;">
         <span>{{ c.label }}{% if c.voted %} &check;{% endif %}</span>
-        <span>{{ c.vote_count }} ({{ c.pct }}%)</span>
+        <span data-bw-poll-choice-count="{{ c.id }}">{{ c.vote_count }} ({{ c.pct }}%)</span>
       </div>
       <div style="background: var(--bw-bg-subtle); height: 6px; border-radius: 3px; overflow: hidden;">
-        <div style="background: var(--bw-accent); height: 100%; width: {{ c.pct }}%;"></div>
+        <div data-bw-poll-choice-bar="{{ c.id }}" style="background: var(--bw-accent); height: 100%; width: {{ c.pct }}%;"></div>
       </div>
     </div>
     {% endfor -%}
-    <small>Total voters: {{ poll.total_voters }}</small>
+    <small>Total voters: <span data-bw-poll-total>{{ poll.total_voters }}</span></small>
   </div>
   {% else -%}
-  <p><small>Results will be shown after {% if poll.expired %}expiry{% else %}voting{% endif %}.</small></p>
+  <p><small>Results will be shown after {% if poll.expired %}expiry{% else %}voting{% endif %}. Total voters: <span data-bw-poll-total>{{ poll.total_voters }}</span></small></p>
   {% endif -%}
 </section>
 {% endif -%}
@@ -447,22 +447,9 @@
 {% endif -%}
 
 {% if viewers -%}
-<section class="bw-panel bw-viewers-strip" aria-label="Users viewing this topic">
-  <strong>Viewing this topic</strong> (Last {{ viewers.window_minutes }} min):
-  {% if viewers.members | length > 0 -%}
-    {% for m in viewers.members -%}
-      <a href="{{ m.url }}" class="bw-online-user"><span class="bw-online-dot" aria-hidden="true"></span>{{ m.display_name }}{% if m.is_hidden %} <em>(Hidden)</em>{% endif %}</a>{% if not loop.last %}, {% endif %}
-    {% endfor -%}
-  {% else -%}
-    <span class="bw-text-muted">No visible members</span>
-  {% endif -%}
-  {% if viewer_is_staff and viewers.hidden_members_count > 0 -%}
-    &middot; {{ viewers.hidden_members_count }} Hidden
-  {% endif -%}
-  {% if viewers.show_guests -%}
-    &middot; {{ viewers.spiders_online }} {{ viewers.spider_label }}
-    &middot; {{ viewers.guests_online }} {{ viewers.unknown_label }}
-  {% endif -%}
+<section class="bw-panel bw-viewers-strip" aria-label="Users viewing this topic" data-bw-presence-panel="{{ url_for('/api/presence/panel?scope=topic&id=' ~ topic.id) }}" data-bw-presence-interval="50000">
+  {% set scope_label = "Viewing this topic" %}
+  {% include "partials/viewers_strip_body.html" %}
 </section>
 {% endif -%}
 

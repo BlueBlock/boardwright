@@ -21,7 +21,7 @@ use crate::forum_handlers::{
     SiteChrome, ViewerContext, fmt_time, load_viewer_context, resolve_page_theme, resource_path,
 };
 use crate::security_headers::CspNonce;
-use crate::state::AppState;
+use crate::state::{AppState, LiveEvent};
 use crate::url::slugify;
 
 #[derive(Debug, Deserialize)]
@@ -384,6 +384,12 @@ pub async fn mod_topic_action_post(
             }
             let locked = action == "lock";
             ModRepo::set_topic_locked(&state.pool, tid, locked).await?;
+            let _ = state.live_tx.send(LiveEvent::TopicLockChanged {
+                topic_id,
+                board_id: topic.board_id,
+                is_locked: locked,
+                actor_id: Some(sess.user.id),
+            });
             AuditRepo::record(
                 &state.pool,
                 Some(sess.user.user_id()),
@@ -746,6 +752,13 @@ pub async fn mod_post_action_post(
                 return Err(WebError::Forbidden("Cannot delete this post.".to_string()));
             }
             ModRepo::soft_delete_post(&state.pool, pid, sess.user.user_id(), reason).await?;
+            let _ = state.live_tx.send(LiveEvent::PostDeleted {
+                topic_id: post.topic_id,
+                board_id: post.board_id,
+                post_id,
+                actor_id: Some(sess.user.id),
+                is_deleted: true,
+            });
             AuditRepo::record(
                 &state.pool,
                 Some(sess.user.user_id()),
@@ -767,6 +780,13 @@ pub async fn mod_post_action_post(
                 return Err(WebError::Forbidden("Cannot restore this post.".to_string()));
             }
             ModRepo::restore_post(&state.pool, pid).await?;
+            let _ = state.live_tx.send(LiveEvent::PostDeleted {
+                topic_id: post.topic_id,
+                board_id: post.board_id,
+                post_id,
+                actor_id: Some(sess.user.id),
+                is_deleted: false,
+            });
             AuditRepo::record(
                 &state.pool,
                 Some(sess.user.user_id()),
@@ -861,6 +881,10 @@ pub async fn post_report_post(
         &form.reason,
     )
     .await?;
+    let _ = state.live_tx.send(LiveEvent::ModQueueUpdate {
+        delta: 1,
+        kind: "post_report".to_string(),
+    });
     Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{post_id}"))).into_response())
 }
 

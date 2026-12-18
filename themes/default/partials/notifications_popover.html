@@ -1,16 +1,26 @@
-<div class="bw-notif-popover" style="padding: 10px;">
-  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+<div class="bw-popover-inner">
+  <div class="bw-popover-head">
     <strong>Recent Alerts</strong>
-    <a href="{{ url_for('/notifications') }}">View all</a>
+    <div style="display: flex; gap: 6px; align-items: center;">
+      <form method="post" action="{{ url_for('/notifications/read') }}" data-bw-popover-mark-all style="display: inline;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="bw-btn bw-btn--sm" type="submit">Mark all read</button>
+      </form>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/notifications') }}">View all</a>
+    </div>
   </div>
   {% if notifications | length == 0 -%}
-    <p><small>No notifications.</small></p>
+    <p class="bw-popover-empty">No recent alerts.</p>
   {% else -%}
-    {% for n in notifications -%}
-    <div style="padding: 4px 0; border-bottom: 1px solid var(--bw-border-subtle);">
-      <a href="{{ n.url }}">{{ n.kind }} — {{ n.actor_name }}</a>
-      <small>({{ n.created_label }})</small>
-    </div>
-    {% endfor -%}
+    <ul class="bw-popover-list">
+      {% for n in notifications -%}
+      <li class="bw-popover-item{% if not n.is_read %} is-unread{% endif %}">
+        <a href="{{ n.url }}">
+          <span class="bw-popover-title">{{ n.kind | replace("_", " ") }} &mdash; {{ n.actor_name }}</span>
+          <time class="bw-popover-time" datetime="{{ n.created_iso }}">{{ n.created_label }}</time>
+        </a>
+      </li>
+      {% endfor -%}
+    </ul>
   {% endif -%}
 </div>

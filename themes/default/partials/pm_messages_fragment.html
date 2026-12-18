@@ -1,0 +1,18 @@
+{% for m in messages -%}
+<article id="pm-{{ m.id }}" class="bw-panel bw-pm-message is-new" style="padding: 16px;">
+  <header style="display: flex; justify-content: space-between; margin-bottom: 8px;">
+    <div>
+      {% if m.sender_url %}<a href="{{ m.sender_url }}"><strong>{{ m.sender_name }}</strong></a>{% else %}<strong>{{ m.sender_name }}</strong>{% endif %}
+      {% if m.sender_group %} &middot; <small>{{ m.sender_group }}</small>{% endif %}
+    </div>
+    <small><time datetime="{{ m.created_iso }}">{{ m.created_label }}</time></small>
+  </header>
+  <div class="bw-post-body">{{ m.body_html | safe }}</div>
+  <form method="post" action="{{ url_for('/messages/' ~ conversation_id ~ '/report') }}" style="margin-top: 8px; display: flex; gap: 6px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="message_id" value="{{ m.id }}">
+    <input type="text" name="reason" placeholder="Report PM reason..." required style="padding: 4px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Report</button>
+  </form>
+</article>
+{% endfor -%}

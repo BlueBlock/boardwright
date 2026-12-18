@@ -18,6 +18,11 @@
   {% endfor -%}
 {% endif -%}
 
+<div id="bw-live-activity-bar" class="bw-alert bw-alert--info bw-activity-live-bar" data-bw-sse-scope="index" role="status" hidden>
+  <span data-bw-activity-text>New forum activity</span>
+  <a class="bw-btn bw-btn--sm bw-btn--primary" href="{{ url_for('/') }}">Refresh list</a>
+</div>
+
 <div class="bw-toolbar">
   <div class="bw-toolbar-group">
     {% if viewer_authenticated -%}
@@ -66,7 +71,7 @@
         </thead>
         <tbody>
           {% for b in cat.boards -%}
-          <tr class="bw-board-row{% if b.has_unread %} is-unread{% endif %}">
+          <tr class="bw-board-row{% if b.has_unread %} is-unread{% endif %}" data-board-id="{{ b.id }}">
             <td class="bw-col-icon">
               {% if b.redirect_url -%}
                 {{ icons.icon("external", "Redirect board") }}
@@ -172,28 +177,8 @@
   </div>
   <div class="bw-info-grid">
     {% if online -%}
-    <div class="bw-info-box bw-info-box--wide">
-      <h3><a href="{{ online.who_url }}">Users Online</a> (Last {{ online.window_minutes }} min)</h3>
-      <div class="bw-online-counts">
-        <strong>{{ online.total_members_online }}</strong> Members{% if viewer_is_staff and online.hidden_members_count > 0 %} ({{ online.hidden_members_count }} Hidden){% endif %}
-        {% if online.show_guests -%}
-          &middot; <strong>{{ online.spiders_online }}</strong> {{ online.spider_label }}
-          &middot; <strong>{{ online.guests_online }}</strong> {{ online.unknown_label }}
-        {% endif -%}
-      </div>
-      <div class="bw-online-list">
-        {% if online.members | length > 0 -%}
-          {% for m in online.members -%}
-            <a href="{{ m.url }}" class="bw-online-user"><span class="bw-online-dot" aria-hidden="true"></span>{{ m.display_name }}{% if m.is_hidden %} <em>(Hidden)</em>{% endif %}</a>{% if not loop.last %}, {% endif %}
-          {% endfor -%}
-        {% else -%}
-          <span class="bw-text-muted">No visible members active in the last {{ online.window_minutes }} minutes.</span>
-        {% endif -%}
-      </div>
-      <div class="bw-text-muted" style="font-size: 0.82rem; margin-top: 4px;">
-        Most Members Online Today: <strong>{{ online.peak_today_members }}</strong>
-        &middot; Most Members Online Ever: <strong>{{ online.peak_ever_members }}</strong>{% if online.peak_ever_label %} ({{ online.peak_ever_label }}){% endif %}
-      </div>
+    <div class="bw-info-box bw-info-box--wide" data-bw-presence-panel="{{ url_for('/api/presence/panel?scope=index') }}" data-bw-presence-interval="50000">
+      {% include "partials/online_index_box.html" %}
     </div>
     {% endif -%}
     {% if stats -%}

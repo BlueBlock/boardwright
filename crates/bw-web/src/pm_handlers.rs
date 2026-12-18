@@ -20,7 +20,7 @@ use crate::forum_handlers::{
     SiteChrome, fmt_time, load_viewer_context, resolve_page_theme, resource_path,
 };
 use crate::security_headers::CspNonce;
-use crate::state::AppState;
+use crate::state::{AppState, LiveEvent};
 use crate::url::slugify;
 
 #[derive(Debug, Deserialize)]
@@ -28,6 +28,7 @@ pub struct PmListQuery {
     pub folder: Option<String>,
     #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub label: Option<i64>,
+    pub popover: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -119,14 +120,17 @@ pub async fn messages_list_get(
         }
     };
 
+    let is_popover = q.popover.as_deref() == Some("1");
+    let limit = if is_popover { 8 } else { 50 };
     let (convs, labels) = tokio::try_join!(
-        PmRepo::list_conversations(&state.pool, sess.user.user_id(), folder, 50, 0),
+        PmRepo::list_conversations(&state.pool, sess.user.user_id(), folder, limit, 0),
         PmRepo::list_labels(&state.pool, sess.user.user_id()),
     )?;
 
     let conv_vms: Vec<serde_json::Value> = convs
         .into_iter()
         .map(|c| {
+            let (last_iso, last_label) = fmt_time(c.last_message_at);
             serde_json::json!({
                 "id": c.id,
                 "subject": c.subject,
@@ -136,11 +140,25 @@ pub async fn messages_list_get(
                 "is_archived": c.is_archived,
                 "last_sender_name": c.last_sender_name,
                 "last_snippet": c.last_snippet,
-                "last_message_label": fmt_time(c.last_message_at).1,
+                "last_message_iso": last_iso,
+                "last_message_label": last_label,
                 "participants": c.participant_names.join(", "),
             })
         })
         .collect();
+
+    if is_popover {
+        let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
+        let tid = theme.id.clone();
+        let html = state.themes.load().render(
+            &tid,
+            "partials/messages_popover.html",
+            serde_json::json!({
+                "conversations": conv_vms,
+            }),
+        )?;
+        return Ok(Html(html).into_response());
+    }
 
     let label_vms: Vec<serde_json::Value> = labels
         .into_iter()
@@ -289,7 +307,7 @@ pub async fn messages_new_post(
     };
     let body_html = render_pm_html(&state.urls.base_path, body_raw, format);
 
-    let (conv_id, _msg_id, notify_users) = PmRepo::create_conversation(
+    let (conv_id, msg_id, notify_users) = PmRepo::create_conversation(
         &state.pool,
         CreatePmInput {
             sender_id: sess.user.user_id(),
@@ -304,7 +322,9 @@ pub async fn messages_new_post(
     )
     .await?;
 
-    // Best-effort in-app PM notification
+    let recipient_i64: Vec<i64> = notify_users.iter().map(|u| u.0).collect();
+    let pm_url = state.urls.url_for(&format!("/messages/{conv_id}"));
+    // Best-effort in-app PM notification + live SSE push
     for uid in notify_users {
         let _ = sqlx::query(
             "INSERT INTO notifications (user_id, kind, actor_id, target_type, target_id, payload)
@@ -319,7 +339,20 @@ pub async fn messages_new_post(
         }))
         .execute(&state.pool)
         .await;
+        let _ = state.live_tx.send(LiveEvent::UserAlert {
+            user_id: uid.0,
+            kind: "pm".to_string(),
+            title: format!("New PM from {}: {}", sess.user.display_name, subject),
+            url: pm_url.clone(),
+        });
     }
+    let _ = state.live_tx.send(LiveEvent::PmMessage {
+        conversation_id: conv_id,
+        message_id: msg_id,
+        sender_id: sess.user.id,
+        sender_name: sess.user.display_name.clone(),
+        recipient_ids: recipient_i64,
+    });
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/messages/{conv_id}"))).into_response())
 }
@@ -354,11 +387,15 @@ pub async fn message_thread_get(
         PmRepo::list_conversation_label_ids(&state.pool, conversation_id, sess.user.user_id()),
     )?;
 
-    if let Some(max_id) = messages.iter().map(|m| m.id).max()
-        && max_id > header.last_read_pm_id
-    {
-        PmRepo::mark_conversation_read(&state.pool, conversation_id, sess.user.user_id(), max_id)
-            .await?;
+    let last_msg_id = messages.iter().map(|m| m.id).max().unwrap_or(0);
+    if last_msg_id > header.last_read_pm_id {
+        PmRepo::mark_conversation_read(
+            &state.pool,
+            conversation_id,
+            sess.user.user_id(),
+            last_msg_id,
+        )
+        .await?;
     }
 
     let applied_set: HashSet<i64> = applied_label_ids.into_iter().collect();
@@ -380,6 +417,7 @@ pub async fn message_thread_get(
                     .map_or_else(String::new, slugify);
                 state.urls.url_for(&resource_path("users", uid, &slug))
             });
+            let (created_iso, created_label) = fmt_time(m.created_at);
             serde_json::json!({
                 "id": m.id,
                 "sender_name": m.sender_name_snapshot,
@@ -387,7 +425,8 @@ pub async fn message_thread_get(
                 "sender_group": m.sender_group_name,
                 "sender_custom_title": m.sender_custom_title,
                 "body_html": m.body_html_cache,
-                "created_label": fmt_time(m.created_at).1,
+                "created_iso": created_iso,
+                "created_label": created_label,
             })
         })
         .collect();
@@ -434,6 +473,7 @@ pub async fn message_thread_get(
                 "id": header.id,
                 "subject": header.subject,
                 "is_archived": header.is_archived,
+                "last_msg_id": last_msg_id,
             },
             "messages": msg_vms,
             "participants": part_vms,
@@ -483,7 +523,7 @@ pub async fn message_reply_post(
     };
     let body_html = render_pm_html(&state.urls.base_path, body_raw, format);
 
-    let (_msg_id, notify_users) = PmRepo::reply_conversation(
+    let (msg_id, notify_users) = PmRepo::reply_conversation(
         &state.pool,
         ReplyPmInput {
             conversation_id,
@@ -497,6 +537,8 @@ pub async fn message_reply_post(
     )
     .await?;
 
+    let recipient_i64: Vec<i64> = notify_users.iter().map(|u| u.0).collect();
+    let pm_url = state.urls.url_for(&format!("/messages/{conversation_id}"));
     for uid in notify_users {
         let _ = sqlx::query(
             "INSERT INTO notifications (user_id, kind, actor_id, target_type, target_id, payload)
@@ -508,7 +550,20 @@ pub async fn message_reply_post(
         .bind(serde_json::json!({ "actor_name": sess.user.display_name }))
         .execute(&state.pool)
         .await;
+        let _ = state.live_tx.send(LiveEvent::UserAlert {
+            user_id: uid.0,
+            kind: "pm".to_string(),
+            title: format!("New PM reply from {}", sess.user.display_name),
+            url: pm_url.clone(),
+        });
     }
+    let _ = state.live_tx.send(LiveEvent::PmMessage {
+        conversation_id,
+        message_id: msg_id,
+        sender_id: sess.user.id,
+        sender_name: sess.user.display_name.clone(),
+        recipient_ids: recipient_i64,
+    });
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/messages/{conversation_id}"))).into_response())
 }
@@ -691,6 +746,11 @@ pub async fn message_report_post(
     .execute(&state.pool)
     .await
     .map_err(bw_db::error::DbError::from)?;
+
+    let _ = state.live_tx.send(LiveEvent::ModQueueUpdate {
+        delta: 1,
+        kind: "pm_report".to_string(),
+    });
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/messages/{conversation_id}"))).into_response())
 }

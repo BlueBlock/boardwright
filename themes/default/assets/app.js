@@ -2034,19 +2034,51 @@
       return;
     }
 
-    function apply(el, date) {
-      if (Number.isNaN(date.getTime())) return;
-      if (!el.getAttribute("title") && el.textContent) {
-        el.setAttribute("title", el.textContent.trim());
-      }
-      el.textContent = fmt.format(date);
+    function formatRelative(date, nowMs) {
+      const diffSec = Math.floor((nowMs - date.getTime()) / 1000);
+      if (diffSec < 0 || diffSec >= 86400) return null;
+      if (diffSec < 45) return "Just now";
+      const mins = Math.floor(diffSec / 60);
+      if (mins < 60) return `${mins}m ago`;
+      const hrs = Math.floor(mins / 60);
+      return `${hrs}h ago`;
     }
 
-    document.querySelectorAll("time[datetime]").forEach((el) => {
-      const iso = el.getAttribute("datetime");
-      if (!iso) return;
-      apply(el, new Date(iso));
-    });
+    function apply(el, date, nowMs) {
+      if (Number.isNaN(date.getTime())) return;
+      const fullLocal = fmt.format(date);
+      if (!el.getAttribute("data-bw-orig-utc") && el.textContent) {
+        el.setAttribute("data-bw-orig-utc", el.textContent.trim());
+      }
+      const origUtc = el.getAttribute("data-bw-orig-utc");
+      el.setAttribute("title", origUtc ? `${fullLocal} (${origUtc})` : fullLocal);
+      if (el.hasAttribute("data-bw-local-clock")) {
+        el.textContent = fullLocal;
+        return;
+      }
+      const rel = formatRelative(date, nowMs);
+      el.textContent = rel !== null ? rel : fullLocal;
+    }
+
+    function refreshAll(root) {
+      const scope = root || document;
+      const nowMs = Date.now();
+      scope.querySelectorAll("time[datetime]").forEach((el) => {
+        if (el.hasAttribute("data-bw-local-clock")) return;
+        const iso = el.getAttribute("datetime");
+        if (!iso) return;
+        apply(el, new Date(iso), nowMs);
+      });
+    }
+
+    window._bwRefreshLocalTimes = refreshAll;
+    refreshAll(document);
+
+    setInterval(() => {
+      if (document.visibilityState === "visible") {
+        refreshAll(document);
+      }
+    }, 60000);
 
     const clocks = document.querySelectorAll("time[data-bw-local-clock]");
     if (clocks.length) {
@@ -2805,7 +2837,280 @@
     initReactionButtons();
     initMentionAutocomplete();
     initUnreadErgonomics();
+    initCrossTabSync();
+    initHeaderPopovers();
+    initDynamicPresence();
   });
+
+  function initCrossTabSync() {
+    if (typeof window.BroadcastChannel !== "function") return;
+    let channel;
+    try {
+      channel = new BroadcastChannel("bw:sync:v1");
+    } catch (_) {
+      return;
+    }
+
+    window._bwBroadcastSync = function (msg) {
+      if (!msg) return;
+      try {
+        channel.postMessage(msg);
+      } catch (_) {}
+    };
+
+    channel.onmessage = (ev) => {
+      const msg = ev && ev.data;
+      if (!msg || typeof msg !== "object") return;
+
+      if (window._bwSetBadges) {
+        window._bwSetBadges(msg);
+      }
+
+      if (msg.type === "topic_read" && msg.topic_id) {
+        document.querySelectorAll(`tr.bw-topic-row[data-topic-id="${msg.topic_id}"]`).forEach((row) => {
+          row.classList.remove("is-unread");
+          const pill = row.querySelector("[data-bw-unread-pill]");
+          if (pill) pill.remove();
+        });
+      } else if (msg.type === "board_read" && msg.board_id) {
+        document.querySelectorAll(`tr.bw-board-row[data-board-id="${msg.board_id}"]`).forEach((row) => {
+          row.classList.remove("is-unread");
+        });
+        document.querySelectorAll(`tr.bw-topic-row[data-board-id="${msg.board_id}"]`).forEach((row) => {
+          row.classList.remove("is-unread");
+          const pill = row.querySelector("[data-bw-unread-pill]");
+          if (pill) pill.remove();
+        });
+      } else if (msg.type === "all_read") {
+        document.querySelectorAll("tr.bw-topic-row.is-unread, tr.bw-board-row.is-unread").forEach((row) => {
+          row.classList.remove("is-unread");
+          const pill = row.querySelector("[data-bw-unread-pill]");
+          if (pill) pill.remove();
+        });
+        if (window._bwSetBadges) window._bwSetBadges({ unread_badge: "0" });
+      } else if (msg.type === "alerts_read") {
+        if (window._bwSetBadges) window._bwSetBadges({ unread_notifs_badge: "0" });
+      }
+    };
+
+    // On topic view load (when authenticated), broadcast that this topic was read so sibling tabs dim its row.
+    const postList = document.getElementById("bw-post-list");
+    const isAuth = document.body.getAttribute("data-bw-authenticated") === "1";
+    if (isAuth && postList) {
+      const tid = Number(postList.getAttribute("data-topic-id") || "0");
+      const unreadEl = document.getElementById("bw-nav-unread");
+      const badgeVal = unreadEl ? (unreadEl.getAttribute("data-count") || unreadEl.textContent || "0") : undefined;
+      if (tid > 0) {
+        window._bwBroadcastSync({
+          type: "topic_read",
+          topic_id: tid,
+          unread_badge: badgeVal
+        });
+      }
+    }
+
+    // Broadcast mark-all / mark-board read form submissions to sibling tabs.
+    document.querySelectorAll("form[action$='/mark-read']").forEach((form) => {
+      if (form.hasAttribute("data-bw-quick-mark-read")) return;
+      form.addEventListener("submit", () => {
+        const scopeIn = form.querySelector("input[name='scope']");
+        const boardIn = form.querySelector("input[name='board_id']");
+        const sc = scopeIn ? scopeIn.value : "";
+        if (sc === "all") {
+          window._bwBroadcastSync({ type: "all_read", unread_badge: "0" });
+        } else if (sc === "board" && boardIn) {
+          window._bwBroadcastSync({ type: "board_read", board_id: Number(boardIn.value || "0") });
+        }
+      });
+    });
+  }
+
+  function initHeaderPopovers() {
+    const wraps = Array.from(document.querySelectorAll("[data-bw-popover-wrap]"));
+    if (!wraps.length) return;
+
+    function closeAll(exceptWrap) {
+      wraps.forEach((w) => {
+        if (w === exceptWrap) return;
+        const trig = w.querySelector("[data-bw-popover-trigger]");
+        const panel = w.querySelector("[data-bw-popover-panel]");
+        if (panel) panel.hidden = true;
+        if (trig) trig.setAttribute("aria-expanded", "false");
+      });
+    }
+
+    wraps.forEach((wrap) => {
+      const trig = wrap.querySelector("[data-bw-popover-trigger]");
+      const panel = wrap.querySelector("[data-bw-popover-panel]");
+      if (!trig || !panel) return;
+      const url = trig.getAttribute("data-popover-url");
+      if (!url) return;
+
+      trig.addEventListener("click", async (e) => {
+        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+        e.preventDefault();
+        const wasOpen = !panel.hidden;
+        closeAll(wrap);
+        if (wasOpen) {
+          panel.hidden = true;
+          trig.setAttribute("aria-expanded", "false");
+          return;
+        }
+        panel.hidden = false;
+        trig.setAttribute("aria-expanded", "true");
+        panel.innerHTML = '<div class="bw-popover-inner"><p class="bw-popover-empty">Loading&hellip;</p></div>';
+        try {
+          const resp = await fetch(url, { headers: { accept: "text/html" } });
+          if (!resp.ok) {
+            window.location.assign(trig.href);
+            return;
+          }
+          panel.innerHTML = await resp.text();
+          if (window._bwRefreshLocalTimes) window._bwRefreshLocalTimes(panel);
+
+          const markAllForm = panel.querySelector("[data-bw-popover-mark-all]");
+          if (markAllForm) {
+            markAllForm.addEventListener("submit", async (se) => {
+              se.preventDefault();
+              try {
+                const r = await fetch(markAllForm.action, {
+                  method: "POST",
+                  headers: { accept: "application/json" },
+                  body: new URLSearchParams(new FormData(markAllForm))
+                });
+                if (!r.ok) {
+                  markAllForm.submit();
+                  return;
+                }
+                const d = await r.json();
+                panel.querySelectorAll(".bw-popover-item.is-unread").forEach((li) => li.classList.remove("is-unread"));
+                const nb = document.getElementById("bw-nav-notifs");
+                const nextVal = (d && typeof d.unread_notifs_badge === "string") ? d.unread_notifs_badge : "0";
+                if (nb) {
+                  nb.textContent = nextVal;
+                  nb.setAttribute("data-count", nextVal);
+                }
+                if (window._bwBroadcastSync) {
+                  window._bwBroadcastSync({ type: "alerts_read", unread_notifs_badge: nextVal });
+                }
+              } catch (_) {
+                markAllForm.submit();
+              }
+            });
+          }
+        } catch (_) {
+          panel.innerHTML = '<div class="bw-popover-inner"><p class="bw-popover-empty">Unable to load right now.</p></div>';
+        }
+      });
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!e.target || !e.target.closest || !e.target.closest("[data-bw-popover-wrap]")) {
+        closeAll(null);
+      }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeAll(null);
+    });
+  }
+
+  function initDynamicPresence() {
+    const enabled = document.body.getAttribute("data-bw-presence-refresh") === "1";
+    const liveMode = (document.body.getAttribute("data-bw-live-mode") || "banner").toLowerCase();
+    const panels = Array.from(document.querySelectorAll("[data-bw-presence-panel]"));
+    if (!enabled || liveMode === "off" || !panels.length) return;
+
+    let lastRefreshAt = Date.now();
+    const refreshPanel = async (el) => {
+      const url = el.getAttribute("data-bw-presence-panel");
+      if (!url) return;
+      try {
+        const resp = await fetch(url, { headers: { accept: "text/html" } });
+        if (!resp.ok || resp.status === 204) return;
+        const html = await resp.text();
+        if (html.trim()) {
+          el.innerHTML = html;
+          if (window._bwRefreshLocalTimes) window._bwRefreshLocalTimes(el);
+        }
+        lastRefreshAt = Date.now();
+      } catch (_) {}
+    };
+
+    const refreshAll = () => {
+      if (document.visibilityState !== "visible") return;
+      if (window._bwIsLivePaused && window._bwIsLivePaused()) return;
+      panels.forEach(refreshPanel);
+    };
+
+    window._bwResumePresenceRefresh = refreshAll;
+
+    panels.forEach((el) => {
+      const ms = Math.max(30000, Number(el.getAttribute("data-bw-presence-interval") || "50000"));
+      setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        if (window._bwIsLivePaused && window._bwIsLivePaused()) return;
+        refreshPanel(el);
+      }, ms);
+    });
+
+    const manualBtn = document.querySelector("[data-bw-who-refresh]");
+    if (manualBtn) {
+      manualBtn.addEventListener("click", async () => {
+        manualBtn.disabled = true;
+        try {
+          for (const el of panels) await refreshPanel(el);
+        } finally {
+          manualBtn.disabled = false;
+        }
+      });
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && Date.now() - lastRefreshAt >= 30000) {
+        refreshAll();
+      }
+    });
+  }
+
+  window._bwBindDynamicPosts = function (nodes) {
+    if (!Array.isArray(nodes)) return;
+    nodes.forEach((node) => {
+      if (!node || !node.querySelectorAll) return;
+      node.querySelectorAll("[data-bw-copy-link]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const url = btn.getAttribute("data-bw-copy-link");
+          if (!url) return;
+          try {
+            const abs = new URL(url, window.location.origin).href;
+            await navigator.clipboard.writeText(abs);
+            const orig = btn.textContent;
+            btn.textContent = "Copied!";
+            setTimeout(() => { btn.textContent = orig; }, 1400);
+          } catch (_) {}
+        });
+      });
+      node.querySelectorAll("[data-bw-reaction-form]").forEach((form) => {
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const btn = form.querySelector("button");
+          const countEl = form.querySelector("[data-bw-rx-count]");
+          try {
+            const resp = await fetch(form.action, {
+              method: "POST",
+              headers: { accept: "application/json" },
+              body: new URLSearchParams(new FormData(form))
+            });
+            if (!resp.ok) { form.submit(); return; }
+            const data = await resp.json();
+            if (btn) btn.classList.toggle("bw-reaction-pill--active", Boolean(data.active));
+            if (countEl && typeof data.count === "number") countEl.textContent = String(data.count);
+          } catch (_) {
+            form.submit();
+          }
+        });
+      });
+    });
+  };
 
   function initUnreadErgonomics() {
     document.querySelectorAll("form[data-bw-quick-mark-read]").forEach((form) => {

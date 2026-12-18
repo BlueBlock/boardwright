@@ -24,8 +24,6 @@ use crate::error::WebError;
 use crate::state::AppState;
 use crate::url::AppUrl;
 
-pub const PENDING_2FA_COOKIE: &str = "bw_2fa_pending";
-
 #[derive(Debug, Clone)]
 pub struct AuthenticatedSession {
     pub user: UserRecord,
@@ -33,6 +31,7 @@ pub struct AuthenticatedSession {
     pub session_id_hash: Vec<u8>,
     pub csrf_token: String,
     pub is_2fa_enrollment_only: bool,
+    pub remember_me: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -40,12 +39,49 @@ pub struct AuthContext {
     pub session: Option<AuthenticatedSession>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieSameSite {
+    Lax,
+    Strict,
+}
+
+impl CookieSameSite {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Lax => "Lax",
+            Self::Strict => "Strict",
+        }
+    }
+}
+
+/// Canonical session cookie name using RFC 6265bis prefixes when HTTPS is enabled:
+/// - HTTPS + root path (`base_path == ""`): `__Host-bw_session` (host-only, `Secure`, `Path=/`)
+/// - HTTPS + subpath (e.g. `/forum`): `__Secure-bw_session` (`Secure`, `Path=/forum/`)
+/// - Plain HTTP (local dev): `bw_session`
 #[must_use]
 pub fn session_cookie_name(urls: &AppUrl) -> &'static str {
-    if urls.base_path.is_empty() && urls.is_https() {
-        "__Host-bw_session"
+    if urls.is_https() {
+        if urls.base_path.is_empty() {
+            "__Host-bw_session"
+        } else {
+            "__Secure-bw_session"
+        }
     } else {
         "bw_session"
+    }
+}
+
+/// Short-lived pre-auth 2FA challenge cookie name with the same RFC 6265bis prefix policy.
+#[must_use]
+pub fn pending_2fa_cookie_name(urls: &AppUrl) -> &'static str {
+    if urls.is_https() {
+        if urls.base_path.is_empty() {
+            "__Host-bw_2fa_pending"
+        } else {
+            "__Secure-bw_2fa_pending"
+        }
+    } else {
+        "bw_2fa_pending"
     }
 }
 
@@ -56,8 +92,13 @@ pub fn sha256_bytes(raw: &str) -> Vec<u8> {
     hasher.finalize().to_vec()
 }
 
+/// Extracts up to `max_candidates` non-empty, deduplicated cookie values matching `name`.
 #[must_use]
-pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub fn extract_cookies(headers: &HeaderMap, name: &str, max_candidates: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    if max_candidates == 0 {
+        return out;
+    }
     for val in headers.get_all(header::COOKIE) {
         let Ok(raw) = val.to_str() else {
             continue;
@@ -68,31 +109,136 @@ pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
             };
             if k.trim() == name {
                 let cleaned = v.trim();
-                if !cleaned.is_empty() {
-                    return Some(cleaned.to_string());
+                if !cleaned.is_empty() && !out.iter().any(|seen: &String| seen == cleaned) {
+                    out.push(cleaned.to_string());
+                    if out.len() >= max_candidates {
+                        return out;
+                    }
                 }
             }
         }
     }
-    None
+    out
+}
+
+#[must_use]
+pub fn extract_cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+    extract_cookies(headers, name, 1).into_iter().next()
+}
+
+/// Builds a strictly host-only (no `Domain=` attribute), `HttpOnly` `Set-Cookie` header value.
+#[must_use]
+pub fn build_set_cookie_with_same_site(
+    urls: &AppUrl,
+    name: &str,
+    value: &str,
+    max_age_secs: i64,
+    same_site: CookieSameSite,
+) -> String {
+    let secure = if urls.is_https() { "; Secure" } else { "" };
+    let clamped_max_age = max_age_secs.max(0);
+    format!(
+        "{name}={value}; Path={}; HttpOnly; SameSite={}; Max-Age={clamped_max_age}{secure}",
+        urls.cookie_path(),
+        same_site.as_str(),
+    )
 }
 
 #[must_use]
 pub fn build_set_cookie(urls: &AppUrl, name: &str, value: &str, max_age_secs: i64) -> String {
+    build_set_cookie_with_same_site(urls, name, value, max_age_secs, CookieSameSite::Lax)
+}
+
+/// Builds a matching expiry `Set-Cookie` header with both `Max-Age=0` and `Expires` epoch.
+#[must_use]
+pub fn build_clear_cookie_with_same_site(
+    urls: &AppUrl,
+    name: &str,
+    same_site: CookieSameSite,
+) -> String {
     let secure = if urls.is_https() { "; Secure" } else { "" };
     format!(
-        "{name}={value}; Path={}; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}",
-        urls.cookie_path()
+        "{name}=; Path={}; HttpOnly; SameSite={}; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT{secure}",
+        urls.cookie_path(),
+        same_site.as_str(),
     )
 }
 
 #[must_use]
 pub fn build_clear_cookie(urls: &AppUrl, name: &str) -> String {
-    let secure = if urls.is_https() { "; Secure" } else { "" };
-    format!(
-        "{name}=; Path={}; HttpOnly; SameSite=Lax; Max-Age=0{secure}",
-        urls.cookie_path()
-    )
+    build_clear_cookie_with_same_site(urls, name, CookieSameSite::Lax)
+}
+
+/// Returns `true` if the response already emits a `Set-Cookie` header for `name`.
+#[must_use]
+pub fn response_sets_cookie(headers: &HeaderMap, name: &str) -> bool {
+    headers.get_all(header::SET_COOKIE).iter().any(|val| {
+        val.to_str()
+            .ok()
+            .and_then(|raw| raw.split(';').next())
+            .and_then(|pair| pair.split_once('='))
+            .is_some_and(|(k, _)| k.trim() == name)
+    })
+}
+
+/// Extracts a bounded, control-character-free `User-Agent` string for session audit records.
+#[must_use]
+pub fn sanitize_user_agent(headers: &HeaderMap) -> String {
+    let raw = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim();
+    let cleaned: String = raw.chars().filter(|c| !c.is_control()).take(256).collect();
+    cleaned
+}
+
+/// Defense-in-depth same-origin check for unauthenticated state-changing auth forms
+/// (e.g. `POST /login`, `POST /2fa`): rejects explicit cross-origin requests while permitting
+/// non-browser clients that omit `Origin`/`Referer`.
+pub fn verify_optional_same_origin(state: &AppState, headers: &HeaderMap) -> Result<(), WebError> {
+    let expected_origin = Url::parse(&state.urls.public_url)
+        .map_err(|_| WebError::Internal("invalid public_url".to_string()))?
+        .origin()
+        .ascii_serialization();
+
+    let origin_header = headers
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let referer_header = headers
+        .get(header::REFERER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let url_source = match origin_header {
+        Some(raw) if !raw.eq_ignore_ascii_case("null") => Some(raw),
+        Some(_) => {
+            if referer_header.is_none() {
+                return Err(WebError::Forbidden(
+                    "Invalid request origin; please reload and try again.".to_string(),
+                ));
+            }
+            referer_header
+        }
+        None => referer_header,
+    };
+
+    if let Some(raw_src) = url_source {
+        let Ok(parsed_src) = Url::parse(raw_src) else {
+            return Err(WebError::Forbidden(
+                "Invalid request origin; please reload and try again.".to_string(),
+            ));
+        };
+        if parsed_src.origin().ascii_serialization() != expected_origin {
+            return Err(WebError::Forbidden(
+                "Cross-origin request rejected.".to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Outer session resolver, 2FA-enrollment gate, and Layer 1 `PrivateForumGuard`.
@@ -115,53 +261,78 @@ pub async fn session_and_guard_middleware(
 
     let cookie_name = session_cookie_name(&state.urls);
     let mut cleared_invalid_cookie = false;
+    let mut refreshed_cookie: Option<String> = None;
     let mut auth_session: Option<AuthenticatedSession> = None;
 
-    if let Some(raw_token) = extract_cookie(req.headers(), cookie_name) {
-        let token_hash = sha256_bytes(&raw_token);
-        if let Ok(Some(sess_rec)) =
-            UserRepo::get_active_session_by_hash(&state.pool, &token_hash).await
-        {
-            let uid = UserId(sess_rec.user_id);
-            let user_opt = UserRepo::find_by_id(&state.pool, uid).await.ok().flatten();
-            let id_opt = RbacRepo::load_viewer_identity(&state.pool, uid)
-                .await
-                .ok()
-                .flatten();
-            let ip_full_ban =
-                AuthRepo::find_active_ban(&state.pool, Some(uid), None, Some(client_ip), &["full"])
+    let candidate_tokens = extract_cookies(req.headers(), cookie_name, 3);
+    if !candidate_tokens.is_empty() {
+        for raw_token in candidate_tokens {
+            let token_hash = sha256_bytes(&raw_token);
+            if let Ok(Some(sess_rec)) =
+                UserRepo::get_active_session_by_hash(&state.pool, &token_hash).await
+            {
+                let uid = UserId(sess_rec.user_id);
+                let user_opt = UserRepo::find_by_id(&state.pool, uid).await.ok().flatten();
+                let id_opt = RbacRepo::load_viewer_identity(&state.pool, uid)
                     .await
                     .ok()
                     .flatten();
+                let ip_full_ban = AuthRepo::find_active_ban(
+                    &state.pool,
+                    Some(uid),
+                    None,
+                    Some(client_ip),
+                    &["full"],
+                )
+                .await
+                .ok()
+                .flatten();
 
-            if let (Some(user), Some(identity), None) = (user_opt, id_opt, ip_full_ban)
-                && user.account_status() == AccountStatus::Active
-                && !identity.has_full_ban
-            {
-                // Write-amplification guard: refresh session expires_at at most once per hour.
-                if Utc::now() - sess_rec.last_seen_at > Duration::hours(1) {
-                    let ttl = if sess_rec.remember_me {
-                        Duration::days(30)
-                    } else {
-                        Duration::hours(24)
-                    };
-                    let _ =
-                        UserRepo::touch_session(&state.pool, &token_hash, Utc::now() + ttl).await;
+                if let (Some(user), Some(identity), None) = (user_opt, id_opt, ip_full_ban)
+                    && user.account_status() == AccountStatus::Active
+                    && !identity.has_full_ban
+                {
+                    // Write-amplification guard: refresh session expires_at and browser cookie
+                    // Max-Age at most once per hour so active sessions survive up to hard_expires_at.
+                    let now = Utc::now();
+                    if now - sess_rec.last_seen_at > Duration::hours(1) {
+                        let ttl = if sess_rec.remember_me {
+                            Duration::days(30)
+                        } else {
+                            Duration::hours(24)
+                        };
+                        let new_expires = (now + ttl).min(sess_rec.hard_expires_at);
+                        if UserRepo::touch_session(&state.pool, &token_hash, new_expires)
+                            .await
+                            .is_ok()
+                        {
+                            let remaining_secs = (new_expires - now).num_seconds().max(1);
+                            refreshed_cookie = Some(build_set_cookie(
+                                &state.urls,
+                                cookie_name,
+                                &raw_token,
+                                remaining_secs,
+                            ));
+                        }
+                    }
+
+                    let csrf_token = URL_SAFE_NO_PAD.encode(&sess_rec.csrf_secret);
+                    auth_session = Some(AuthenticatedSession {
+                        user,
+                        identity,
+                        session_id_hash: token_hash,
+                        csrf_token,
+                        is_2fa_enrollment_only: sess_rec.is_2fa_enrollment_only,
+                        remember_me: sess_rec.remember_me,
+                    });
+                    break;
                 }
-
-                let csrf_token = URL_SAFE_NO_PAD.encode(&sess_rec.csrf_secret);
-                auth_session = Some(AuthenticatedSession {
-                    user,
-                    identity,
-                    session_id_hash: token_hash,
-                    csrf_token,
-                    is_2fa_enrollment_only: sess_rec.is_2fa_enrollment_only,
-                });
-            } else {
                 let _ = UserRepo::delete_session(&state.pool, &token_hash).await;
                 cleared_invalid_cookie = true;
+                break;
             }
-        } else {
+        }
+        if auth_session.is_none() {
             cleared_invalid_cookie = true;
         }
     }
@@ -175,8 +346,13 @@ pub async fn session_and_guard_middleware(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
+    let is_partial_or_popover = req.uri().query().is_some_and(|q| {
+        q.split('&')
+            .any(|pair| pair == "partial=1" || pair == "popover=1")
+    });
     let is_trackable_nav = *req.method() == Method::GET
         && !req.headers().contains_key("hx-request")
+        && !is_partial_or_popover
         && is_presence_trackable_path(rel_path);
 
     // 1. Restricted 2FA-enrollment-only session gate
@@ -185,7 +361,20 @@ pub async fn session_and_guard_middleware(
         && !dev_switch_allowed
         && !is_2fa_enrollment_allowlisted(rel_path)
     {
-        return Redirect::to(&state.urls.url_for("/settings/account/2fa-setup")).into_response();
+        let mut res =
+            Redirect::to(&state.urls.url_for("/settings/account/2fa-setup")).into_response();
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        res.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Cookie"));
+        if let Some(ref cookie_val) = refreshed_cookie
+            && let Ok(hv) = HeaderValue::from_str(cookie_val)
+        {
+            res.headers_mut().append(header::SET_COOKIE, hv);
+        }
+        return res;
     }
 
     // 2. Layer 1 `PrivateForumGuard` when `allow_guest_access = false`
@@ -298,19 +487,28 @@ pub async fn session_and_guard_middleware(
 
     let mut res = next.run(req).await;
 
-    if is_authenticated && !res.headers().contains_key(header::CACHE_CONTROL) {
+    if let Some(ref cookie_val) = refreshed_cookie
+        && !response_sets_cookie(res.headers(), cookie_name)
+        && let Ok(hv) = HeaderValue::from_str(cookie_val)
+    {
+        res.headers_mut().append(header::SET_COOKIE, hv);
+    }
+
+    if cleared_invalid_cookie
+        && !response_sets_cookie(res.headers(), cookie_name)
+        && let Ok(hv) = HeaderValue::from_str(&build_clear_cookie(&state.urls, cookie_name))
+    {
+        res.headers_mut().append(header::SET_COOKIE, hv);
+    }
+
+    let sets_any_cookie = res.headers().contains_key(header::SET_COOKIE);
+    if sets_any_cookie || (is_authenticated && !res.headers().contains_key(header::CACHE_CONTROL)) {
         res.headers_mut().insert(
             header::CACHE_CONTROL,
             HeaderValue::from_static("private, no-store"),
         );
         res.headers_mut()
             .insert(header::VARY, HeaderValue::from_static("Cookie"));
-    }
-
-    if cleared_invalid_cookie
-        && let Ok(hv) = HeaderValue::from_str(&build_clear_cookie(&state.urls, cookie_name))
-    {
-        res.headers_mut().append(header::SET_COOKIE, hv);
     }
 
     res

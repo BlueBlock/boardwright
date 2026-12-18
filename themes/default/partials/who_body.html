@@ -1,0 +1,64 @@
+{% import "macros/ui.html" as ui %}
+<div class="bw-panel-body" style="padding: 12px 16px;">
+  <div class="bw-online-summary-bar">
+    <span><strong>{{ online.total_members_online }}</strong> Members Online{% if viewer_is_staff and online.hidden_members_count > 0 %} ({{ online.hidden_members_count }} Hidden){% endif %}</span>
+    {% if online.show_guests -%}
+    <span>&middot; <strong>{{ online.spiders_online }}</strong> {{ online.spider_label }}</span>
+    <span>&middot; <strong>{{ online.guests_online }}</strong> {{ online.unknown_label }}</span>
+    {% endif -%}
+    <span>&middot; Most Members Online Today: <strong>{{ online.peak_today_members }}</strong></span>
+    <span>&middot; Most Members Online Ever: <strong>{{ online.peak_ever_members }}</strong>{% if online.peak_ever_label %} ({{ online.peak_ever_label }}){% endif %}</span>
+    {% if updated_iso -%}
+    <span class="bw-text-muted">&middot; Updated <time datetime="{{ updated_iso }}">{{ updated_label }}</time></span>
+    {% endif -%}
+  </div>
+  {% if online.show_guests -%}
+  <div class="bw-toolbar" style="margin: 10px 0 0 0;">
+    <div class="bw-toolbar-group">
+      <a class="bw-btn bw-btn--sm{% if filter == 'all' %} bw-btn--primary{% endif %}" href="{{ url_for('/who') }}">All ({{ online.total_shown }})</a>
+      <a class="bw-btn bw-btn--sm{% if filter == 'members' %} bw-btn--primary{% endif %}" href="{{ url_for('/who?filter=members') }}">Members ({{ online.total_members_online }})</a>
+      <a class="bw-btn bw-btn--sm{% if filter == 'guests' %} bw-btn--primary{% endif %}" href="{{ url_for('/who?filter=guests') }}">{{ online.spider_label }} &amp; {{ online.unknown_label }} ({{ online.spiders_online + online.guests_online }})</a>
+    </div>
+  </div>
+  {% endif -%}
+</div>
+<table class="bw-table">
+  <thead>
+    <tr>
+      <th>User / Visitor</th>
+      <th>Location</th>
+      <th style="width: 170px;">Last Active</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows -%}
+    <tr>
+      <td>
+        {% if row.kind == 'member' and row.user_url -%}
+          <span class="bw-online-dot" title="Online now" aria-hidden="true"></span>
+          <a href="{{ row.user_url }}"><strong>{{ row.display_name }}</strong></a>
+          {% if row.group_name %}{{ ui.badge(row.group_name, "member") }}{% endif %}
+          {% if row.is_hidden %}{{ ui.badge("Hidden", "warn") }}{% endif %}
+        {% elif row.kind == 'spider' -%}
+          <span>{{ row.display_name }}</span>
+          {{ ui.badge(online.spider_label, "member") }}
+        {% else -%}
+          <span class="bw-text-muted">{{ row.display_name }}</span>
+        {% endif -%}
+      </td>
+      <td>
+        {% if row.location_url -%}
+          <a href="{{ row.location_url }}">{{ row.location_label }}</a>
+        {% else -%}
+          {{ row.location_label }}
+        {% endif -%}
+      </td>
+      <td class="bw-text-muted"><time datetime="{{ row.last_seen_iso }}">{{ row.last_seen_label }}</time></td>
+    </tr>
+    {% else -%}
+    <tr>
+      <td colspan="3" class="bw-text-muted" style="padding: 16px;">No active users recorded in the last {{ online.window_minutes }} minutes.</td>
+    </tr>
+    {% endfor -%}
+  </tbody>
+</table>

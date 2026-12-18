@@ -1,0 +1,24 @@
+<div class="bw-popover-inner">
+  <div class="bw-popover-head">
+    <strong>Private Messages</strong>
+    <div style="display: flex; gap: 6px; align-items: center;">
+      <a class="bw-btn bw-btn--sm bw-btn--primary" href="{{ url_for('/messages/new') }}">New PM</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/messages') }}">Inbox</a>
+    </div>
+  </div>
+  {% if conversations | length == 0 -%}
+    <p class="bw-popover-empty">No private conversations yet.</p>
+  {% else -%}
+    <ul class="bw-popover-list">
+      {% for c in conversations -%}
+      <li class="bw-popover-item{% if c.unread %} is-unread{% endif %}">
+        <a href="{{ c.url }}">
+          <span class="bw-popover-title">{{ c.subject }}</span>
+          <span class="bw-popover-sub">{{ c.last_sender_name }}{% if c.last_snippet %}: {{ c.last_snippet }}{% endif %}</span>
+          <time class="bw-popover-time" datetime="{{ c.last_message_iso }}">{{ c.last_message_label }}</time>
+        </a>
+      </li>
+      {% endfor -%}
+    </ul>
+  {% endif -%}
+</div>

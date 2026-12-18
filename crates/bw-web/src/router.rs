@@ -61,7 +61,10 @@ use crate::forum_handlers::{
     search_get, topic_view_get,
 };
 use crate::legacy_redirect::legacy_smf_redirect_middleware;
-use crate::live_handlers::{live_catchup_get, topic_posts_after_get};
+use crate::live_handlers::{
+    live_catchup_get, pm_messages_after_get, post_fragment_get, presence_panel_get,
+    topic_posts_after_get,
+};
 use crate::metrics::metrics_counting_middleware;
 use crate::mod_handlers::{
     mod_approval_get, mod_approval_user_post, mod_audit_get, mod_ban_delete_post, mod_bans_get,
@@ -145,6 +148,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/topics/{topic_id}/tags", post(topic_tags_update_post))
         .route("/tags/{slug}", get(tag_topics_get))
         .route("/posts/{post_id}", get(post_permalink_get))
+        .route("/posts/{post_id}/fragment", get(post_fragment_get))
         .route(
             "/posts/{post_id}/edit",
             get(edit_post_get).post(edit_post_post),
@@ -261,6 +265,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/messages/{id}",
             get(message_thread_get).post(message_reply_post),
+        )
+        .route(
+            "/messages/{id}/after/{last_msg_id}",
+            get(pm_messages_after_get),
         )
         .route(
             "/messages/{id}/participants",
@@ -427,6 +435,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/plugins/reactions/toggle", post(reaction_toggle_post))
         .route("/events/stream", get(sse_events_get))
         .route("/api/live/catchup", get(live_catchup_get))
+        .route("/api/presence/panel", get(presence_panel_get))
         .route("/api/palette", get(command_palette_api_get))
         .route("/api/users/suggest", get(user_mention_suggest_get))
         .route("/.well-known/webfinger", get(webfinger_get))

@@ -31,6 +31,7 @@ pub struct ToggleBookmarkForm {
 #[derive(Debug, Deserialize)]
 pub struct WhoQuery {
     pub filter: Option<String>,
+    pub partial: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -286,6 +287,7 @@ pub async fn who_online_get(
                 _ => None,
             };
             let loc_url = r.location_url.map(|p| state.urls.url_for(&p));
+            let (last_iso, last_label) = fmt_time(r.last_seen_at);
             serde_json::json!({
                 "kind": r.kind,
                 "display_name": r.display_name,
@@ -295,13 +297,38 @@ pub async fn who_online_get(
                 "is_hidden": r.is_hidden,
                 "location_label": r.location_label,
                 "location_url": loc_url,
-                "last_seen_label": fmt_time(r.last_seen_at).1,
+                "last_seen_iso": last_iso,
+                "last_seen_label": last_label,
             })
         })
         .collect();
 
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
     let tid = theme.id.clone();
+    let (updated_iso, updated_label) = fmt_time(chrono::Utc::now());
+
+    if query.partial.as_deref() == Some("1") {
+        let html = state.themes.load().render(
+            &tid,
+            "partials/who_body.html",
+            serde_json::json!({
+                "theme": theme,
+                "viewer_is_staff": viewer_is_staff,
+                "filter": filter,
+                "online": online_vm,
+                "rows": rows_vm,
+                "updated_iso": updated_iso,
+                "updated_label": updated_label,
+            }),
+        )?;
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-store"),
+        );
+        return Ok((StatusCode::OK, headers, Html(html)).into_response());
+    }
+
     let html = state.themes.load().render(
         &tid,
         "pages/who.html",
@@ -320,6 +347,8 @@ pub async fn who_online_get(
             "filter": filter,
             "online": online_vm,
             "rows": rows_vm,
+            "updated_iso": updated_iso,
+            "updated_label": updated_label,
         }),
     )?;
     Ok(Html(html).into_response())

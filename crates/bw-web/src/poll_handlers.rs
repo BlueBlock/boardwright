@@ -10,7 +10,7 @@ use bw_db::polls::PollRepo;
 use crate::auth_middleware::{AuthContext, verify_csrf};
 use crate::error::WebError;
 use crate::forum_handlers::{load_viewer_context, resource_path};
-use crate::state::AppState;
+use crate::state::{AppState, LiveEvent};
 
 pub async fn poll_vote_post(
     State(state): State<AppState>,
@@ -61,6 +61,35 @@ pub async fn poll_vote_post(
     }
 
     PollRepo::cast_vote(&state.pool, poll_id, sess.user.user_id(), &choice_ids).await?;
+
+    if let Ok(Some(updated_view)) =
+        PollRepo::get_poll_view(&state.pool, poll_id, Some(sess.user.user_id())).await
+    {
+        let public_results = updated_view.poll.hide_results_mode == "always_visible";
+        let total_votes = updated_view.total_votes.max(1);
+        let choices = if public_results {
+            Some(
+                updated_view
+                    .choices
+                    .iter()
+                    .map(|c| {
+                        let pct = (i64::from(c.vote_count) * 100) / total_votes;
+                        (c.id, c.vote_count, pct)
+                    })
+                    .collect(),
+            )
+        } else {
+            None
+        };
+        let _ = state.live_tx.send(LiveEvent::PollUpdate {
+            topic_id,
+            board_id,
+            poll_id,
+            total_voters: updated_view.total_voters,
+            choices,
+            actor_id: Some(sess.user.id),
+        });
+    }
 
     let slug = view.topic_slug.as_deref().unwrap_or("");
     Ok(Redirect::to(&state.urls.url_for(&resource_path("topics", topic_id, slug))).into_response())
