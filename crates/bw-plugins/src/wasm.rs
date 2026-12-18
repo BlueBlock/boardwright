@@ -3,7 +3,7 @@
 //! tamper pinning, capability-escalation diffs, and circuit breaker.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -284,11 +284,27 @@ fn collect_files_recursive(
     Ok(())
 }
 
+fn run_with_large_stack<F, T>(f: F) -> Result<T, PluginError>
+where
+    F: FnOnce() -> Result<T, PluginError> + Send + 'static,
+    T: Send + 'static,
+{
+    std::thread::Builder::new()
+        .name("bw-pqc".to_string())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(f)
+        .map_err(|e| PluginError::Init(format!("spawn PQC thread: {e}")))?
+        .join()
+        .map_err(|_| PluginError::Init("PQC worker thread panicked".to_string()))?
+}
+
 /// Generates a fresh FIPS 204 ML-DSA-87 keypair for signing `.bwp` plugin bundles.
 pub fn generate_mldsa87_keypair()
 -> Result<(ml_dsa_87::PublicKey, ml_dsa_87::PrivateKey), PluginError> {
-    ml_dsa_87::try_keygen()
-        .map_err(|e| PluginError::Init(format!("ML-DSA-87 key generation failed: {e}")))
+    run_with_large_stack(|| {
+        ml_dsa_87::try_keygen()
+            .map_err(|e| PluginError::Init(format!("ML-DSA-87 key generation failed: {e}")))
+    })
 }
 
 /// Encodes an ML-DSA-87 public key (2,592 bytes) as algorithm-prefixed hex (`mldsa87:<hex>`).
@@ -308,10 +324,14 @@ pub fn sign_manifest_mldsa87(
     signing_key: &ml_dsa_87::PrivateKey,
     manifest_sha256: &str,
 ) -> Result<String, PluginError> {
-    let sig = signing_key
-        .try_sign(manifest_sha256.as_bytes(), BWP_SIGNATURE_CONTEXT)
-        .map_err(|e| PluginError::Init(format!("ML-DSA-87 signing failed: {e}")))?;
-    Ok(hex::encode(sig))
+    let sk = signing_key.clone();
+    let msg = manifest_sha256.as_bytes().to_vec();
+    run_with_large_stack(move || {
+        let sig = sk
+            .try_sign(&msg, BWP_SIGNATURE_CONTEXT)
+            .map_err(|e| PluginError::Init(format!("ML-DSA-87 signing failed: {e}")))?;
+        Ok(hex::encode(sig))
+    })
 }
 
 /// Generates a fresh FIPS 205 SLH-DSA-SHAKE-256f stateless hash-based keypair (Level 5).
@@ -346,10 +366,200 @@ pub fn sign_manifest_slhdsa256f(
     signing_key: &slh_dsa_shake_256f::PrivateKey,
     manifest_sha256: &str,
 ) -> Result<String, PluginError> {
-    let sig = signing_key
-        .try_sign(manifest_sha256.as_bytes(), BWP_SIGNATURE_CONTEXT, true)
-        .map_err(|e| PluginError::Init(format!("SLH-DSA-SHAKE-256f signing failed: {e}")))?;
-    Ok(hex::encode(sig))
+    let sk = signing_key.clone();
+    let msg = manifest_sha256.as_bytes().to_vec();
+    run_with_large_stack(move || {
+        let sig = sk
+            .try_sign(&msg, BWP_SIGNATURE_CONTEXT, true)
+            .map_err(|e| PluginError::Init(format!("SLH-DSA-SHAKE-256f signing failed: {e}")))?;
+        Ok(hex::encode(sig))
+    })
+}
+
+#[derive(Debug, Clone)]
+pub struct PackedBwpSummary {
+    pub manifest: PluginManifest,
+    pub out_path: PathBuf,
+    pub file_count: usize,
+    pub bundle_sha256: Vec<u8>,
+    pub signed_algorithms: Vec<String>,
+}
+
+fn should_skip_pack_entry(rel: &str) -> bool {
+    if is_signature_or_manifest_file(rel) || rel.ends_with(".bwp") {
+        return true;
+    }
+    let first = rel.split('/').next().unwrap_or("");
+    matches!(first, ".git" | "target" | "node_modules" | ".DS_Store")
+        || first.starts_with('.')
+        || rel.contains("/.git/")
+}
+
+fn decode_sk_hex(raw: &str, prefix: &str) -> Result<Vec<u8>, PluginError> {
+    let trimmed = raw.trim();
+    let hex_part = trimmed
+        .strip_prefix(&format!("{prefix}:"))
+        .unwrap_or(trimmed);
+    hex::decode(hex_part)
+        .map_err(|e| PluginError::Init(format!("invalid {prefix} secret key hex: {e}")))
+}
+
+/// Packages a plugin directory (`plugin.toml` + `plugin.wasm` + optional assets/templates) into a
+/// deterministic `.bwp` zip archive with `MANIFEST.sha256` and optional post-quantum signatures.
+pub fn pack_bwp_bundle(
+    dir: &Path,
+    out_path: &Path,
+    mldsa87_sk_hex: Option<&str>,
+    slhdsa256f_sk_hex: Option<&str>,
+) -> Result<PackedBwpSummary, PluginError> {
+    let dir = dir.to_path_buf();
+    let out_path = out_path.to_path_buf();
+    let mldsa87_sk_hex = mldsa87_sk_hex.map(ToOwned::to_owned);
+    let slhdsa256f_sk_hex = slhdsa256f_sk_hex.map(ToOwned::to_owned);
+    run_with_large_stack(move || {
+        pack_bwp_bundle_inner(
+            &dir,
+            &out_path,
+            mldsa87_sk_hex.as_deref(),
+            slhdsa256f_sk_hex.as_deref(),
+        )
+    })
+}
+
+fn pack_bwp_bundle_inner(
+    dir: &Path,
+    out_path: &Path,
+    mldsa87_sk_hex: Option<&str>,
+    slhdsa256f_sk_hex: Option<&str>,
+) -> Result<PackedBwpSummary, PluginError> {
+    let manifest_path = dir.join("plugin.toml");
+    let wasm_path = dir.join("plugin.wasm");
+    if !manifest_path.is_file() {
+        return Err(PluginError::Init(format!(
+            "missing plugin.toml in '{}'",
+            dir.display()
+        )));
+    }
+    if !wasm_path.is_file() {
+        return Err(PluginError::Init(format!(
+            "missing plugin.wasm in '{}' (build the WASM binary first)",
+            dir.display()
+        )));
+    }
+
+    let toml_str = std::fs::read_to_string(&manifest_path)
+        .map_err(|e| PluginError::Init(format!("read plugin.toml: {e}")))?;
+    let manifest: PluginManifest = toml::from_str(&toml_str)
+        .map_err(|e| PluginError::Init(format!("invalid plugin.toml: {e}")))?;
+    validate_plugin_manifest(&manifest)?;
+
+    let mut all_entries: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    collect_files_recursive(dir, dir, &mut all_entries)?;
+    let entries: BTreeMap<String, Vec<u8>> = all_entries
+        .into_iter()
+        .filter(|(rel, _)| !should_skip_pack_entry(rel))
+        .collect();
+
+    if entries
+        .get("plugin.wasm")
+        .is_none_or(|bytes| bytes.is_empty())
+    {
+        return Err(PluginError::Init(
+            "plugin.wasm is empty; build a valid WebAssembly module before packing".to_string(),
+        ));
+    }
+
+    let mut manifest_txt = String::new();
+    let mut agg_hasher = Sha256::new();
+    for (rel, bytes) in &entries {
+        let file_sha = hex::encode(Sha256::digest(bytes));
+        manifest_txt.push_str(&format!("{file_sha}  {rel}\n"));
+        agg_hasher.update(rel.as_bytes());
+        agg_hasher.update([0u8]);
+        agg_hasher.update(bytes);
+    }
+    let bundle_sha256 = agg_hasher.finalize().to_vec();
+
+    let mut signed_algorithms = Vec::new();
+    let mldsa_sig = if let Some(sk_hex) = mldsa87_sk_hex {
+        let raw = decode_sk_hex(sk_hex, "mldsa87")?;
+        let arr: [u8; ml_dsa_87::SK_LEN] = raw.try_into().map_err(|_| {
+            PluginError::Init(format!(
+                "invalid ML-DSA-87 secret key length (expected {} bytes)",
+                ml_dsa_87::SK_LEN
+            ))
+        })?;
+        let sk = ml_dsa_87::PrivateKey::try_from_bytes(arr)
+            .map_err(|e| PluginError::Init(format!("invalid ML-DSA-87 secret key: {e}")))?;
+        signed_algorithms.push("ml-dsa-87".to_string());
+        Some(sign_manifest_mldsa87(&sk, &manifest_txt)?)
+    } else {
+        None
+    };
+
+    let slhdsa_sig = if let Some(sk_hex) = slhdsa256f_sk_hex {
+        let raw = decode_sk_hex(sk_hex, "slhdsa256f")?;
+        let arr: [u8; slh_dsa_shake_256f::SK_LEN] = raw.try_into().map_err(|_| {
+            PluginError::Init(format!(
+                "invalid SLH-DSA-SHAKE-256f secret key length (expected {} bytes)",
+                slh_dsa_shake_256f::SK_LEN
+            ))
+        })?;
+        let sk = slh_dsa_shake_256f::PrivateKey::try_from_bytes(arr).map_err(|e| {
+            PluginError::Init(format!("invalid SLH-DSA-SHAKE-256f secret key: {e}"))
+        })?;
+        signed_algorithms.push("slh-dsa-shake-256f".to_string());
+        Some(sign_manifest_slhdsa256f(&sk, &manifest_txt)?)
+    } else {
+        None
+    };
+
+    if let Some(parent) = out_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| PluginError::Init(format!("create output dir: {e}")))?;
+    }
+
+    let file = std::fs::File::create(out_path)
+        .map_err(|e| PluginError::Init(format!("create '{}': {e}", out_path.display())))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    for (rel, bytes) in &entries {
+        zip.start_file(rel, opts)
+            .map_err(|e| PluginError::Init(format!("zip entry '{rel}': {e}")))?;
+        zip.write_all(bytes)
+            .map_err(|e| PluginError::Init(format!("write '{rel}': {e}")))?;
+    }
+    zip.start_file("MANIFEST.sha256", opts)
+        .map_err(|e| PluginError::Init(format!("zip MANIFEST.sha256: {e}")))?;
+    zip.write_all(manifest_txt.as_bytes())
+        .map_err(|e| PluginError::Init(format!("write MANIFEST.sha256: {e}")))?;
+
+    if let Some(sig) = mldsa_sig {
+        zip.start_file(BWP_SIGNATURE_FILE, opts)
+            .map_err(|e| PluginError::Init(format!("zip {BWP_SIGNATURE_FILE}: {e}")))?;
+        zip.write_all(sig.as_bytes())
+            .map_err(|e| PluginError::Init(format!("write {BWP_SIGNATURE_FILE}: {e}")))?;
+    }
+    if let Some(sig) = slhdsa_sig {
+        zip.start_file(BWP_SLHDSA_SIGNATURE_FILE, opts)
+            .map_err(|e| PluginError::Init(format!("zip {BWP_SLHDSA_SIGNATURE_FILE}: {e}")))?;
+        zip.write_all(sig.as_bytes())
+            .map_err(|e| PluginError::Init(format!("write {BWP_SLHDSA_SIGNATURE_FILE}: {e}")))?;
+    }
+    zip.finish()
+        .map_err(|e| PluginError::Init(format!("finish .bwp zip: {e}")))?;
+
+    Ok(PackedBwpSummary {
+        manifest,
+        out_path: out_path.to_path_buf(),
+        file_count: entries.len(),
+        bundle_sha256,
+        signed_algorithms,
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -359,6 +569,72 @@ pub struct VerifiedBwpBundle {
     pub verified_algorithms: Vec<String>,
     pub bundle_sha256: Vec<u8>,
     pub files: BTreeMap<String, Vec<u8>>,
+}
+
+/// Reads `plugin.toml` and `plugin.wasm` from a `.bwp` archive for local sandbox testing,
+/// checking path safety, manifest validity, and `MANIFEST.sha256` integrity without requiring
+/// trusted signing keys.
+pub fn read_bwp_for_local_test(bwp_path: &Path) -> Result<(PluginManifest, Vec<u8>), PluginError> {
+    let file = std::fs::File::open(bwp_path)
+        .map_err(|e| PluginError::Init(format!("failed to open {}: {e}", bwp_path.display())))?;
+    let mut archive =
+        ZipArchive::new(file).map_err(|e| PluginError::Init(format!("invalid .bwp zip: {e}")))?;
+
+    let mut files = BTreeMap::new();
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| PluginError::Init(e.to_string()))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let name = entry
+            .name()
+            .map_err(|e| PluginError::Init(e.to_string()))?
+            .replace('\\', "/");
+        if name.starts_with('/') || name.contains("..") {
+            return Err(PluginError::Init(format!(
+                "unsafe path entry in .bwp bundle: '{name}'"
+            )));
+        }
+        let mut buf = Vec::new();
+        entry
+            .read_to_end(&mut buf)
+            .map_err(|e| PluginError::Init(e.to_string()))?;
+        files.insert(name, buf);
+    }
+
+    let toml_bytes = files
+        .get("plugin.toml")
+        .ok_or_else(|| PluginError::Init("missing plugin.toml in .bwp bundle".to_string()))?;
+    let toml_str = std::str::from_utf8(toml_bytes)
+        .map_err(|e| PluginError::Init(format!("plugin.toml invalid UTF-8: {e}")))?;
+    let manifest: PluginManifest = toml::from_str(toml_str)
+        .map_err(|e| PluginError::Init(format!("invalid plugin.toml: {e}")))?;
+    validate_plugin_manifest(&manifest)?;
+
+    let wasm_bytes = files
+        .get("plugin.wasm")
+        .cloned()
+        .ok_or_else(|| PluginError::Init("missing plugin.wasm in .bwp bundle".to_string()))?;
+
+    if let Some(manifest_bytes) = files.get("MANIFEST.sha256") {
+        let mut computed = String::new();
+        for (rel, bytes) in &files {
+            if is_signature_or_manifest_file(rel) {
+                continue;
+            }
+            computed.push_str(&format!("{}  {rel}\n", hex::encode(Sha256::digest(bytes))));
+        }
+        let recorded = std::str::from_utf8(manifest_bytes).unwrap_or("");
+        if recorded.replace("\r\n", "\n") != computed {
+            return Err(PluginError::Init(
+                "MANIFEST.sha256 checksum mismatch inside .bwp bundle".to_string(),
+            ));
+        }
+    }
+
+    Ok((manifest, wasm_bytes))
 }
 
 /// Verifies a `.bwp` zip archive using `SignaturePolicy::AnyPqc`.
@@ -378,6 +654,25 @@ pub fn verify_bwp_bundle(
 /// Verifies a `.bwp` zip archive (manifest + `MANIFEST.sha256` + `SIGNATURE.mldsa87` and/or
 /// `SIGNATURE.slhdsa256f`) under an explicit post-quantum `SignaturePolicy`.
 pub fn verify_bwp_bundle_with_policy(
+    bwp_path: &Path,
+    official_pubkey_hex: Option<&str>,
+    trusted_author_keys_hex: &[String],
+    policy: SignaturePolicy,
+) -> Result<VerifiedBwpBundle, PluginError> {
+    let bwp_path = bwp_path.to_path_buf();
+    let official_pubkey_hex = official_pubkey_hex.map(ToOwned::to_owned);
+    let trusted_author_keys_hex = trusted_author_keys_hex.to_vec();
+    run_with_large_stack(move || {
+        verify_bwp_bundle_with_policy_inner(
+            &bwp_path,
+            official_pubkey_hex.as_deref(),
+            &trusted_author_keys_hex,
+            policy,
+        )
+    })
+}
+
+fn verify_bwp_bundle_with_policy_inner(
     bwp_path: &Path,
     official_pubkey_hex: Option<&str>,
     trusted_author_keys_hex: &[String],

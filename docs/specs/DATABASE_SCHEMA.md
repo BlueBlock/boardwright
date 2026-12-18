@@ -934,7 +934,7 @@ CREATE TABLE installed_plugins (
 |---|---|---|---|
 | `site.name` | `string` | `"Boardwright Forum"` | Public forum name |
 | `site.allow_guest_access` | `bool` | `true` | `false` enables strict private-forum isolation |
-| `site.hide_stats_from_guests` | `bool` | `false` | Hide Info Center stats/online list from guests |
+| `site.hide_stats_from_guests` | `bool` | `true` | Hide Info Center stats/online list from guests |
 | `registration.mode` | `string` | `"open"` | `open` \| `approval` \| `invite_only` \| `closed` |
 | `registration.require_email_verification` | `bool` | `true` | Verify email before activating |
 | `registration.unread_lookback_days` | `i32` | `0` | Baseline unread lookback for new users (`0` = mark all prior posts read at signup) |

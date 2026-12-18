@@ -1,3 +1,7 @@
+mod config_ops;
+mod ext_tools;
+mod schema_cmd;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -94,6 +98,21 @@ enum Command {
     Plugin {
         #[command(subcommand)]
         action: PluginCommand,
+    },
+    /// Scaffold and validate custom Boardwright themes
+    Theme {
+        #[command(subcommand)]
+        action: ThemeCommand,
+    },
+    /// Validate boardwright.toml or export/apply declarative forum configuration
+    Config {
+        #[command(subcommand)]
+        action: ConfigCommand,
+    },
+    /// Print authoritative machine-readable JSON Schemas (config, plugin, theme, features)
+    Schema {
+        /// Schema target: config | plugin | theme | features
+        target: String,
     },
     /// Export a self-contained static HTML "Time Capsule" archive of public boards
     Archive {
@@ -463,6 +482,95 @@ enum PluginCommand {
         /// Policy: "any_pqc" (default) or "require_dual_pqc"
         #[arg(long, default_value = "any_pqc")]
         policy: String,
+    },
+    /// Scaffold a new starter WASM plugin directory (plugin.toml, source template, AGENTS.md)
+    Init {
+        /// Plugin identifier (lowercase slug, e.g. my-banner)
+        id: String,
+        /// Parent directory where <id>/ will be created
+        #[arg(long, default_value = ".")]
+        out_dir: PathBuf,
+        /// Starter language template: rust | js | go
+        #[arg(long, default_value = "rust")]
+        lang: String,
+    },
+    /// Package a plugin directory into a deterministic .bwp bundle (with optional PQ signatures)
+    Pack {
+        /// Plugin directory containing plugin.toml and plugin.wasm
+        dir: PathBuf,
+        /// Output .bwp file path (defaults to <id>-<version>.bwp)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Path to ML-DSA-87 secret key hex file
+        #[arg(long)]
+        mldsa87_key: Option<PathBuf>,
+        /// Path to SLH-DSA-SHAKE-256f secret key hex file
+        #[arg(long)]
+        slhdsa256f_key: Option<PathBuf>,
+    },
+    /// Run a WASM plugin directory or .bwp bundle inside the Extism sandbox against synthetic inputs
+    Test {
+        /// Path to plugin directory or .bwp bundle
+        target: PathBuf,
+        /// Hook to test: all | render_slot | before_post_create | before_user_register | on_post_rendered | on_event
+        #[arg(long, default_value = "all")]
+        hook: String,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ThemeCommand {
+    /// Scaffold a disk-overridable child theme (theme.toml, assets/theme.css, AGENTS.md)
+    Init {
+        /// Theme identifier (lowercase slug, e.g. my-theme)
+        id: String,
+        /// Parent themes directory where <id>/ will be created
+        #[arg(long, default_value = "./themes")]
+        out_dir: PathBuf,
+        /// Parent theme ID to inherit from
+        #[arg(long, default_value = "default")]
+        extends: String,
+    },
+    /// Validate theme.toml, inheritance, MiniJinja templates, zero-CDN rules, and data-bw-* hooks
+    Validate {
+        /// Path to theme directory containing theme.toml
+        dir: PathBuf,
+        /// Optional themes root directory for resolving parent inheritance
+        #[arg(long)]
+        themes_dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Validate boardwright.toml (plus BW__* env overrides) without starting the server
+    Validate {
+        /// Path to boardwright.toml
+        #[arg(default_value = "./boardwright.toml")]
+        config: PathBuf,
+        /// Also verify database.url and 32-byte TOTP/webhook encryption keys
+        #[arg(long, default_value_t = false)]
+        require_secrets: bool,
+    },
+    /// Export non-secret forum structure (categories, boards, permissions, prefixes, settings) to TOML
+    Export {
+        /// PostgreSQL connection URL (or set DATABASE_URL)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// Output TOML file path (writes to stdout when omitted)
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Apply a declarative forum TOML configuration idempotently in a transaction (with --dry-run diff)
+    Apply {
+        /// Path to declarative forum config TOML file
+        file: PathBuf,
+        /// PostgreSQL connection URL (or set DATABASE_URL)
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        /// Preview diff without committing any database changes
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
     },
 }
 
@@ -1256,6 +1364,48 @@ async fn run(cli: Cli) -> Result<(), RunError> {
         }) => {
             run_bench(&database_url, iterations.max(1), warmup).await?;
         }
+        Some(Command::Theme {
+            action:
+                ThemeCommand::Init {
+                    id,
+                    out_dir,
+                    extends,
+                },
+        }) => {
+            ext_tools::cmd_theme_init(&id, &out_dir, &extends)?;
+        }
+        Some(Command::Theme {
+            action: ThemeCommand::Validate { dir, themes_dir },
+        }) => {
+            ext_tools::cmd_theme_validate(&dir, themes_dir.as_deref())?;
+        }
+        Some(Command::Config {
+            action:
+                ConfigCommand::Validate {
+                    config,
+                    require_secrets,
+                },
+        }) => {
+            config_ops::cmd_config_validate(&config, require_secrets)?;
+        }
+        Some(Command::Config {
+            action: ConfigCommand::Export { database_url, out },
+        }) => {
+            config_ops::cmd_config_export(&database_url, out.as_deref()).await?;
+        }
+        Some(Command::Config {
+            action:
+                ConfigCommand::Apply {
+                    file,
+                    database_url,
+                    dry_run,
+                },
+        }) => {
+            config_ops::cmd_config_apply(&file, &database_url, dry_run).await?;
+        }
+        Some(Command::Schema { target }) => {
+            schema_cmd::cmd_schema(&target)?;
+        }
     }
     Ok(())
 }
@@ -1572,6 +1722,25 @@ async fn run_plugin_cli(action: PluginCommand) -> Result<(), RunError> {
                 verified.index.plugins.len(),
                 verified.verified_algorithms.join(",")
             );
+        }
+        PluginCommand::Init { id, out_dir, lang } => {
+            ext_tools::cmd_plugin_init(&id, &out_dir, &lang)?;
+        }
+        PluginCommand::Pack {
+            dir,
+            out,
+            mldsa87_key,
+            slhdsa256f_key,
+        } => {
+            ext_tools::cmd_plugin_pack(
+                &dir,
+                out.as_deref(),
+                mldsa87_key.as_deref(),
+                slhdsa256f_key.as_deref(),
+            )?;
+        }
+        PluginCommand::Test { target, hook } => {
+            ext_tools::cmd_plugin_test(&target, &hook).await?;
         }
     }
     Ok(())

@@ -111,7 +111,7 @@ impl Default for SiteSettings {
         Self {
             site_name: "Boardwright Forum".to_string(),
             allow_guest_access: true,
-            hide_stats_from_guests: false,
+            hide_stats_from_guests: true,
             registration_mode: RegistrationMode::Open,
             require_email_verification: true,
             unread_lookback_days: 0,
@@ -353,4 +353,15 @@ fn get_bool(map: &HashMap<String, Value>, key: &str) -> Option<bool> {
 
 fn get_i64(map: &HashMap<String, Value>, key: &str) -> Option<i64> {
     map.get(key).and_then(Value::as_i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hide_stats_from_guests_defaults_to_true() {
+        let defaults = SiteSettings::default();
+        assert!(defaults.hide_stats_from_guests);
+    }
 }

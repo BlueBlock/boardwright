@@ -418,9 +418,12 @@ dependencies = [
  "bw-plugins",
  "bw-web",
  "clap",
+ "hex",
  "http",
+ "minijinja",
  "rand 0.8.8",
  "reqwest",
+ "serde",
  "serde_json",
  "sqlx",
  "tempfile",
@@ -429,6 +432,7 @@ dependencies = [
  "tower",
  "tracing-subscriber",
  "url",
+ "wat",
  "zeroize",
 ]
 

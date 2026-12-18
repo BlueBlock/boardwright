@@ -29,8 +29,11 @@ bw-import-xenforo = { path = "../bw-import-xenforo" }
 bw-plugins = { path = "../bw-plugins" }
 bw-web = { path = "../bw-web" }
 clap.workspace = true
+hex.workspace = true
 http.workspace = true
+minijinja.workspace = true
 rand.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
@@ -43,3 +46,4 @@ zeroize.workspace = true
 reqwest.workspace = true
 tempfile = "3"
 url.workspace = true
+wat = "1"

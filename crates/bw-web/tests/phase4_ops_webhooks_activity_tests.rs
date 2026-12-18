@@ -226,27 +226,10 @@ async fn activity_plugin_excludes_private_boards_and_respects_guest_visibility(p
     .expect("state");
     let app = build_router(state);
 
-    // Guest sees board index + /plugins/activity with only Public Lounge.
-    let res = app
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri("/plugins/activity")
-                .body(Body::empty())
-                .expect("req"),
-        )
-        .await
-        .expect("res");
-    assert_eq!(res.status(), StatusCode::OK);
-    let html = body_text(res).await;
-    assert!(html.contains("Public Lounge"));
-    assert!(!html.contains("Secret Vault"));
-
-    // Enabling hide_stats_from_guests redirects unauthenticated /plugins/activity to /login.
-    SettingsRepo::set_raw(&pool, "site.hide_stats_from_guests", json!(true), None)
-        .await
-        .expect("set hide_stats");
+    // Privacy-first default (BP-044): hide_stats_from_guests is true out of the box,
+    // redirecting unauthenticated /plugins/activity to /login.
     let hidden_res = app
+        .clone()
         .oneshot(
             Request::builder()
                 .uri("/plugins/activity")
@@ -262,6 +245,24 @@ async fn activity_plugin_excludes_private_boards_and_respects_guest_visibility(p
         .and_then(|v| v.to_str().ok())
         .unwrap_or("");
     assert!(loc.ends_with("/login"));
+
+    // Explicitly disabling hide_stats_from_guests lets guests view /plugins/activity with only Public Lounge.
+    SettingsRepo::set_raw(&pool, "site.hide_stats_from_guests", json!(false), None)
+        .await
+        .expect("set hide_stats false");
+    let res = app
+        .oneshot(
+            Request::builder()
+                .uri("/plugins/activity")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(res.status(), StatusCode::OK);
+    let html = body_text(res).await;
+    assert!(html.contains("Public Lounge"));
+    assert!(!html.contains("Secret Vault"));
 }
 
 #[test]

@@ -275,7 +275,7 @@ pub const FEATURE_CATALOG: &[FeatureDefinition] = &[
         label: "Hide Online Presence & Stats from Guests",
         description: "Hides Who's Online, Users Viewing strips, Info Center stats, and Activity Statistics from unauthenticated guests.",
         category: FeatureCategory::SecurityAndPrivacy,
-        default_enabled: false,
+        default_enabled: true,
         outbound_network: false,
     },
     FeatureDefinition {
