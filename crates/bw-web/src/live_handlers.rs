@@ -6,6 +6,7 @@
 //! - `GET /api/presence/panel` — dynamic Who's Online & Users Viewing partial refresh
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 
 use axum::Json;
 use axum::extract::{Extension, Path, Query, State};
@@ -27,8 +28,8 @@ use serde::Deserialize;
 use crate::auth_middleware::AuthContext;
 use crate::error::WebError;
 use crate::forum_handlers::{
-    effective_posts_per_page, fmt_time, human_size, load_viewer_context, resolve_page_theme,
-    resource_path,
+    canonical_url_for, effective_posts_per_page, fmt_time, format_post_share_refs, human_size,
+    load_viewer_context, resolve_page_theme, resource_path,
 };
 use crate::state::AppState;
 use crate::url::slugify;
@@ -313,6 +314,10 @@ pub async fn topic_posts_after_get(
         let can_report_post =
             auth.session.is_some() && eval.can_board(viewer, "post.report", board_id);
         let is_op = p.author_id.is_some() && p.author_id == topic.author_id;
+        let post_rel_path = format!("/posts/{}", p.id);
+        let canonical_permalink_url = canonical_url_for(&state.urls, &post_rel_path);
+        let (share_title, share_ref_md, share_ref_bbcode) =
+            format_post_share_refs(&topic.title, ordinal, &canonical_permalink_url);
 
         post_vms.push(serde_json::json!({
             "id": p.id,
@@ -347,7 +352,11 @@ pub async fn topic_posts_after_get(
             },
             "author_joined_label": p.author_joined_at.map(|ts| ts.format("%b %Y").to_string()),
             "author_signature_html": if hide_signatures { "" } else { &p.author_signature_html },
-            "permalink_url": state.urls.url_for(&format!("/posts/{}", p.id)),
+            "permalink_url": state.urls.url_for(&post_rel_path),
+            "canonical_permalink_url": canonical_permalink_url,
+            "share_title": share_title,
+            "share_ref_md": share_ref_md,
+            "share_ref_bbcode": share_ref_bbcode,
             "created_iso": created_iso,
             "created_label": created_label,
             "is_new": true,
@@ -395,6 +404,12 @@ pub async fn topic_posts_after_get(
         }
     }
 
+    let is_members_only_link = !state.allow_guest_access.load(Ordering::Relaxed)
+        || !eval.can_board(None, "board.view", board_id);
+    let default_post_format_str = match ctx.settings.default_post_format {
+        bw_core::types::BodyFormat::Markdown => "markdown",
+        bw_core::types::BodyFormat::SmfBbcode => "smf_bbcode",
+    };
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
     let count = post_vms.len();
@@ -409,10 +424,13 @@ pub async fn topic_posts_after_get(
             "viewer_is_staff": viewer_is_staff,
             "reactions_enabled": reactions_enabled,
             "can_reply": can_reply,
+            "default_post_format": default_post_format_str,
             "topic": {
                 "id": topic.id,
                 "board_id": topic.board_id,
+                "title": topic.title,
                 "is_locked": topic.is_locked,
+                "is_members_only_link": is_members_only_link,
             },
             "posts": post_vms,
         }),

@@ -62,6 +62,41 @@ impl ViewerContext {
     }
 }
 
+/// Builds a subpath-safe absolute canonical URL (`https://.../posts/{id}`).
+#[must_use]
+pub(crate) fn canonical_url_for(urls: &crate::url::AppUrl, rel_path: &str) -> String {
+    let base = urls.public_url.trim_end_matches('/');
+    let rel = urls.url_for(rel_path);
+    if !urls.base_path.is_empty() && base.ends_with(&urls.base_path) {
+        let stripped = rel.strip_prefix(&urls.base_path).unwrap_or(&rel);
+        format!("{base}{stripped}")
+    } else {
+        format!("{base}{rel}")
+    }
+}
+
+/// Formats `(share_title, markdown_ref, bbcode_ref)` for a post's Share popover (`BP-062`).
+#[must_use]
+pub(crate) fn format_post_share_refs(
+    topic_title: &str,
+    ordinal: i64,
+    canonical_url: &str,
+) -> (String, String, String) {
+    let clean_title: String = topic_title
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n'))
+        .collect();
+    let share_title = format!("{clean_title} (#{ordinal})");
+    let md_title = clean_title
+        .replace('\\', "\\\\")
+        .replace('[', "\\[")
+        .replace(']', "\\]");
+    let bb_title = clean_title.replace('[', "(").replace(']', ")");
+    let share_ref_md = format!("[{md_title} (#{ordinal})]({canonical_url})");
+    let share_ref_bbcode = format!("[url={canonical_url}]{bb_title} (#{ordinal})[/url]");
+    (share_title, share_ref_md, share_ref_bbcode)
+}
+
 pub async fn load_viewer_context(
     state: &AppState,
     auth: &AuthContext,
@@ -1933,6 +1968,10 @@ pub async fn topic_view_get(
 
         let hide_avatars_topic = auth.session.as_ref().is_some_and(|s| s.user.hide_avatars);
         let is_op = p.author_id.is_some() && p.author_id == topic.author_id;
+        let post_rel_path = format!("/posts/{}", p.id);
+        let canonical_permalink_url = canonical_url_for(&state.urls, &post_rel_path);
+        let (share_title, share_ref_md, share_ref_bbcode) =
+            format_post_share_refs(&topic.title, ordinal, &canonical_permalink_url);
         post_vms.push(serde_json::json!({
             "id": p.id,
             "ordinal": ordinal,
@@ -1970,7 +2009,11 @@ pub async fn topic_view_get(
             } else {
                 &p.author_signature_html
             },
-            "permalink_url": state.urls.url_for(&format!("/posts/{}", p.id)),
+            "permalink_url": state.urls.url_for(&post_rel_path),
+            "canonical_permalink_url": canonical_permalink_url,
+            "share_title": share_title,
+            "share_ref_md": share_ref_md,
+            "share_ref_bbcode": share_ref_bbcode,
             "created_iso": created_iso,
             "created_label": created_label,
             "is_new": is_new,
@@ -2099,11 +2142,14 @@ pub async fn topic_view_get(
             .flatten()
             .unwrap_or((false, String::new()));
 
+    let is_members_only_link = !state.allow_guest_access.load(Ordering::Relaxed)
+        || !eval.can_board(None, "board.view", board_id);
     let topic_vm = serde_json::json!({
         "id": topic.id,
         "board_id": topic.board_id,
         "title": topic.title,
         "base_url": topic_base_url,
+        "is_members_only_link": is_members_only_link,
         "author_id": topic.author_id,
         "prefix_name": topic_prefix_name,
         "author_name": topic.author_name_snapshot,

@@ -377,3 +377,22 @@ html[data-theme-id="retro-bbs"] .bw-popover-item.is-unread a {
 .bw-emoji-item, .bw-emoji-tone-btn {
   border-radius: 0;
 }
+
+/* Privacy-First Post Share Popover Retro BBS parity (BP-062) */
+html[data-theme-id="retro-bbs"] .bw-share-trigger,
+html[data-theme-id="retro-bbs"] .bw-share-url-input,
+html[data-theme-id="retro-bbs"] .bw-share-notice {
+  border-radius: 0;
+}
+
+html[data-theme-id="retro-bbs"] .bw-share-panel {
+  border-radius: 0;
+  border: 2px solid var(--bw-border-strong);
+  background: var(--bw-bg-surface);
+  box-shadow: none;
+}
+
+html[data-theme-id="retro-bbs"] .bw-share-notice {
+  border-style: dashed;
+  border-color: var(--bw-border-strong);
+}

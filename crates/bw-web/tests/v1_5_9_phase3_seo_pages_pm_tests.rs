@@ -651,3 +651,276 @@ async fn bp058_pm_attachments_fence_starred_pinned_and_lock(pool: PgPool) {
         .expect("res");
     assert_eq!(locked_reply.status(), StatusCode::BAD_REQUEST);
 }
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn bp062_post_share_popover_sse_and_private_notice(pool: PgPool) {
+    let (state, app, _tmp) = setup_env(&pool).await;
+    let (admin, admin_cookie, _admin_csrf) = seed_user(&pool, "share_admin", GroupId(1)).await;
+    let (member, member_cookie, member_csrf) =
+        seed_user(&pool, "share_member", REGISTERED_GROUP_ID).await;
+
+    let cat = ForumRepo::create_category(&pool, "Share Cat", "share-cat", 0)
+        .await
+        .expect("cat");
+    let priv_profile_id: i64 = sqlx::query_scalar(
+        "INSERT INTO permission_profiles (name, is_system) VALUES ('Share Restricted Profile', FALSE) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("profile");
+    sqlx::query(
+        "INSERT INTO board_permissions (profile_id, group_id, permission_key, effect)
+         VALUES ($1, 1, 'board.view', 'allow'), ($1, $2, 'board.view', 'deny')",
+    )
+    .bind(priv_profile_id)
+    .bind(bw_core::types::GUEST_GROUP_ID.0)
+    .execute(&pool)
+    .await
+    .expect("perm");
+
+    let pub_board = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        1,
+        "Public Share Board",
+        "public-share-board",
+        "Guest viewable",
+        0,
+        true,
+    )
+    .await
+    .expect("pub board");
+    let priv_board = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        priv_profile_id,
+        "Restricted Share Board",
+        "restricted-share-board",
+        "Staff/Members only",
+        1,
+        true,
+    )
+    .await
+    .expect("priv board");
+
+    let (pub_topic, pub_p1) = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(pub_board.id),
+            prefix_id: None,
+            author_id: member.user_id(),
+            author_name_snapshot: member.display_name.clone(),
+            title: "Build [Log] #1".to_string(),
+            slug: "build-log-1".to_string(),
+            body_raw: "Initial build post".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("pub topic");
+
+    let pub_p2 = ForumRepo::create_reply(
+        &pool,
+        bw_db::forum::CreateReplyInput {
+            topic_id: bw_core::types::TopicId(pub_topic.id),
+            author_id: admin.user_id(),
+            author_name_snapshot: admin.display_name.clone(),
+            subject: String::new(),
+            body_raw: "Live reply post".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("pub reply");
+
+    let (priv_topic, _priv_p1) = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(priv_board.id),
+            prefix_id: None,
+            author_id: admin.user_id(),
+            author_name_snapshot: admin.display_name.clone(),
+            title: "Staff Secret Plan".to_string(),
+            slug: "staff-secret-plan".to_string(),
+            body_raw: "Internal discussion".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("priv topic");
+
+    // 1. Public topic in public forum: Share popover present on desktop + mobile, full canonical URL,
+    // Markdown + BBCode forum refs, hidden Web Share button, NO members-only notice.
+    let tv_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/topics/{}-build-log-1", pub_topic.id))
+                .header(header::COOKIE, &member_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(tv_res.status(), StatusCode::OK);
+    let tv_html = body_str(tv_res).await;
+    let expected_url = format!("https://community.example.com/posts/{}", pub_p1.id);
+    assert!(tv_html.contains("bw-share-popover--desktop"));
+    assert!(tv_html.contains("bw-share-popover--mobile"));
+    assert!(tv_html.contains("bw-icon--share"));
+    assert!(tv_html.contains(&format!("value=\"{expected_url}\"")));
+    assert!(tv_html.contains(&format!("data-bw-copy-link=\"{expected_url}\"")));
+    assert!(tv_html.contains(&format!(
+        "data-bw-share-ref-md=\"[Build \\[Log\\] #1 (#1)]({expected_url})\""
+    )));
+    assert!(tv_html.contains(&format!(
+        "data-bw-share-ref-bbcode=\"[url={expected_url}]Build (Log) #1 (#1)[/url]\""
+    )));
+    assert!(tv_html.contains("data-bw-web-share"));
+    assert!(!tv_html.contains("data-bw-share-private"));
+
+    // 2. Retro-BBS theme renders `[Share]` ASCII label instead of SVG.
+    sqlx::query(
+        "UPDATE users SET theme_id = 'retro-bbs', color_scheme = 'amber-crt' WHERE id = $1",
+    )
+    .bind(member.id)
+    .execute(&pool)
+    .await
+    .expect("set retro-bbs");
+    let retro_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/topics/{}-build-log-1", pub_topic.id))
+                .header(header::COOKIE, &member_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(retro_res.status(), StatusCode::OK);
+    let retro_html = body_str(retro_res).await;
+    assert!(retro_html.contains("[Share]"));
+
+    // 3. Restricted board renders the members-only notice inside Share popover.
+    let priv_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/topics/{}-staff-secret-plan", priv_topic.id))
+                .header(header::COOKIE, &admin_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(priv_res.status(), StatusCode::OK);
+    let priv_html = body_str(priv_res).await;
+    assert!(priv_html.contains("data-bw-share-private"));
+    assert!(priv_html.contains("Members-only link"));
+
+    // 4. Live SSE fragment endpoint (/topics/{id}/posts/after/{id}) renders Share popover identically.
+    let sse_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/topics/{}/posts/after/{}",
+                    pub_topic.id, pub_p1.id
+                ))
+                .header(header::COOKIE, &member_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(sse_res.status(), StatusCode::OK);
+    let sse_json: serde_json::Value =
+        serde_json::from_str(&body_str(sse_res).await).expect("sse json");
+    let sse_html = sse_json["posts_html"].as_str().expect("posts_html");
+    let expected_p2_url = format!("https://community.example.com/posts/{}", pub_p2.id);
+    assert!(sse_html.contains("data-bw-share-popover"));
+    assert!(sse_html.contains(&expected_p2_url));
+    assert!(sse_html.contains("data-bw-copy-ref"));
+    assert!(!sse_html.contains("data-bw-share-private"));
+
+    // 5. Private Forum Mode turns public board Share popover into members-only notice (both SSR and SSE).
+    state.allow_guest_access.store(false, Ordering::Relaxed);
+    let pm_tv_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/topics/{}-build-log-1", pub_topic.id))
+                .header(header::COOKIE, &member_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert!(body_str(pm_tv_res).await.contains("data-bw-share-private"));
+
+    let pm_sse_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/topics/{}/posts/after/{}",
+                    pub_topic.id, pub_p1.id
+                ))
+                .header(header::COOKIE, &member_cookie)
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let pm_sse_json: serde_json::Value =
+        serde_json::from_str(&body_str(pm_sse_res).await).expect("pm sse json");
+    assert!(
+        pm_sse_json["posts_html"]
+            .as_str()
+            .expect("posts_html")
+            .contains("data-bw-share-private")
+    );
+
+    // 6. Pasting the generated Markdown Forum Reference into another topic feeds `topic_backlinks`.
+    state.allow_guest_access.store(true, Ordering::Relaxed);
+    let md_ref = format!("[Build \\[Log\\] #1 (#1)]({expected_url})");
+    let encoded_body: String =
+        url::form_urlencoded::byte_serialize(format!("Check out {md_ref} for specs.").as_bytes())
+            .collect();
+    let cross_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/boards/{}/new-topic", pub_board.id))
+                .header(header::COOKIE, &member_cookie)
+                .header(header::ORIGIN, "https://community.example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "_csrf={member_csrf}&title=Cross+Reference+Thread&body_format=markdown&body_raw={encoded_body}"
+                )))
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(cross_res.status(), StatusCode::SEE_OTHER);
+    let backlink_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM topic_backlinks WHERE target_topic_id = $1")
+            .bind(pub_topic.id)
+            .fetch_one(&pool)
+            .await
+            .expect("backlink count");
+    assert_eq!(backlink_count, 1);
+}

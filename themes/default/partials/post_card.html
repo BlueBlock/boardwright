@@ -1,3 +1,27 @@
+{% macro share_popover(p, topic, default_post_format, variant) -%}
+<details class="bw-share-popover bw-share-popover--{{ variant }}" data-bw-share-popover data-post-id="{{ p.id }}">
+  <summary class="bw-share-trigger" data-bw-share-toggle aria-label="Share post #{{ p.ordinal }}" title="Share post #{{ p.ordinal }}">
+    {{ icons.icon("share", "") }}
+  </summary>
+  <div class="bw-share-panel" role="dialog" aria-label="Share post #{{ p.ordinal }}">
+    <div class="bw-share-panel-head">
+      <strong>Share Post #{{ p.ordinal }}</strong>
+    </div>
+    <label class="bw-share-field">
+      <span class="bw-sr-only">Canonical post permalink</span>
+      <input type="text" readonly class="bw-share-url-input" data-bw-share-url value="{{ p.canonical_permalink_url | default(p.permalink_url, true) }}" aria-label="Post #{{ p.ordinal }} permalink">
+    </label>
+    <div class="bw-share-actions">
+      <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" data-bw-copy-link="{{ p.canonical_permalink_url | default(p.permalink_url, true) }}">Copy URL</button>
+      <button type="button" class="bw-btn bw-btn--sm" data-bw-copy-ref data-bw-share-ref-md="{{ p.share_ref_md }}" data-bw-share-ref-bbcode="{{ p.share_ref_bbcode }}" data-bw-default-format="{{ default_post_format | default('markdown', true) }}">Copy Forum Ref</button>
+      <button type="button" class="bw-btn bw-btn--sm" data-bw-web-share data-bw-share-title="{{ p.share_title }}" data-bw-share-url="{{ p.canonical_permalink_url | default(p.permalink_url, true) }}" hidden>Share via Device&hellip;</button>
+    </div>
+    {% if topic.is_members_only_link -%}
+    <div class="bw-share-notice" data-bw-share-private>Members-only link &mdash; sign-in required to view</div>
+    {% endif -%}
+  </div>
+</details>
+{%- endmacro %}
 {% if p.is_ignored_author -%}
 <details id="post-{{ p.id }}" class="bw-panel bw-ignored-post{% if p.is_new %} is-new{% endif %}" data-post-id="{{ p.id }}" style="padding: 10px 14px; margin-bottom: 10px;">
   <summary style="cursor: pointer;">Post #{{ p.ordinal }} by ignored user ({{ p.author_name }}){% if p.is_new %} &middot; New{% endif %} — Click to reveal</summary>
@@ -13,7 +37,10 @@
       {% if p.is_new %}{{ ui.badge("New", "new") }}{% endif %}
       {% if p.author_group %}{{ ui.badge(p.author_group, p.author_badge_variant) }}{% endif %}
     </div>
-    <a href="{{ p.permalink_url }}">#{{ p.ordinal }} &middot; <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time></a>
+    <div class="bw-post-mobile-meta">
+      <a href="{{ p.permalink_url }}">#{{ p.ordinal }} &middot; <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time></a>
+      {{ share_popover(p, topic, default_post_format, "mobile") }}
+    </div>
   </div>
 
   <div class="bw-post-grid">
@@ -40,9 +67,9 @@
 
     <div class="bw-post-main">
       <header class="bw-post-header">
-        <div>
+        <div class="bw-post-header-meta">
           <a href="{{ p.permalink_url }}"><strong>#{{ p.ordinal }}</strong></a>
-          <button type="button" class="bw-copy-link-btn" data-bw-copy-link="{{ p.permalink_url }}" title="Copy permalink to Post #{{ p.ordinal }}">Copy Link</button> &middot;
+          {{ share_popover(p, topic, default_post_format, "desktop") }} &middot;
           <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time>
           {% if p.is_new %}{{ ui.badge("New", "new") }}{% endif %}
           {% if p.is_deleted %}{{ ui.badge("Deleted", "warn") }}{% endif %}

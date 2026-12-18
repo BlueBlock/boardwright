@@ -399,7 +399,7 @@ test.describe("Boardwright real-browser E2E suite", () => {
     await page.locator(".bw-topic-row a.bw-board-name").first().click();
     await page.waitForLoadState("load");
     await expect(page.locator(".bw-post-author .bw-badge--op").first()).toBeVisible();
-    await expect(page.locator("[data-bw-copy-link]").first()).toBeVisible();
+    await expect(page.locator(".bw-post-header [data-bw-share-toggle]").first()).toBeVisible();
     await expect(page.locator("[data-bw-composer-toolbar]")).toBeVisible();
 
     // Click 1-click Quote -> populates Quick Reply Visual editor & synced textarea
@@ -748,6 +748,166 @@ test.describe("Boardwright real-browser E2E suite", () => {
     );
     expect(overflow, "v1.5.9 retro-bbs mobile should not overflow").toBeLessThanOrEqual(8);
     await snap(page, "33-v159-retro-bbs-mobile.png", "v1.5.9 Custom Page (Retro-BBS Mobile 390x844)", "mobile");
+
+    inv.assertClean();
+    await ctx.close();
+  });
+
+  test("12. BP-062 Privacy-First Post Share Icon, Popover, Forum Ref Copy, Mobile Web Share & Retro-BBS Parity", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // 1. Desktop (Midnight): open Share popover on a public board topic
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+
+    const desktopPop = page.locator(".bw-post-header [data-bw-share-popover]").first();
+    const desktopTrigger = desktopPop.locator("[data-bw-share-toggle]");
+    await expect(desktopTrigger).toBeVisible();
+    await desktopTrigger.click();
+    await expect(desktopPop.locator(".bw-share-panel")).toBeVisible();
+
+    const urlInput = desktopPop.locator("input.bw-share-url-input");
+    const canonicalUrl = await urlInput.inputValue();
+    expect(canonicalUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/posts\/\d+$/);
+
+    // Copy URL button copies canonical permalink and flashes "Copied!"
+    const copyUrlBtn = desktopPop.locator("[data-bw-copy-link]");
+    await copyUrlBtn.click();
+    await expect(copyUrlBtn).toHaveText("Copied!");
+    const clipUrl = await page.evaluate(() => navigator.clipboard.readText());
+    expect(clipUrl).toBe(canonicalUrl);
+
+    // Copy Forum Ref copies Markdown link matching default format
+    const copyRefBtn = desktopPop.locator("[data-bw-copy-ref]");
+    await copyRefBtn.click();
+    await expect(copyRefBtn).toHaveText("Copied!");
+    const clipMd = await page.evaluate(() => navigator.clipboard.readText());
+    expect(clipMd).toContain(`(${canonicalUrl})`);
+    expect(clipMd).toContain("(#1)");
+
+    // Switch Quick Reply format to BBCode -> Copy Forum Ref copies BBCode [url=...]
+    const fmtSelect = page.locator("#quick-reply select[name='body_format']");
+    if (await fmtSelect.count()) {
+      await fmtSelect.selectOption("smf_bbcode");
+      await copyRefBtn.click();
+      const clipBb = await page.evaluate(() => navigator.clipboard.readText());
+      expect(clipBb).toContain(`[url=${canonicalUrl}]`);
+      expect(clipBb).toContain("[/url]");
+      await fmtSelect.selectOption("markdown");
+    }
+
+    // Progressive Web Share button is hidden when navigator.share is unsupported
+    await expect(desktopPop.locator("[data-bw-web-share]")).toBeHidden();
+    // Public board must NOT show members-only link notice
+    await expect(desktopPop.locator("[data-bw-share-private]")).toHaveCount(0);
+    await snap(page, "34-bp062-share-popover-desktop.png", "BP-062 Post Share Popover (Midnight Desktop)", "desktop");
+
+    // Escape closes the popover cleanly
+    await page.keyboard.press("Escape");
+    await expect(desktopPop.locator(".bw-share-panel")).toBeHidden();
+
+    // 2. Restricted board (Staff Lounge): Share popover shows "Members-only link" notice
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name", { hasText: "Staff Lounge" }).first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    const staffPop = page.locator(".bw-post-header [data-bw-share-popover]").first();
+    await staffPop.locator("[data-bw-share-toggle]").click();
+    await expect(staffPop.locator("[data-bw-share-private]")).toContainText("Members-only link");
+
+    // 3. Light scheme desktop screenshot
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.selectOption("select[name='theme_id']", "");
+    await page.fill("input[name='color_scheme']", "light");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-post-header [data-bw-share-popover]").first().locator("[data-bw-share-toggle]").click();
+    await snap(page, "35-bp062-share-popover-light.png", "BP-062 Post Share Popover (Light Desktop)", "desktop");
+
+    // 4. Mobile (390x844) with Web Share API supported: mobile bar trigger visible, desktop duplicate hidden, Share via Device works, zero overflow
+    const mobCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await mobCtx.addInitScript(() => {
+      window.__bwSharedPayloads = [];
+      Object.defineProperty(navigator, "share", {
+        configurable: true,
+        writable: true,
+        value: async (data) => {
+          window.__bwSharedPayloads.push(data);
+        },
+      });
+    });
+    const mobPage = await mobCtx.newPage();
+    const mobInv = attachInvariants(mobPage);
+    await loginAsAdmin(mobPage);
+    await mobPage.goto("/", { waitUntil: "load" });
+    await mobPage.locator("a.bw-board-name").first().click();
+    await mobPage.waitForLoadState("load");
+    await mobPage.locator(".bw-topic-row a.bw-board-name").first().click();
+    await mobPage.waitForLoadState("load");
+
+    const mobPop = mobPage.locator(".bw-post-mobile-bar [data-bw-share-popover]").first();
+    await expect(mobPop.locator("[data-bw-share-toggle]")).toBeVisible();
+    await expect(mobPage.locator(".bw-post-header [data-bw-share-popover]").first()).toBeHidden();
+    await mobPop.locator("[data-bw-share-toggle]").click();
+    await expect(mobPop.locator(".bw-share-panel")).toBeVisible();
+
+    const webShareBtn = mobPop.locator("[data-bw-web-share]");
+    await expect(webShareBtn).toBeVisible();
+    await webShareBtn.click();
+    const shared = await mobPage.evaluate(() => window.__bwSharedPayloads);
+    expect(shared.length).toBe(1);
+    expect(shared[0].url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/posts\/\d+$/);
+    const mobOverflow = await mobPage.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    );
+    expect(mobOverflow, "BP-062 mobile share popover should not overflow").toBeLessThanOrEqual(8);
+    await snap(mobPage, "36-bp062-share-popover-mobile.png", "BP-062 Post Share Popover + Web Share (Mobile 390x844)", "mobile");
+    mobInv.assertClean();
+    await mobCtx.close();
+
+    // 5. Retro-BBS theme renders [Share] ASCII trigger and crisp square-bordered popover
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.selectOption("select[name='theme_id']", "retro-bbs");
+    await page.fill("input[name='color_scheme']", "amber-crt");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    const retroPop = page.locator(".bw-post-header [data-bw-share-popover]").first();
+    await expect(retroPop.locator("[data-bw-share-toggle]")).toContainText("[Share]");
+    await retroPop.locator("[data-bw-share-toggle]").click();
+    await expect(retroPop.locator(".bw-share-panel")).toBeVisible();
+    await snap(page, "37-bp062-share-popover-retro-bbs.png", "BP-062 Post Share Popover (Retro-BBS Amber CRT)", "desktop");
+
+    // Reset admin preference back to default midnight
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.selectOption("select[name='theme_id']", "");
+    await page.fill("input[name='color_scheme']", "midnight");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
 
     inv.assertClean();
     await ctx.close();

@@ -1469,7 +1469,8 @@ a:hover {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
     padding: 8px 12px;
     background: var(--bw-bg-subtle);
     border-bottom: 1px var(--bw-border-style) var(--bw-border-subtle);
@@ -1478,7 +1479,23 @@ a:hover {
   .bw-post-mobile-user {
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .bw-post-mobile-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 0.78rem;
+    color: var(--bw-text-muted);
+    white-space: nowrap;
+  }
+
+  .bw-post-header .bw-share-popover {
+    display: none;
   }
 
   .bw-post-mobile-user img {
@@ -2684,6 +2701,106 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
 .bw-copy-link-btn:focus-visible {
   color: var(--bw-accent);
   border-color: var(--bw-border-subtle);
+}
+
+/* Privacy-First Post Share Icon & Popover (BP-062) */
+.bw-post-header-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.bw-share-popover {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.bw-share-trigger {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: var(--bw-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--bw-text-muted);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.bw-share-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.bw-share-trigger:hover,
+.bw-share-trigger:focus-visible,
+.bw-share-popover[open] > .bw-share-trigger {
+  color: var(--bw-accent);
+  border-color: var(--bw-border-subtle);
+  background: var(--bw-bg-surface);
+}
+
+.bw-share-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(320px, calc(100vw - 24px));
+  padding: 10px 12px;
+  background: var(--bw-bg-surface);
+  border: 1px solid var(--bw-border-strong);
+  border-radius: var(--bw-radius-md);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
+  z-index: 40;
+  display: grid;
+  gap: 8px;
+  color: var(--bw-text-primary);
+  text-align: left;
+}
+
+.bw-share-popover--mobile .bw-share-panel {
+  left: auto;
+  right: 0;
+}
+
+.bw-share-panel-head {
+  font-size: 0.82rem;
+  color: var(--bw-text-secondary);
+}
+
+.bw-share-field {
+  display: block;
+  margin: 0;
+}
+
+.bw-share-url-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  font-family: var(--bw-font-mono);
+  font-size: 0.76rem;
+  color: var(--bw-text-primary);
+  background: var(--bw-bg-subtle);
+  border: 1px solid var(--bw-border-subtle);
+  border-radius: var(--bw-radius-sm);
+}
+
+.bw-share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bw-share-notice {
+  font-size: 0.76rem;
+  color: var(--bw-text-muted);
+  background: var(--bw-bg-subtle);
+  border: 1px solid var(--bw-border-subtle);
+  border-radius: var(--bw-radius-sm);
+  padding: 5px 8px;
 }
 
 .bw-inline-popover {

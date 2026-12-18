@@ -1063,20 +1063,147 @@
       });
     });
 
-    document.querySelectorAll("[data-bw-copy-link]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        const rel = btn.getAttribute("data-bw-copy-link") || "";
-        const fullUrl = rel.startsWith("http") ? rel : `${window.location.origin}${rel}`;
-        const orig = btn.textContent;
+    async function copyTextWithFallback(text) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
         try {
-          await navigator.clipboard.writeText(fullUrl);
-          btn.textContent = "Copied!";
-        } catch (_) {
-          btn.textContent = "Copy failed";
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {}
+      }
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return ok;
+      } catch (_) {
+        return false;
+      }
+    }
+
+    function flashButtonLabel(btn, successText) {
+      const orig = btn.getAttribute("data-bw-orig-label") || btn.textContent;
+      if (!btn.getAttribute("data-bw-orig-label")) {
+        btn.setAttribute("data-bw-orig-label", orig);
+      }
+      btn.textContent = successText;
+      clearTimeout(btn._bwFlashTimer);
+      btn._bwFlashTimer = setTimeout(() => {
+        btn.textContent = orig;
+      }, 1600);
+    }
+
+    function initSharePopovers(root) {
+      if (!root || !root.querySelectorAll) return;
+      const canWebShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
+
+      root.querySelectorAll("[data-bw-share-popover]").forEach((pop) => {
+        if (pop.dataset.bwShareBound === "1") return;
+        pop.dataset.bwShareBound = "1";
+
+        pop.addEventListener("toggle", () => {
+          if (!pop.open) return;
+          document.querySelectorAll("[data-bw-share-popover][open]").forEach((other) => {
+            if (other !== pop) other.open = false;
+          });
+          const input = pop.querySelector("input.bw-share-url-input");
+          if (input) {
+            setTimeout(() => {
+              try { input.select(); } catch (_) {}
+            }, 0);
+          }
+        });
+
+        const urlInput = pop.querySelector("input.bw-share-url-input");
+        if (urlInput) {
+          urlInput.addEventListener("click", () => {
+            try { urlInput.select(); } catch (_) {}
+          });
         }
-        setTimeout(() => { btn.textContent = orig; }, 1600);
+
+        const copyBtn = pop.querySelector("[data-bw-copy-link]");
+        if (copyBtn) {
+          copyBtn.addEventListener("click", async () => {
+            const raw = copyBtn.getAttribute("data-bw-copy-link") || "";
+            const fullUrl = raw.startsWith("http") ? raw : new URL(raw, window.location.origin).href;
+            const ok = await copyTextWithFallback(fullUrl);
+            flashButtonLabel(copyBtn, ok ? "Copied!" : "Copy failed");
+          });
+        }
+
+        const refBtn = pop.querySelector("[data-bw-copy-ref]");
+        if (refBtn) {
+          refBtn.addEventListener("click", async () => {
+            const quickForm = document.querySelector("#quick-reply form[data-bw-composer-form]")
+              || document.querySelector("form[data-bw-composer-form]");
+            const fmt = quickForm
+              ? getActiveComposerFormat(quickForm)
+              : (refBtn.getAttribute("data-bw-default-format") || "markdown");
+            const text = fmt === "smf_bbcode"
+              ? (refBtn.getAttribute("data-bw-share-ref-bbcode") || "")
+              : (refBtn.getAttribute("data-bw-share-ref-md") || "");
+            if (!text) return;
+            const ok = await copyTextWithFallback(text);
+            flashButtonLabel(refBtn, ok ? "Copied!" : "Copy failed");
+          });
+        }
+
+        const webShareBtn = pop.querySelector("[data-bw-web-share]");
+        if (webShareBtn && canWebShare) {
+          webShareBtn.hidden = false;
+          webShareBtn.addEventListener("click", async () => {
+            const title = webShareBtn.getAttribute("data-bw-share-title") || document.title;
+            const rawUrl = webShareBtn.getAttribute("data-bw-share-url") || window.location.href;
+            const url = rawUrl.startsWith("http") ? rawUrl : new URL(rawUrl, window.location.origin).href;
+            try {
+              await navigator.share({ title, url });
+            } catch (err) {
+              if (!err || err.name !== "AbortError") {
+                const ok = await copyTextWithFallback(url);
+                flashButtonLabel(webShareBtn, ok ? "Copied!" : "Share unavailable");
+              }
+            }
+          });
+        }
       });
-    });
+
+      // Fallback for any standalone [data-bw-copy-link] outside share popovers
+      root.querySelectorAll("[data-bw-copy-link]").forEach((btn) => {
+        if (btn.closest("[data-bw-share-popover]") || btn.dataset.bwCopyBound === "1") return;
+        btn.dataset.bwCopyBound = "1";
+        btn.addEventListener("click", async () => {
+          const rel = btn.getAttribute("data-bw-copy-link") || "";
+          const fullUrl = rel.startsWith("http") ? rel : `${window.location.origin}${rel}`;
+          const ok = await copyTextWithFallback(fullUrl);
+          flashButtonLabel(btn, ok ? "Copied!" : "Copy failed");
+        });
+      });
+    }
+
+    if (!window._bwShareGlobalListenersBound) {
+      window._bwShareGlobalListenersBound = true;
+      document.addEventListener("click", (ev) => {
+        document.querySelectorAll("[data-bw-share-popover][open]").forEach((pop) => {
+          if (!pop.contains(ev.target)) pop.open = false;
+        });
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key !== "Escape") return;
+        document.querySelectorAll("[data-bw-share-popover][open]").forEach((pop) => {
+          pop.open = false;
+          const summary = pop.querySelector("summary");
+          if (summary) summary.focus();
+        });
+      });
+    }
+
+    window._bwInitSharePopovers = initSharePopovers;
+    initSharePopovers(document);
 
     document.querySelectorAll("[data-bw-quickquote]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -3595,19 +3722,9 @@
     if (!Array.isArray(nodes)) return;
     nodes.forEach((node) => {
       if (!node || !node.querySelectorAll) return;
-      node.querySelectorAll("[data-bw-copy-link]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const url = btn.getAttribute("data-bw-copy-link");
-          if (!url) return;
-          try {
-            const abs = new URL(url, window.location.origin).href;
-            await navigator.clipboard.writeText(abs);
-            const orig = btn.textContent;
-            btn.textContent = "Copied!";
-            setTimeout(() => { btn.textContent = orig; }, 1400);
-          } catch (_) {}
-        });
-      });
+      if (typeof window._bwInitSharePopovers === "function") {
+        window._bwInitSharePopovers(node);
+      }
       node.querySelectorAll("[data-bw-reaction-form]").forEach((form) => {
         form.addEventListener("submit", async (e) => {
           e.preventDefault();

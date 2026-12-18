@@ -652,12 +652,13 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ## Implemented (`v1.5.9` — Admin Control Tower, Streaming Media & Embeds v3, SEO/Pages/Emoji/PMs, Opt-In OIDC & Threadiverse Federation)
 
-> **Promoted from:** `IDEA-022`, `IDEA-023`, and `IDEA-025` through `IDEA-039`  
+> **Promoted from:** `IDEA-022`, `IDEA-023`, `IDEA-025` through `IDEA-039`, and `IDEA-040`  
 > **Execution Milestones:**
 > - **Phase 1:** Admin foundation, complete CRUD, Maintenance Mode/Uploads/Anti-Spam, actionable dashboard, unified Control Tower & DB scheduled jobs (`BP-045`–`BP-050`)
 > - **Phase 2:** External object storage CLI & presign parity, chunked streaming video/audio + zero-FFmpeg posters, Privacy-First Rich Embeds v3 & legacy media BBCode (`BP-051`–`BP-054`)
 > - **Phase 3:** RBAC-safe SEO (`sitemap.xml`, `robots.txt`, OpenGraph, JSON-LD), Custom Markdown Pages & Nav Editor, zero-CDN Unicode Emoji Picker & PM Attachments/Star/Lock/Leave (`BP-055`–`BP-058`)
 > - **Phase 4:** Opt-in generic OIDC/OAuth2 login, `FEP-1b12` / `FEP-7888` Threadiverse ActivityPub alignment & allowlisted Subscribed Federated Boards (`BP-059`–`BP-061`)
+> - **Phase 5:** Privacy-first post Share icon, `<details>` popover, forum reference copy & progressive Web Share API (`BP-062`)
 
 ### Phase 1 — Admin Foundation, Complete CRUD, Control Tower & DB Scheduled Maintenance
 
@@ -839,6 +840,24 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 - **Acceptance Criteria:**
   - Non-allowlisted or domain-blocked remote actors are rejected; ingested remote topics render with a `Federated` badge, full FTS search, and cutoff-safe unread tracking; `read_only` mode blocks local replies cleanly; retention cap prunes oldest remote topics safely.
 
+### Phase 5 — Privacy-First Post Share Popover & Mobile Web Share
+
+#### `BP-062` (`IDEA-040`) — Privacy-First Post Share Icon, Popover & Mobile Web Share (`navigator.share`)
+- **Type:** UX / Polish (`P3`)
+- **Status:** `Implemented (v1.5.9)`
+- **Specification:**
+  - Replace/upgrade the desktop-only `Copy Link` button into a compact Share icon (`icons.icon("share")` SVG in `default`, `[Share]` in `retro-bbs`) rendered in both desktop (`.bw-post-header`) and mobile (`.bw-post-mobile-bar`) post headers (hiding the duplicate header trigger at mobile breakpoints).
+  - Provide a zero-CDN, no-JS-safe `<details>` Share popover containing:
+    - Selectable full canonical post permalink (`https://.../posts/{id}`, subpath-safe) + 1-click **Copy URL** button with `"Copied!"` feedback.
+    - 1-click **Copy Forum Ref** button formatting `[Topic Title (#ordinal)](url)` in Markdown or `[url=...]...[/url]` in BBCode (matching active composer format / default post format and automatically feeding `topic_backlinks`).
+    - Progressive-enhancement **Share via Device…** button (`navigator.share`) rendered `hidden` in SSR HTML and unhidden strictly when `navigator.share` is supported by the browser (zero third-party social share SDKs or trackers).
+    - Subtle *"Members-only link — sign-in required to view"* indicator inside the popover when in Private Forum Mode (`allow_guest_access = false`) or on a board without guest `board.view`.
+  - Dynamically appended live SSE posts (`live_handlers.rs` + `window._bwBindDynamicPosts`) wire up the Share popover identically to SSR posts.
+- **Acceptance Criteria:**
+  - Desktop and mobile post headers render the compact Share trigger (`default` SVG and `retro-bbs` `[Share]`) with zero horizontal overflow at `390x844` and full no-JS `<details>` usability.
+  - Copy URL and Copy Forum Ref copy the canonical permalink and format-matched backlink-compatible reference with `"Copied!"` feedback; `Share via Device…` stays hidden when `navigator.share` is absent and invokes `navigator.share` when supported.
+  - Private Forum Mode and restricted boards render the members-only notice while guest-viewable public boards omit it; SSE-appended posts render and bind the popover identically.
+
 ---
 
 ## Cross-Cutting Edge Cases & Implementation Guardrails (`v1.5.9`)
@@ -854,23 +873,11 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 
 ## Ideas / Under Review (Not Committed Yet)
 
-> *(All core backlog items `IDEA-001`–`IDEA-023` and `IDEA-025`–`IDEA-039` have been promoted into `v1.5.8` [`BP-024`–`BP-044`] and `v1.5.9` [`BP-045`–`BP-061`]. Optional out-of-core plugin ideas live in the separate [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) work list [`PLG-001`–`PLG-008`].)*
+> *(All core backlog items `IDEA-001`–`IDEA-023` and `IDEA-025`–`IDEA-040` have been promoted into `v1.5.8` [`BP-024`–`BP-044`] and `v1.5.9` [`BP-045`–`BP-062`]. Optional out-of-core plugin ideas live in the separate [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) work list [`PLG-001`–`PLG-008`].)*
 
 ### `IDEA-024` — Moved to [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) (`PLG-001` & `PLG-002`)
 - **Status:** `Moved to Plugin Backlog`
 - **Details:** RSS/Atom-to-Board feed importer and Bluesky/ATProto outbound cross-poster are tracked out-of-core in [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) as `PLG-001` and `PLG-002`.
-
-### `IDEA-040` — Privacy-First Post Share Icon, Popover & Mobile Web Share (`navigator.share`)
-- **Type:** UX / Polish (`P3`)
-- **Status:** `Under Review`
-- **Problem:** `themes/default/partials/post_card.html` currently renders a plain-text `Copy Link` button only on desktop and exposes no share/copy control in `.bw-post-mobile-bar` on mobile devices.
-- **Proposed Scope:**
-  - Replace/upgrade the desktop text `Copy Link` button into a clean **Share icon** (`icons.icon("share")` SVG in `default`, `[Share]` in `retro-bbs`) rendered on **both desktop and mobile** post headers.
-  - Provide a compact zero-CDN, no-JS-safe `<details>` Share popover containing:
-    - Selectable full canonical post permalink (`https://.../posts/{id}`) + 1-click **Copy URL** with `"Copied!"` feedback.
-    - 1-click **Copy Forum Reference** (`[Topic Title (#ordinal)](url)` in Markdown or `[url=...]...[/url]` in BBCode) to speed up internal cross-linking (automatically feeding `topic_backlinks`).
-    - Progressive-enhancement **Share via Device…** button (`navigator.share`) shown only when the browser supports the native OS Web Share API (iOS/Android/desktop share sheet, strictly zero third-party social share SDKs or trackers).
-    - Subtle *"Members-only link — sign-in required to view"* indicator inside the popover when viewing a Private Forum Mode instance or restricted board.
 
 ---
 
