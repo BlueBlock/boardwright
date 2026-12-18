@@ -2,6 +2,17 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.6] - 2026-12-18
+
+### Added / Improved
+- **Dynamic `{{version}}` Announcement Token:** Active global and per-board announcements now dynamically replace `{{version}}` in titles and HTML bodies with the running Boardwright version (e.g., `v1.5.6`) at render time so welcome and beta banners stay automatically up to date across upgrades.
+- **Visual Search Filters, Members Directory Sorting/Staff Filter & Jump-to-Board Menu (`BP-019`):** Added visual form controls on `/search` (Board selector scoped to accessible boards, Author, After/Before date pickers, Title-only toggle, Sort by Relevance / Newest / Oldest, and Min Rating), upgraded `/members` with **All / Staff** filter pills, sorting (**Most Posts**, **Newest**, **Name**, **Last Active**), compact mini avatars (respecting `hide_avatars`), and added a **Jump to Board** footer selector on `board_view` and `topic_view` strictly filtered by per-board `board.view` RBAC.
+- **Inline Post Quick-Edit, Bulk Topic Moderation & Per-User Posts-per-Page (`BP-020`):**
+  - Added **Quick Edit** (`GET /posts/{id}/edit-data` + JSON response on `POST /posts/{id}/edit`) to edit posts inline on the thread page with format-aware toolbar buttons, drag-and-drop/paste/file-picker uploads, existing attachment management, revision tracking, strict `body_format` preservation (`smf_bbcode` / `markdown`), and full error text preservation (keeping **Full Edit** as the zero-JS fallback).
+  - Added **Bulk Topic Moderation** checkboxes and action bar (`POST /mod/boards/{id}/bulk-topics`) on `board_view` for permitted staff actions (`lock`/`unlock`, `sticky`/`unsticky`, `move`, `delete`), enforcing per-action board RBAC, rejecting cross-board topic ID tampering (`403`), and writing per-topic `audit_log` entries.
+  - Added per-user **Posts per Page** preference (`users.posts_per_page`, Site Default / 15 / 25 / 50) in `/settings/preferences` and applied it consistently across `topic_view`, `/posts/{id}` permalinks, `/topics/{id}/unread` jumps, and `board_view` inline page links (with migration `0014_v156_user_prefs_and_external_image_cache.sql`).
+- **Opt-In External Image Mirroring & Archive Cache (`BP-021`):** Added an opt-in, SSRF-hardened external post image archival cache (`media.mirror_external_images = off | mirror_new | mirror_all`, disabled by default) backed by `external_image_cache` and `BlobStore`. Features resolved-IP SSRF blocking (loopback, RFC1918, link-local, CGNAT, multicast), strict JPEG/PNG/WebP/GIF magic-byte allowlist, EXIF/GPS stripping preserving animated GIFs, per-image and total storage budget caps, domain denylist, negative-cache exponential backoff, read-time `<img src>` rewriting to `/media/external/{url_hash}` without ever mutating `posts.body_raw`, Private Forum Mode authentication + `Cache-Control: private, no-store` / `Vary: Cookie` enforcement, Admin Settings & Maintenance **Purge** + **Backfill** controls, and `boardwright maintain mirror-external-images`.
+
 ## [1.5.5] - 2026-12-18
 
 ### Added / Improved

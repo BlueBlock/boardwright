@@ -1,0 +1,76 @@
+# Canonical ephemeral test services for Boardwright integration & E2E suites.
+# Always run via `scripts/test-e2e-db.sh` or `scripts/test-e2e-db.ps1` so containers
+# are automatically torn down (`down -v --remove-orphans`) on exit or failure.
+
+name: boardwright-test
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: bw-test-pg
+    restart: "no"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: boardwright_test
+    ports:
+      - "127.0.0.1:${BW_TEST_PG_PORT:-55432}:5432"
+    tmpfs:
+      - /var/lib/postgresql/data:rw,size=512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d boardwright_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  mysql:
+    image: mysql:8.0
+    container_name: bw-test-mysql
+    restart: "no"
+    command: ["--innodb-use-native-aio=0"]
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: smf_test
+    ports:
+      - "127.0.0.1:${BW_TEST_MYSQL_PORT:-53306}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -prootpass --silent"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    container_name: bw-test-mailpit
+    profiles: ["external"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:${BW_TEST_SMTP_PORT:-11025}:1025"
+      - "127.0.0.1:${BW_TEST_MAILPIT_PORT:-18025}:8025"
+
+  s3:
+    image: versity/versitygw:v1.12.0
+    container_name: bw-test-s3
+    profiles: ["external"]
+    restart: "no"
+    command: ["posix", "/tmp"]
+    environment:
+      ROOT_ACCESS_KEY: minioadmin
+      ROOT_SECRET_KEY: minioadmin
+    ports:
+      - "127.0.0.1:${BW_TEST_S3_PORT:-19000}:7070"
+    tmpfs:
+      - /tmp:rw,size=256m
+
+  meilisearch:
+    image: getmeili/meilisearch:v1.12
+    container_name: bw-test-meili
+    profiles: ["external"]
+    restart: "no"
+    environment:
+      MEILI_ENV: development
+      MEILI_MASTER_KEY: test_meili_master_key_1234
+    ports:
+      - "127.0.0.1:${BW_TEST_MEILI_PORT:-17700}:7700"
+    tmpfs:
+      - /meili_data:rw,size=256m

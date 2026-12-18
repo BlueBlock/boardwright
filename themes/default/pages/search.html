@@ -8,20 +8,65 @@
 </nav>
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
-  <form method="get" action="{{ url_for('/search') }}" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-    <input type="search" name="q" value="{{ query }}" placeholder="Search posts... e.g. author:alice board:general tag:rust is:solved has:attachment rating:>=4" aria-label="Search query" style="flex: 1; min-width: 240px; padding: 8px;">
-    <select name="min_rating" aria-label="Minimum topic rating" style="padding: 8px;">
-      <option value=""{% if not min_rating or min_rating == 0 %} selected{% endif %}>Any Rating</option>
-      <option value="5"{% if min_rating == 5 %} selected{% endif %}>5&#9733; only</option>
-      <option value="4"{% if min_rating == 4 %} selected{% endif %}>4&#9733; &amp; up</option>
-      <option value="3"{% if min_rating == 3 %} selected{% endif %}>3&#9733; &amp; up</option>
-      <option value="2"{% if min_rating == 2 %} selected{% endif %}>2&#9733; &amp; up</option>
-      <option value="1"{% if min_rating == 1 %} selected{% endif %}>1&#9733; &amp; up</option>
-    </select>
-    <button class="bw-btn bw-btn--primary" type="submit">Search</button>
+  <form method="get" action="{{ url_for('/search') }}" class="bw-search-form">
+    <div class="bw-search-main-row">
+      <input type="search" name="q" value="{{ query }}" placeholder="Search posts... e.g. keywords or operators like is:solved has:attachment" aria-label="Search query" class="bw-search-input">
+      <button class="bw-btn bw-btn--primary" type="submit">Search</button>
+    </div>
+    <div class="bw-search-filters-grid">
+      <label class="bw-search-field">
+        <span>Board</span>
+        <select name="board" aria-label="Filter by board">
+          <option value="">All Accessible Boards</option>
+          {% for sb in search_boards -%}
+          <option value="{{ sb.slug }}"{% if filter_board == sb.slug %} selected{% endif %}>{{ sb.label }}</option>
+          {% endfor -%}
+        </select>
+      </label>
+      <label class="bw-search-field">
+        <span>Author</span>
+        <input type="text" name="author" value="{{ filter_author }}" placeholder="username" aria-label="Filter by author">
+      </label>
+      <label class="bw-search-field">
+        <span>After Date</span>
+        <input type="date" name="after" value="{{ filter_after }}" aria-label="Posts after date">
+      </label>
+      <label class="bw-search-field">
+        <span>Before Date</span>
+        <input type="date" name="before" value="{{ filter_before }}" aria-label="Posts before date">
+      </label>
+      <label class="bw-search-field">
+        <span>Sort By</span>
+        <select name="sort" aria-label="Sort search results">
+          <option value="relevance"{% if active_sort == 'relevance' %} selected{% endif %}>Relevance</option>
+          <option value="newest"{% if active_sort == 'newest' %} selected{% endif %}>Newest First</option>
+          <option value="oldest"{% if active_sort == 'oldest' %} selected{% endif %}>Oldest First</option>
+        </select>
+      </label>
+      <label class="bw-search-field">
+        <span>Min Rating</span>
+        <select name="min_rating" aria-label="Minimum topic rating">
+          <option value=""{% if not min_rating or min_rating == 0 %} selected{% endif %}>Any Rating</option>
+          <option value="5"{% if min_rating == 5 %} selected{% endif %}>5&#9733; only</option>
+          <option value="4"{% if min_rating == 4 %} selected{% endif %}>4&#9733; &amp; up</option>
+          <option value="3"{% if min_rating == 3 %} selected{% endif %}>3&#9733; &amp; up</option>
+          <option value="2"{% if min_rating == 2 %} selected{% endif %}>2&#9733; &amp; up</option>
+          <option value="1"{% if min_rating == 1 %} selected{% endif %}>1&#9733; &amp; up</option>
+        </select>
+      </label>
+    </div>
+    <div class="bw-search-options-row">
+      <label class="bw-search-check">
+        <input type="checkbox" name="title_only" value="1"{% if filter_title_only %} checked{% endif %}>
+        <span>Search topic titles only</span>
+      </label>
+      {% if has_criteria -%}
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/search') }}">Reset Filters</a>
+      {% endif -%}
+    </div>
   </form>
-  <p style="margin: 8px 0 0 0; font-size: 0.8rem; opacity: 0.78;">
-    Operators: <code>author:name</code> <code>board:slug</code> <code>tag:slug</code> <code>is:solved</code> <code>has:attachment</code> <code>rating:&gt;=4</code> <code>in:title</code> <code>after:YYYY-MM-DD</code> <code>before:YYYY-MM-DD</code>
+  <p style="margin: 10px 0 0 0; font-size: 0.8rem; opacity: 0.78;">
+    Inline operators also supported: <code>author:name</code> <code>board:slug</code> <code>tag:slug</code> <code>is:solved</code> <code>has:attachment</code> <code>rating:&gt;=4</code> <code>in:title</code> <code>after:YYYY-MM-DD</code> <code>before:YYYY-MM-DD</code>
   </p>
   {% if viewer_authenticated and query -%}
   <form method="post" action="{{ url_for('/search/save') }}" style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; align-items: center;">
@@ -47,10 +92,10 @@
   {% endif -%}
 </section>
 
-{% if query or (min_rating and min_rating > 0) -%}
+{% if has_criteria -%}
 <section class="bw-panel">
   <div class="bw-panel-header">
-    <h1 class="bw-panel-title">Search Results{% if query %} for "{{ query }}"{% endif %}{% if min_rating and min_rating > 0 %} (Rating &ge; {{ min_rating }}&#9733;){% endif %}</h1>
+    <h1 class="bw-panel-title">Search Results ({{ hits | length }}){% if query %} for "{{ query }}"{% endif %}{% if min_rating and min_rating > 0 %} (Rating &ge; {{ min_rating }}&#9733;){% endif %}</h1>
   </div>
   <div class="bw-panel-body" style="padding: 16px;">
     {% if hits | length == 0 -%}

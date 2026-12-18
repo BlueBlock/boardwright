@@ -52,6 +52,14 @@
       <div>Board-Month Rows: <strong>{{ sampler_health.board_months_indexed }}</strong></div>
     </div>
     {% endif -%}
+    {% if mirror_stats -%}
+    <div class="bw-info-box">
+      <h3>External Image Mirror</h3>
+      <div>Mode: <strong>{{ mirror_stats.mode }}</strong></div>
+      <div>Cached Images: <strong>{{ mirror_stats.ok_count }}</strong> ({{ mirror_stats.total_bytes_label }} / {{ mirror_stats.budget_mb }} MB)</div>
+      <div>Failed / Backoff: <strong>{{ mirror_stats.failed_count }}</strong></div>
+    </div>
+    {% endif -%}
   </div>
 </section>
 
@@ -93,8 +101,42 @@
       <input type="hidden" name="task" value="backfill_embeds">
       <button class="bw-btn" type="submit">Backfill Rich Media &amp; X Embeds (500 Posts)</button>
     </form>
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="mirror_external_images">
+      <button class="bw-btn" type="submit">Mirror External Images (500 Posts)</button>
+    </form>
   </div>
 </section>
+
+{% if mirror_stats -%}
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">External Image Mirror Cache &amp; Purge</h2>
+  <form method="post" action="{{ url_for('/admin/maintenance/purge-external-image') }}" style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="target" required placeholder="External image URL or 64-char SHA-256 hash..." style="flex: 1; min-width: 260px; padding: 6px 8px;">
+    <button class="bw-btn bw-btn--sm" type="submit">Purge Cached Image</button>
+  </form>
+  {% if mirror_stats.recent and mirror_stats.recent | length > 0 -%}
+  <table class="bw-table">
+    <thead><tr><th>Hash</th><th>Source URL</th><th>Status</th><th>Size</th><th>Updated</th></tr></thead>
+    <tbody>
+      {% for m in mirror_stats.recent -%}
+      <tr>
+        <td><code>{{ m.url_hash[:12] }}&hellip;</code></td>
+        <td style="word-break: break-all;">{{ m.source_url }}</td>
+        <td>{{ m.status }}{% if m.failure_reason %} <small>({{ m.failure_reason }})</small>{% endif %}</td>
+        <td>{{ m.size_label }}</td>
+        <td>{{ m.fetched_label }}</td>
+      </tr>
+      {% endfor -%}
+    </tbody>
+  </table>
+  {% else -%}
+  <p style="margin: 0; font-size: 0.85rem; opacity: 0.78;">No external images cached yet. Enable mirroring in <a href="{{ url_for('/admin/settings') }}">Site Settings</a> to archive external post images locally.</p>
+  {% endif -%}
+</section>
+{% endif -%}
 
 <section class="bw-panel" style="padding: 16px;">
   <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Background Jobs</h2>

@@ -115,6 +115,13 @@ pub struct AdminSettingsForm {
     pub gif_settings_present: Option<String>,
     pub gif_provider: Option<String>,
     pub gif_api_key: Option<String>,
+    pub mirror_settings_present: Option<String>,
+    pub mirror_external_images: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub mirror_max_mb: Option<i64>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub mirror_storage_budget_mb: Option<i64>,
+    pub mirror_blocked_domains: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -433,6 +440,12 @@ pub async fn admin_settings_get(
                 "provider": gif_provider,
                 "has_api_key": !gif_api_key.is_empty(),
             },
+            "mirror_media": {
+                "mode": ctx.settings.mirror_external_images.as_str(),
+                "max_mb": (ctx.settings.mirror_max_bytes / (1024 * 1024)).max(1),
+                "storage_budget_mb": ctx.settings.mirror_storage_budget_mb,
+                "blocked_domains": ctx.settings.mirror_blocked_domains,
+            },
             "probation": {
                 "post_threshold": probation.post_threshold,
                 "links_only": probation.links_only,
@@ -662,6 +675,46 @@ pub async fn admin_settings_post(
                 )
                 .await?;
             }
+        }
+    }
+    if form.mirror_settings_present.is_some() {
+        let mode = bw_db::settings::MirrorExternalImagesMode::parse(
+            form.mirror_external_images.as_deref().unwrap_or("off"),
+        );
+        SettingsRepo::set_raw(
+            &state.pool,
+            "media.mirror_external_images",
+            serde_json::json!(mode.as_str()),
+            uid,
+        )
+        .await?;
+        if let Some(max_mb) = form.mirror_max_mb {
+            let max_bytes = max_mb.clamp(1, 50) * 1024 * 1024;
+            SettingsRepo::set_raw(
+                &state.pool,
+                "media.mirror_max_bytes",
+                serde_json::json!(max_bytes),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(budget_mb) = form.mirror_storage_budget_mb {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "media.mirror_storage_budget_mb",
+                serde_json::json!(budget_mb.clamp(16, 102_400)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(ref domains) = form.mirror_blocked_domains {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "media.mirror_blocked_domains",
+                serde_json::json!(domains.trim()),
+                uid,
+            )
+            .await?;
         }
     }
 
@@ -2276,11 +2329,26 @@ pub async fn admin_maintenance_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
-    let (counts, recent_jobs, sampler_health) = tokio::try_join!(
+    let (counts, recent_jobs, sampler_health, mirror_summary, recent_mirrors) = tokio::try_join!(
         JobsRepo::queue_counts(&state.pool),
         JobsRepo::list_recent(&state.pool, 25),
         ActivityRepo::load_sampler_health(&state.pool),
+        bw_db::v156::ExternalImageCacheRepo::cache_summary(&state.pool),
+        bw_db::v156::ExternalImageCacheRepo::list_recent(&state.pool, 15),
     )?;
+    let recent_mirrors_vm: Vec<serde_json::Value> = recent_mirrors
+        .into_iter()
+        .map(|m| {
+            serde_json::json!({
+                "url_hash": m.url_hash,
+                "source_url": m.source_url,
+                "status": m.status,
+                "size_label": crate::forum_handlers::human_size(m.byte_size),
+                "failure_reason": m.failure_reason,
+                "fetched_label": fmt_time(m.fetched_at).1,
+            })
+        })
+        .collect();
     let storage_backend = if state
         .config
         .storage
@@ -2318,6 +2386,14 @@ pub async fn admin_maintenance_get(
                 "total_samples": sampler_health.total_samples,
                 "months_indexed": sampler_health.months_indexed,
                 "board_months_indexed": sampler_health.board_months_indexed,
+            },
+            "mirror_stats": {
+                "mode": ctx.settings.mirror_external_images.as_str(),
+                "ok_count": mirror_summary.0,
+                "failed_count": mirror_summary.1,
+                "total_bytes_label": crate::forum_handlers::human_size(mirror_summary.2),
+                "budget_mb": ctx.settings.mirror_storage_budget_mb,
+                "recent": recent_mirrors_vm,
             },
             "notice": params.get("notice").cloned(),
         }),
@@ -2402,6 +2478,15 @@ pub async fn admin_maintenance_run_post(
             format!(
                 "Backfilled embeds across {} scanned posts ({} updated)",
                 s.posts_scanned, s.posts_updated
+            )
+        }
+        "mirror_external_images" => {
+            let s = crate::v156_handlers::backfill_external_images(&state, 500)
+                .await
+                .map_err(WebError::Internal)?;
+            format!(
+                "External image mirror scan: {} posts scanned, {} unique URLs, {} mirrored, {} skipped/failed",
+                s.posts_scanned, s.urls_seen, s.mirrored_ok, s.skipped_or_failed
             )
         }
         _ => return Err(WebError::BadRequest("Unknown maintenance task".to_string())),

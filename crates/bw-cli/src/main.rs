@@ -377,6 +377,13 @@ enum MaintainCommand {
         #[arg(long, default_value_t = false)]
         x_fallback: bool,
     },
+    /// Mirror surviving external images in historical posts into local BlobStore cache
+    MirrorExternalImages {
+        #[arg(short, long, default_value = "boardwright.toml")]
+        config: PathBuf,
+        #[arg(long, default_value_t = 500)]
+        limit: i64,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -715,6 +722,21 @@ async fn run(cli: Cli) -> Result<(), RunError> {
             println!(
                 "Embed backfill complete: scanned {} posts, updated {}.",
                 s.posts_scanned, s.posts_updated
+            );
+        }
+        Some(Command::Maintain {
+            action: MaintainCommand::MirrorExternalImages { config, limit },
+        }) => {
+            let cfg =
+                AppConfig::load(Some(&config)).map_err(|e| RunError::Config(e.to_string()))?;
+            let pool = connect_pool(&cfg.database.url, 4).await?;
+            let state = bw_web::state::AppState::build(cfg, pool, None, false)?;
+            let s = bw_web::v156_handlers::backfill_external_images(&state, limit)
+                .await
+                .map_err(|e| anyhow::anyhow!(e))?;
+            println!(
+                "External image mirror complete: scanned {} posts, {} unique URLs, {} mirrored, {} skipped/failed.",
+                s.posts_scanned, s.urls_seen, s.mirrored_ok, s.skipped_or_failed
             );
         }
         Some(Command::Plugin { action }) => {

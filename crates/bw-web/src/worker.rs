@@ -216,6 +216,20 @@ pub async fn execute_claimed_job(state: &AppState, mailer: &SmtpMailer, job: Job
                 deliver_ap_activity(state, actor_key, inbox_url, &activity).await
             }
         }
+        "media.mirror_external_image" => {
+            let url = job
+                .payload
+                .get("url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if url.is_empty() {
+                Err("invalid media.mirror_external_image payload".to_string())
+            } else {
+                crate::v156_handlers::mirror_single_external_image(state, url)
+                    .await
+                    .map(|_| ())
+            }
+        }
         "search.upsert_post" => {
             let post_id = job
                 .payload

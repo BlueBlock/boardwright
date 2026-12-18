@@ -53,6 +53,7 @@ pub struct PreferencesForm {
     pub color_scheme: Option<String>,
     pub timezone: Option<String>,
     pub default_post_format: Option<String>,
+    pub posts_per_page: Option<String>,
     pub hide_signatures: Option<String>,
     pub hide_avatars: Option<String>,
     pub hide_online: Option<String>,
@@ -630,6 +631,8 @@ pub async fn settings_preferences_get(
             "user_color_scheme": sess.user.color_scheme.as_deref().unwrap_or(""),
             "timezone": sess.user.timezone,
             "default_post_format": sess.user.default_post_format,
+            "user_posts_per_page": sess.user.posts_per_page.map(|n| n.to_string()).unwrap_or_default(),
+            "site_default_posts_per_page": ctx.settings.posts_per_page,
             "hide_signatures": sess.user.hide_signatures,
             "hide_avatars": sess.user.hide_avatars,
             "hide_online": sess.user.hide_online,
@@ -686,6 +689,13 @@ pub async fn settings_preferences_post(
     } else {
         BodyFormat::Markdown
     };
+    let posts_per_page = form
+        .posts_per_page
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|s| s.parse::<i32>().ok())
+        .map(|n| n.clamp(5, 100));
     let hide_sigs = form.hide_signatures.is_some();
     let hide_av = form.hide_avatars.is_some();
     let hide_onl = form.hide_online.is_some();
@@ -697,6 +707,7 @@ pub async fn settings_preferences_post(
         chosen_scheme,
         timezone,
         fmt,
+        posts_per_page,
         hide_sigs,
         hide_av,
         hide_onl,

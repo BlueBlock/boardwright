@@ -385,9 +385,10 @@
           <div>{{ p.body_format }}</div>
         </header>
 
-        <div class="bw-post-body">
+        <div class="bw-post-body" data-bw-post-body="{{ p.id }}">
           {{ p.body_html | safe }}
         </div>
+        <div class="bw-quickedit-slot" data-bw-quickedit-slot="{{ p.id }}" hidden></div>
 
         {% if p.attachments | length > 0 -%}
         <section class="bw-attachments" aria-label="Attachments">
@@ -496,7 +497,8 @@
             </details>
           {% endif -%}
           {% if p.can_edit -%}
-            <a class="bw-btn bw-btn--sm" href="{{ p.edit_url }}">{{ icons.icon("edit", "") }} Edit</a>
+            <button class="bw-btn bw-btn--sm" type="button" data-bw-quickedit data-post-id="{{ p.id }}" data-edit-data-url="{{ url_for('/posts/' ~ p.id ~ '/edit-data') }}" data-edit-post-url="{{ p.edit_url }}" data-upload-url="{{ url_for('/composer/attachments') }}" data-delete-attach-base="{{ url_for('/composer/attachments') }}" data-csrf="{{ csrf_token }}">{{ icons.icon("edit", "") }} Quick Edit</button>
+            <a class="bw-btn bw-btn--sm" href="{{ p.edit_url }}">Full Edit</a>
           {% endif -%}
           {% if p.can_bookmark -%}
             <form method="post" action="{{ url_for('/plugins/bookmarks/toggle') }}">
@@ -556,11 +558,24 @@
 </details>
 {% endif -%}
 
-<div id="bw-topic-bottom" class="bw-toolbar">
+<div id="bw-topic-bottom" class="bw-toolbar bw-footer-nav-bar">
   {% include "partials/pagination.html" %}
-  {% if posts | length > 2 -%}
-  <a class="bw-btn bw-btn--sm" href="#bw-topic-top">Back to Top &uarr;</a>
-  {% endif -%}
+  <div class="bw-toolbar-group">
+    {% if posts | length > 2 -%}
+    <a class="bw-btn bw-btn--sm" href="#bw-topic-top">Back to Top &uarr;</a>
+    {% endif -%}
+    {% if jump_boards and jump_boards | length > 0 -%}
+    <label class="bw-jump-board">
+      <span>Jump to:</span>
+      <select aria-label="Jump to board" data-bw-jump-board>
+        <option value="">Select a board...</option>
+        {% for jb in jump_boards -%}
+        <option value="{{ jb.url }}"{% if jb.id == topic.board_id %} selected{% endif %}>{{ jb.label }}</option>
+        {% endfor -%}
+      </select>
+    </label>
+    {% endif -%}
+  </div>
 </div>
 
 {% if reply_ban -%}

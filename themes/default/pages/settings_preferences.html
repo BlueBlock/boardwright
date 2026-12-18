@@ -54,6 +54,15 @@
         <option value="smf_bbcode"{% if default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
       </select>
     </label>
+    <label>
+      Posts per Page
+      <select name="posts_per_page">
+        <option value=""{% if not user_posts_per_page %} selected{% endif %}>Site Default ({{ site_default_posts_per_page }})</option>
+        <option value="15"{% if user_posts_per_page == '15' %} selected{% endif %}>15 posts per page</option>
+        <option value="25"{% if user_posts_per_page == '25' %} selected{% endif %}>25 posts per page</option>
+        <option value="50"{% if user_posts_per_page == '50' %} selected{% endif %}>50 posts per page</option>
+      </select>
+    </label>
     <label><input type="checkbox" name="hide_signatures" value="1"{% if hide_signatures %} checked{% endif %}> Hide user signatures</label>
     <label><input type="checkbox" name="hide_avatars" value="1"{% if hide_avatars %} checked{% endif %}> Hide user avatars</label>
     <label><input type="checkbox" name="hide_online" value="1"{% if hide_online %} checked{% endif %}> Hide online status</label>

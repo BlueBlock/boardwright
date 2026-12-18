@@ -1447,6 +1447,386 @@
     }
   }
 
+  function initJumpToBoard() {
+    document.querySelectorAll("select[data-bw-jump-board]").forEach((sel) => {
+      sel.addEventListener("change", () => {
+        const dest = sel.value;
+        if (dest) {
+          window.location.assign(dest);
+        }
+      });
+    });
+  }
+
+  function initBulkModBar() {
+    document.querySelectorAll("form[data-bw-bulk-form]").forEach((form) => {
+      const selectAll = form.querySelector("[data-bw-bulk-all]");
+      const items = () => Array.from(form.querySelectorAll("input[data-bw-bulk-item]"));
+      const countEl = form.querySelector("[data-bw-bulk-count]");
+      const actionSel = form.querySelector("[data-bw-bulk-action]");
+      const destSel = form.querySelector("[data-bw-bulk-dest]");
+
+      function syncCount() {
+        const all = items();
+        const checked = all.filter((cb) => cb.checked).length;
+        if (countEl) countEl.textContent = String(checked);
+        if (selectAll) {
+          selectAll.checked = all.length > 0 && checked === all.length;
+          selectAll.indeterminate = checked > 0 && checked < all.length;
+        }
+      }
+
+      if (selectAll) {
+        selectAll.addEventListener("change", () => {
+          items().forEach((cb) => { cb.checked = selectAll.checked; });
+          syncCount();
+        });
+      }
+      form.addEventListener("change", (e) => {
+        if (e.target && e.target.matches("input[data-bw-bulk-item]")) {
+          syncCount();
+        }
+      });
+      if (actionSel && destSel) {
+        const toggleDest = () => {
+          destSel.hidden = actionSel.value !== "move";
+        };
+        actionSel.addEventListener("change", toggleDest);
+        toggleDest();
+      }
+      form.addEventListener("submit", (e) => {
+        const checked = items().filter((cb) => cb.checked).length;
+        const act = actionSel ? actionSel.value : "";
+        if (!act || checked === 0) {
+          e.preventDefault();
+          return;
+        }
+        if (act === "delete" && !window.confirm(`Delete ${checked} selected topic${checked === 1 ? "" : "s"}?`)) {
+          e.preventDefault();
+        }
+      });
+      syncCount();
+    });
+  }
+
+  function initInlineQuickEdit() {
+    document.querySelectorAll("button[data-bw-quickedit]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const postId = btn.getAttribute("data-post-id");
+        const dataUrl = btn.getAttribute("data-edit-data-url");
+        const postUrl = btn.getAttribute("data-edit-post-url");
+        const uploadUrl = btn.getAttribute("data-upload-url") || "";
+        const csrf = btn.getAttribute("data-csrf") || "";
+        if (!postId || !dataUrl || !postUrl) return;
+
+        const postEl = btn.closest(".bw-post") || document.getElementById(`post-${postId}`);
+        if (!postEl) return;
+        const bodyEl = postEl.querySelector(`[data-bw-post-body="${postId}"]`);
+        const slotEl = postEl.querySelector(`[data-bw-quickedit-slot="${postId}"]`);
+        if (!bodyEl || !slotEl) return;
+
+        if (!slotEl.hidden && slotEl.children.length > 0) {
+          const taExisting = slotEl.querySelector("textarea");
+          if (taExisting) taExisting.focus();
+          return;
+        }
+
+        btn.disabled = true;
+        try {
+          const resp = await fetch(dataUrl, { headers: { accept: "application/json" } });
+          if (!resp.ok) {
+            window.location.assign(postUrl);
+            return;
+          }
+          const data = await resp.json();
+          const fmt = data.body_format || "markdown";
+          const newAttachmentIds = [];
+          const removeAttachmentIds = new Set();
+
+          slotEl.textContent = "";
+          const form = document.createElement("form");
+          form.className = "bw-quickedit-form";
+          form.method = "post";
+          form.action = postUrl;
+
+          const topBar = document.createElement("div");
+          topBar.className = "bw-quickedit-toolbar";
+          const fmtTag = document.createElement("span");
+          fmtTag.className = "bw-badge";
+          fmtTag.textContent = fmt === "smf_bbcode" ? "BBCode" : "Markdown";
+          topBar.appendChild(fmtTag);
+
+          const ta = document.createElement("textarea");
+          ta.name = "body_raw";
+          ta.rows = Math.min(18, Math.max(6, (data.body_raw || "").split("\n").length + 2));
+          ta.required = true;
+          ta.value = data.body_raw || "";
+
+          function wrapSelection(before, after, fallback) {
+            const s = ta.selectionStart ?? ta.value.length;
+            const e = ta.selectionEnd ?? ta.value.length;
+            const sel = ta.value.slice(s, e) || fallback;
+            ta.value = ta.value.slice(0, s) + before + sel + after + ta.value.slice(e);
+            ta.focus();
+            ta.setSelectionRange(s + before.length, s + before.length + sel.length);
+          }
+
+          const tools = fmt === "smf_bbcode"
+            ? [
+                ["Bold", "[b]", "[/b]", "bold"],
+                ["Italic", "[i]", "[/i]", "italic"],
+                ["Code", "[code]", "[/code]", "code"],
+                ["Quote", "[quote]", "[/quote]", "quote"],
+              ]
+            : [
+                ["Bold", "**", "**", "bold"],
+                ["Italic", "*", "*", "italic"],
+                ["Code", "`", "`", "code"],
+                ["Quote", "\n> ", "\n", "quote"],
+              ];
+          tools.forEach(([label, pre, post, ph]) => {
+            const tb = document.createElement("button");
+            tb.type = "button";
+            tb.className = "bw-btn bw-btn--sm";
+            tb.textContent = label;
+            tb.addEventListener("click", () => wrapSelection(pre, post, ph));
+            topBar.appendChild(tb);
+          });
+
+          const statusEl = document.createElement("div");
+          statusEl.className = "bw-quickedit-status";
+          statusEl.setAttribute("role", "status");
+
+          let fileInput = null;
+          if (data.can_upload && uploadUrl) {
+            fileInput = document.createElement("input");
+            fileInput.type = "file";
+            fileInput.multiple = true;
+            fileInput.hidden = true;
+            const upBtn = document.createElement("button");
+            upBtn.type = "button";
+            upBtn.className = "bw-btn bw-btn--sm";
+            upBtn.textContent = "Attach File";
+            upBtn.addEventListener("click", () => fileInput.click());
+            topBar.appendChild(upBtn);
+            form.appendChild(fileInput);
+          }
+
+          form.appendChild(topBar);
+          form.appendChild(ta);
+
+          const tray = document.createElement("div");
+          tray.className = "bw-attach-tray";
+          const existingList = Array.isArray(data.attachments) ? data.attachments : [];
+
+          function addAttachmentChip(att, isNew) {
+            tray.hidden = false;
+            const chip = document.createElement("div");
+            chip.className = "bw-attach-chip";
+            const info = document.createElement("div");
+            info.className = "bw-attach-chip-info";
+            const nm = document.createElement("span");
+            nm.className = "bw-attach-chip-name";
+            nm.textContent = `${att.filename} (${att.size_label || ""})`;
+            info.appendChild(nm);
+            chip.appendChild(info);
+
+            const rmBtn = document.createElement("button");
+            rmBtn.type = "button";
+            rmBtn.className = "bw-btn bw-btn--sm";
+            rmBtn.textContent = "Remove";
+            rmBtn.addEventListener("click", () => {
+              if (isNew) {
+                const idx = newAttachmentIds.indexOf(att.id);
+                if (idx >= 0) newAttachmentIds.splice(idx, 1);
+                chip.remove();
+              } else if (removeAttachmentIds.has(att.id)) {
+                removeAttachmentIds.delete(att.id);
+                chip.classList.remove("is-marked-remove");
+                rmBtn.textContent = "Remove";
+              } else {
+                removeAttachmentIds.add(att.id);
+                chip.classList.add("is-marked-remove");
+                rmBtn.textContent = "Undo";
+              }
+            });
+            chip.appendChild(rmBtn);
+            tray.appendChild(chip);
+          }
+
+          if (existingList.length === 0) {
+            tray.hidden = true;
+          } else {
+            existingList.forEach((a) => addAttachmentChip(a, false));
+          }
+          form.appendChild(tray);
+
+          async function uploadFiles(files) {
+            if (!data.can_upload || !uploadUrl || !files || !files.length) return;
+            for (const file of Array.from(files)) {
+              statusEl.textContent = `Uploading ${file.name}...`;
+              const fd = new FormData();
+              fd.append("_csrf", csrf);
+              fd.append("file", file, file.name);
+              try {
+                const upResp = await fetch(uploadUrl, {
+                  method: "POST",
+                  headers: { "x-csrf-token": csrf },
+                  body: fd
+                });
+                if (!upResp.ok) {
+                  statusEl.textContent = `Upload failed for ${file.name}.`;
+                  continue;
+                }
+                const upData = await upResp.json();
+                newAttachmentIds.push(upData.id);
+                addAttachmentChip(upData, true);
+                if (upData.is_image && upData.url) {
+                  const snippet = fmt === "smf_bbcode"
+                    ? `[img]${upData.url}[/img]`
+                    : `![${(upData.filename || "image").replace(/[\[\]()]/g, "")}](${upData.url})`;
+                  ta.value = (ta.value ? `${ta.value}\n` : "") + snippet + "\n";
+                }
+                statusEl.textContent = `Attached ${upData.filename}.`;
+              } catch (_) {
+                statusEl.textContent = `Upload failed for ${file.name}.`;
+              }
+            }
+          }
+
+          if (fileInput) {
+            fileInput.addEventListener("change", () => {
+              if (fileInput.files && fileInput.files.length) {
+                uploadFiles(fileInput.files);
+                fileInput.value = "";
+              }
+            });
+          }
+          ta.addEventListener("dragover", (ev) => {
+            if (data.can_upload && ev.dataTransfer && ev.dataTransfer.types.includes("Files")) {
+              ev.preventDefault();
+              form.classList.add("is-dragover");
+            }
+          });
+          ta.addEventListener("dragleave", () => form.classList.remove("is-dragover"));
+          ta.addEventListener("drop", (ev) => {
+            form.classList.remove("is-dragover");
+            if (data.can_upload && ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+              ev.preventDefault();
+              uploadFiles(ev.dataTransfer.files);
+            }
+          });
+          ta.addEventListener("paste", (ev) => {
+            if (!data.can_upload || !ev.clipboardData) return;
+            const pastedFiles = [];
+            for (const item of Array.from(ev.clipboardData.items || [])) {
+              if (item.kind === "file") {
+                const f = item.getAsFile();
+                if (f) pastedFiles.push(f);
+              }
+            }
+            if (pastedFiles.length) {
+              ev.preventDefault();
+              uploadFiles(pastedFiles);
+            }
+          });
+
+          const reasonInput = document.createElement("input");
+          reasonInput.type = "text";
+          reasonInput.name = "edit_reason";
+          reasonInput.placeholder = "Optional edit reason...";
+          reasonInput.value = data.edit_reason || "";
+          reasonInput.className = "bw-quickedit-reason";
+          form.appendChild(reasonInput);
+
+          const actions = document.createElement("div");
+          actions.className = "bw-quickedit-actions";
+          const saveBtn = document.createElement("button");
+          saveBtn.type = "submit";
+          saveBtn.className = "bw-btn bw-btn--primary bw-btn--sm";
+          saveBtn.textContent = "Save Changes";
+          const cancelBtn = document.createElement("button");
+          cancelBtn.type = "button";
+          cancelBtn.className = "bw-btn bw-btn--sm";
+          cancelBtn.textContent = "Cancel";
+          cancelBtn.addEventListener("click", () => {
+            slotEl.hidden = true;
+            slotEl.textContent = "";
+            bodyEl.hidden = false;
+          });
+          actions.appendChild(saveBtn);
+          actions.appendChild(cancelBtn);
+          actions.appendChild(statusEl);
+          form.appendChild(actions);
+
+          form.addEventListener("submit", async (e) => {
+            e.preventDefault();
+            const raw = ta.value.trim();
+            if (!raw) {
+              statusEl.textContent = "Post body cannot be empty.";
+              return;
+            }
+            saveBtn.disabled = true;
+            statusEl.textContent = "Saving...";
+            const params = new URLSearchParams();
+            params.set("_csrf", csrf);
+            params.set("body_raw", ta.value);
+            params.set("edit_reason", reasonInput.value);
+            if (newAttachmentIds.length) params.set("attachment_ids", newAttachmentIds.join(","));
+            if (removeAttachmentIds.size) params.set("remove_attachment_ids", Array.from(removeAttachmentIds).join(","));
+
+            try {
+              const saveResp = await fetch(postUrl, {
+                method: "POST",
+                headers: {
+                  accept: "application/json",
+                  "x-csrf-token": csrf
+                },
+                body: params
+              });
+              if (!saveResp.ok) {
+                const errText = await saveResp.text();
+                statusEl.textContent = errText.slice(0, 180) || "Could not save edit. Your text is preserved.";
+                saveBtn.disabled = false;
+                return;
+              }
+              const res = await saveResp.json();
+              if (res.attachments_changed) {
+                window.location.hash = `post-${postId}`;
+                window.location.reload();
+                return;
+              }
+              bodyEl.innerHTML = res.body_html || "";
+              let editedEl = postEl.querySelector(".bw-post-edited");
+              if (res.edited_label) {
+                if (!editedEl) {
+                  editedEl = document.createElement("div");
+                  editedEl.className = "bw-post-edited";
+                  slotEl.insertAdjacentElement("afterend", editedEl);
+                }
+                const reasonSuffix = res.edit_reason ? ` — ${res.edit_reason}` : "";
+                editedEl.textContent = `Last edited ${res.edited_label}${reasonSuffix}`;
+              }
+              slotEl.hidden = true;
+              slotEl.textContent = "";
+              bodyEl.hidden = false;
+            } catch (_) {
+              statusEl.textContent = "Network error saving edit. Your text is preserved.";
+              saveBtn.disabled = false;
+            }
+          });
+
+          slotEl.appendChild(form);
+          bodyEl.hidden = true;
+          slotEl.hidden = false;
+          ta.focus();
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initThemePicker();
     initLocalTimes();
@@ -1462,6 +1842,9 @@
     initAutoSaveAndPasteUpload();
     initComposerToolbarAndPreview();
     initThreadAndBoardPolish();
+    initJumpToBoard();
+    initBulkModBar();
+    initInlineQuickEdit();
     initWebAuthnPasskeys();
     initCommandPaletteAndKeys();
     initLiveSseUpdates();

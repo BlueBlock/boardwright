@@ -32,6 +32,34 @@ pub enum GuestDisplayMode {
     Label,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MirrorExternalImagesMode {
+    Off,
+    MirrorNew,
+    MirrorAll,
+}
+
+impl MirrorExternalImagesMode {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::MirrorNew => "mirror_new",
+            Self::MirrorAll => "mirror_all",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "mirror_new" => Self::MirrorNew,
+            "mirror_all" => Self::MirrorAll,
+            _ => Self::Off,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SiteSettings {
     pub site_name: String,
@@ -55,6 +83,10 @@ pub struct SiteSettings {
     pub guest_display_unknown_label: String,
     pub activity_track_guests: bool,
     pub activity_show_registers: bool,
+    pub mirror_external_images: MirrorExternalImagesMode,
+    pub mirror_max_bytes: i64,
+    pub mirror_storage_budget_mb: i64,
+    pub mirror_blocked_domains: String,
 }
 
 impl Default for SiteSettings {
@@ -81,6 +113,10 @@ impl Default for SiteSettings {
             guest_display_unknown_label: "Guests".to_string(),
             activity_track_guests: false,
             activity_show_registers: false,
+            mirror_external_images: MirrorExternalImagesMode::Off,
+            mirror_max_bytes: 8 * 1024 * 1024,
+            mirror_storage_budget_mb: 512,
+            mirror_blocked_domains: String::new(),
         }
     }
 }
@@ -174,6 +210,18 @@ impl SettingsRepo {
         }
         if let Some(v) = get_bool(&map, "activity.show_registers") {
             s.activity_show_registers = v;
+        }
+        if let Some(v) = get_string(&map, "media.mirror_external_images") {
+            s.mirror_external_images = MirrorExternalImagesMode::parse(&v);
+        }
+        if let Some(v) = get_i64(&map, "media.mirror_max_bytes") {
+            s.mirror_max_bytes = v.clamp(64 * 1024, 50 * 1024 * 1024);
+        }
+        if let Some(v) = get_i64(&map, "media.mirror_storage_budget_mb") {
+            s.mirror_storage_budget_mb = v.clamp(16, 102_400);
+        }
+        if let Some(v) = get_string(&map, "media.mirror_blocked_domains") {
+            s.mirror_blocked_domains = v;
         }
 
         Ok(s)

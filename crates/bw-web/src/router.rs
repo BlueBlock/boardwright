@@ -101,6 +101,10 @@ use crate::v15_handlers::{
     admin_board_ratings_post, admin_gif_delete_post, admin_gif_upload_post,
     admin_user_clear_ip_allowlist_post, gif_asset_get, gif_search_api_get, topic_rate_post,
 };
+use crate::v156_handlers::{
+    admin_purge_external_image_post, external_image_get, mod_board_bulk_topics_post,
+    post_edit_data_get,
+};
 use crate::wave2_handlers::{
     account_export_download_get, account_export_request_post, admin_reaction_upsert_post,
     admin_smiley_pack_upload_post, command_palette_api_get, mod_staff_note_create_post,
@@ -136,6 +140,7 @@ pub fn build_router(state: AppState) -> Router {
             "/posts/{post_id}/edit",
             get(edit_post_get).post(edit_post_post),
         )
+        .route("/posts/{post_id}/edit-data", get(post_edit_data_get))
         .route("/posts/{post_id}/revisions", get(post_revisions_get))
         .route("/posts/{post_id}/quote", get(post_quote_get))
         .route("/composer/preview", post(composer_preview_post))
@@ -154,6 +159,7 @@ pub fn build_router(state: AppState) -> Router {
             get(attachment_download_with_name_get),
         )
         .route("/avatars/{user_id}", get(avatar_get))
+        .route("/media/external/{url_hash}", get(external_image_get))
         .route("/unread", get(unread_get))
         .route("/unread/replies", get(unread_replies_get))
         .route("/mark-read", post(mark_read_post))
@@ -290,6 +296,10 @@ pub fn build_router(state: AppState) -> Router {
             "/mod/topics/{id}/reply-bans",
             post(mod_topic_reply_ban_post),
         )
+        .route(
+            "/mod/boards/{board_id}/bulk-topics",
+            post(mod_board_bulk_topics_post),
+        )
         .route("/mod/topics/{id}/{action}", post(mod_topic_action_post))
         .route("/mod/posts/{id}/{action}", post(mod_post_action_post))
         .route("/register", get(register_get).post(register_post))
@@ -392,6 +402,10 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/admin/maintenance", get(admin_maintenance_get))
         .route("/admin/maintenance/run", post(admin_maintenance_run_post))
+        .route(
+            "/admin/maintenance/purge-external-image",
+            post(admin_purge_external_image_post),
+        )
         .route("/who", get(who_online_get))
         .route("/plugins/activity", get(activity_page_get))
         .route(

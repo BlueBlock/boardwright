@@ -7,10 +7,24 @@
   <span>Members</span>
 </nav>
 
-<div class="bw-toolbar">
-  <form method="get" action="{{ url_for('/members') }}" style="display: flex; gap: 8px;">
-    <input type="search" name="q" value="{{ search_query }}" placeholder="Filter members...">
-    <button class="bw-btn bw-btn--sm" type="submit">Filter</button>
+<div class="bw-toolbar bw-members-toolbar">
+  <div class="bw-toolbar-group">
+    <a class="bw-btn bw-btn--sm{% if active_filter != 'staff' %} bw-btn--primary{% endif %}" href="{{ url_for('/members') }}{% if active_sort != 'posts' %}?sort={{ active_sort }}{% endif %}">All Members</a>
+    <a class="bw-btn bw-btn--sm{% if active_filter == 'staff' %} bw-btn--primary{% endif %}" href="{{ url_for('/members') }}?filter=staff{% if active_sort != 'posts' %}&amp;sort={{ active_sort }}{% endif %}">Staff Only</a>
+  </div>
+  <form method="get" action="{{ url_for('/members') }}" class="bw-members-filter-form" data-bw-autosubmit>
+    {% if active_filter == 'staff' %}<input type="hidden" name="filter" value="staff">{% endif %}
+    <input type="search" name="q" value="{{ search_query }}" placeholder="Search members..." aria-label="Search members">
+    <label class="bw-sort-label">
+      <span>Sort:</span>
+      <select name="sort" aria-label="Sort members">
+        <option value="posts"{% if active_sort == 'posts' %} selected{% endif %}>Most Posts</option>
+        <option value="joined"{% if active_sort == 'joined' %} selected{% endif %}>Newest</option>
+        <option value="name"{% if active_sort == 'name' %} selected{% endif %}>Name (A–Z)</option>
+        <option value="active"{% if active_sort == 'active' %} selected{% endif %}>Last Active</option>
+      </select>
+    </label>
+    <button class="bw-btn bw-btn--sm" type="submit">Apply</button>
   </form>
   {% include "partials/pagination.html" %}
 </div>
@@ -23,15 +37,37 @@
         <th>Group</th>
         <th class="bw-col-stats">Posts</th>
         <th>Joined</th>
+        <th>Last Active</th>
       </tr>
     </thead>
     <tbody>
       {% for m in members -%}
       <tr>
-        <td><a class="bw-board-name" href="{{ m.url }}">{{ m.display_name }}</a> <small>@{{ m.username }}</small></td>
-        <td>{{ m.group_name }}</td>
+        <td>
+          <div class="bw-member-cell">
+            {% if m.show_avatar -%}
+              {% if m.avatar_url -%}
+                <img class="bw-mini-avatar" src="{{ m.avatar_url }}" alt="{{ m.display_name }}" loading="lazy">
+              {% else -%}
+                <span class="bw-mini-avatar bw-mini-avatar--initials" style="--bw-hue: {{ m.hue }};" aria-hidden="true">{{ m.initials }}</span>
+              {% endif -%}
+            {% endif -%}
+            <div>
+              <a class="bw-board-name" href="{{ m.url }}">{{ m.display_name }}</a>
+              <small>@{{ m.username }}</small>
+            </div>
+          </div>
+        </td>
+        <td>
+          <span class="bw-badge{% if m.is_admin %} bw-badge--admin{% elif m.is_staff %} bw-badge--mod{% endif %}">{{ m.group_name }}</span>
+        </td>
         <td class="bw-col-stats">{{ m.post_count }}</td>
         <td>{{ m.joined_label }}</td>
+        <td>{{ m.last_active_label }}</td>
+      </tr>
+      {% else -%}
+      <tr>
+        <td colspan="5" style="padding: 16px;">No matching members found.</td>
       </tr>
       {% endfor -%}
     </tbody>

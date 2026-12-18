@@ -11,7 +11,7 @@ use bw_core::read_state::{
     BoardRollupInput, effective_read_post_id, is_topic_unread, rollup_board_activity,
     rollup_board_unread, should_advance_topic_read,
 };
-use bw_core::search::parse_search_query;
+use bw_core::search::{SearchSort, parse_search_query};
 use bw_core::types::{BoardId, PostId, TopicId, UserId};
 use bw_core::ux::{author_avatar_hue, author_initials, topic_inline_pages};
 use bw_db::admin::AdminRepo;
@@ -142,6 +142,12 @@ pub struct BoardViewQuery {
 #[derive(Debug, Deserialize)]
 pub struct SearchQuery {
     pub q: Option<String>,
+    pub board: Option<String>,
+    pub author: Option<String>,
+    pub after: Option<String>,
+    pub before: Option<String>,
+    pub title_only: Option<String>,
+    pub sort: Option<String>,
     pub min_rating: Option<String>,
     pub page: Option<String>,
 }
@@ -149,6 +155,8 @@ pub struct SearchQuery {
 #[derive(Debug, Deserialize)]
 pub struct MemberQuery {
     pub q: Option<String>,
+    pub sort: Option<String>,
+    pub filter: Option<String>,
     pub page: Option<String>,
 }
 
@@ -269,6 +277,51 @@ pub fn human_size(bytes: i64) -> String {
     } else {
         format!("{:.1} MB", (b as f64) / (1024.0 * 1024.0))
     }
+}
+
+pub fn effective_posts_per_page(auth: &AuthContext, settings: &SiteSettings) -> i32 {
+    auth.session
+        .as_ref()
+        .and_then(|s| s.user.posts_per_page)
+        .unwrap_or(settings.posts_per_page)
+        .clamp(5, 100)
+}
+
+async fn load_jump_boards_vm(
+    state: &AppState,
+    allowed_set: &HashSet<BoardId>,
+) -> Vec<serde_json::Value> {
+    let Ok((cats, all_boards)) = ForumRepo::list_categories_and_boards(&state.pool).await else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for cat in cats {
+        let mut items = Vec::new();
+        for b in all_boards.iter().filter(|b| {
+            b.category_id == cat.id
+                && b.redirect_url.is_none()
+                && allowed_set.contains(&BoardId(b.id))
+        }) {
+            let prefix = if b.parent_board_id.is_some() {
+                "↳ "
+            } else {
+                ""
+            };
+            items.push(serde_json::json!({
+                "id": b.id,
+                "name": format!("{prefix}{}", b.name),
+                "slug": b.slug,
+                "url": state.urls.url_for(&resource_path("boards", b.id, &b.slug)),
+            }));
+        }
+        if !items.is_empty() {
+            out.push(serde_json::json!({
+                "category": cat.name,
+                "boards": items,
+            }));
+        }
+    }
+    out
 }
 
 pub fn resolve_mini_avatar_url(
@@ -894,7 +947,7 @@ pub async fn board_view_get(
         None
     };
 
-    let posts_per_page_i64 = i64::from(ctx.settings.posts_per_page.max(1));
+    let posts_per_page_i64 = i64::from(effective_posts_per_page(&auth, &ctx.settings));
     let mut max_last_post_id = 0i64;
     let mut topic_vms = Vec::with_capacity(topics.len());
     for t in topics {
@@ -1006,6 +1059,21 @@ pub async fn board_view_get(
     let announcements =
         AnnouncementRepo::list_active_for_scope(&state.pool, Some(board_id)).await?;
     let can_create_topic = eval.can_board(viewer, "topic.create", board_id);
+    let can_bulk_lock = eval.can_board(viewer, "mod.lock_any", board_id);
+    let can_bulk_sticky = eval.can_board(viewer, "mod.sticky", board_id);
+    let can_bulk_move = eval.can_board(viewer, "mod.move", board_id);
+    let can_bulk_delete = eval.can_board(viewer, "mod.delete_any", board_id);
+    let show_bulk_mod = auth.session.is_some()
+        && (can_bulk_lock || can_bulk_sticky || can_bulk_move || can_bulk_delete);
+    let jump_boards = load_jump_boards_vm(&state, &allowed_set).await;
+    let bulk_mod_vm = serde_json::json!({
+        "show": show_bulk_mod,
+        "can_lock": can_bulk_lock,
+        "can_sticky": can_bulk_sticky,
+        "can_move": can_bulk_move,
+        "can_delete": can_bulk_delete,
+        "action_url": state.urls.url_for(&format!("/mod/boards/{}/bulk-topics", board.id)),
+    });
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, Some(&board));
     let tid = theme.id.clone();
 
@@ -1047,6 +1115,8 @@ pub async fn board_view_get(
             "watch_board_url": state.urls.url_for(&format!("/boards/{}/watch", board.id)),
             "subboards": subboard_vms,
             "topics": topic_vms,
+            "bulk_mod": bulk_mod_vm,
+            "jump_boards": jump_boards,
             "viewers": board_viewers_vm,
             "pagination": pagination,
             "can_create_topic": can_create_topic,
@@ -1154,14 +1224,15 @@ pub async fn topic_view_get(
     let topic_base_url = state
         .urls
         .url_for(&resource_path("topics", topic.id, &topic.slug));
+    let eff_posts_per_page = effective_posts_per_page(&auth, &ctx.settings);
     let pagination = build_pagination_meta(
         topic_base_url.clone(),
         req_page,
         total_posts,
-        ctx.settings.posts_per_page,
+        eff_posts_per_page,
     );
-    let offset = (pagination.page - 1) * i64::from(ctx.settings.posts_per_page);
-    let per_page = i64::from(ctx.settings.posts_per_page);
+    let offset = (pagination.page - 1) * i64::from(eff_posts_per_page);
+    let per_page = i64::from(eff_posts_per_page);
     let (board_opt, posts) =
         tokio::try_join!(ForumRepo::get_board(&state.pool, board_id), async {
             if has_post_filter {
@@ -1544,6 +1615,23 @@ pub async fn topic_view_get(
     .await
     .unwrap_or_default();
 
+    let mut rendered_bodies: Vec<String> = posts
+        .iter()
+        .map(|p| {
+            if ignored_map.is_empty() {
+                p.body_html_cache.clone()
+            } else {
+                collapse_ignored_quotes(&p.body_html_cache, &ignored_map)
+            }
+        })
+        .collect();
+    crate::v156_handlers::apply_mirrored_images_to_bodies(
+        &state,
+        ctx.settings.mirror_external_images,
+        &mut rendered_bodies,
+    )
+    .await;
+
     let mut post_vms = Vec::with_capacity(posts.len());
     for (idx, p) in posts.into_iter().enumerate() {
         let ordinal = offset + i64::try_from(idx).unwrap_or(0) + 1;
@@ -1594,11 +1682,10 @@ pub async fn topic_view_get(
         let is_ignored_author = p
             .author_id
             .is_some_and(|uid| ignored_map.contains_key(&UserId(uid)));
-        let body_html = if ignored_map.is_empty() {
-            p.body_html_cache
-        } else {
-            collapse_ignored_quotes(&p.body_html_cache, &ignored_map)
-        };
+        let body_html = rendered_bodies
+            .get(idx)
+            .cloned()
+            .unwrap_or_else(|| p.body_html_cache.clone());
 
         let can_delete_post = can_mod_delete
             || (p.author_id == auth.session.as_ref().map(|s| s.user.id)
@@ -1769,6 +1856,7 @@ pub async fn topic_view_get(
 
     let topic_vm = serde_json::json!({
         "id": topic.id,
+        "board_id": topic.board_id,
         "title": topic.title,
         "base_url": topic_base_url,
         "author_id": topic.author_id,
@@ -1823,6 +1911,8 @@ pub async fn topic_view_get(
         None
     };
 
+    let allowed_set_topic: HashSet<BoardId> = ctx.allowed_boards.iter().copied().collect();
+    let jump_boards_topic = load_jump_boards_vm(&state, &allowed_set_topic).await;
     let reply_ban_vm = reply_ban.map(|b| serde_json::json!({ "reason": b.reason }));
     let default_post_format_str = match ctx.settings.default_post_format {
         bw_core::types::BodyFormat::Markdown => "markdown",
@@ -1856,6 +1946,7 @@ pub async fn topic_view_get(
             "can_upload_attachment": can_upload_attachment,
             "toolbar_smileys": toolbar_smileys,
             "viewers": topic_viewers_vm,
+            "jump_boards": jump_boards_topic,
             "threadmarks": threadmarks_vm,
             "topic_tags": topic_tags_vm,
             "topic_tags_csv": topic_tags_csv,
@@ -1894,9 +1985,9 @@ pub async fn post_permalink_get(
     let eval = ctx.evaluator();
     let viewer = auth.session.as_ref().map(|s| &s.identity);
 
+    let eff_ppp = effective_posts_per_page(&auth, &ctx.settings);
     let Some((topic_id, topic_slug, board_id, page)) =
-        ForumRepo::post_page_location(&state.pool, PostId(post_id), ctx.settings.posts_per_page)
-            .await?
+        ForumRepo::post_page_location(&state.pool, PostId(post_id), eff_ppp).await?
     else {
         return Err(WebError::NotFound("Post not found".to_string()));
     };
@@ -2023,6 +2114,56 @@ pub async fn search_get(
 
     let raw_query = q.q.as_deref().map(str::trim).unwrap_or("");
     let mut parsed_query = parse_search_query(raw_query);
+    let board_filter = q
+        .board
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    if parsed_query.board_slug.is_none() {
+        parsed_query.board_slug.clone_from(&board_filter);
+    }
+    let author_filter = q
+        .author
+        .as_deref()
+        .map(|s| s.trim().trim_start_matches('@'))
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase);
+    if parsed_query.author.is_none() {
+        parsed_query.author.clone_from(&author_filter);
+    }
+    let after_str = q.after.as_deref().map(str::trim).unwrap_or("");
+    if parsed_query.after.is_none()
+        && let Ok(d) = chrono::NaiveDate::parse_from_str(after_str, "%Y-%m-%d")
+        && let Some(dt) = d.and_hms_opt(0, 0, 0)
+    {
+        parsed_query.after = Some(chrono::TimeZone::from_utc_datetime(&Utc, &dt));
+    }
+    let before_str = q.before.as_deref().map(str::trim).unwrap_or("");
+    if parsed_query.before.is_none()
+        && let Ok(d) = chrono::NaiveDate::parse_from_str(before_str, "%Y-%m-%d")
+        && let Some(dt) = d.and_hms_opt(23, 59, 59)
+    {
+        parsed_query.before = Some(chrono::TimeZone::from_utc_datetime(&Utc, &dt));
+    }
+    let title_only_checked = matches!(q.title_only.as_deref(), Some("1" | "true" | "on"));
+    if title_only_checked {
+        parsed_query.in_title_only = true;
+    }
+    let sort_str = match q.sort.as_deref() {
+        Some("newest") => {
+            parsed_query.sort = SearchSort::Newest;
+            "newest"
+        }
+        Some("oldest") => {
+            parsed_query.sort = SearchSort::Oldest;
+            "oldest"
+        }
+        _ => {
+            parsed_query.sort = SearchSort::Relevance;
+            "relevance"
+        }
+    };
     let min_rating_param = q
         .min_rating
         .as_deref()
@@ -2031,11 +2172,14 @@ pub async fn search_get(
     if parsed_query.min_rating.is_none() {
         parsed_query.min_rating = min_rating_param;
     }
+    let has_search_criteria = parsed_query.has_any_criteria();
+    let allowed_search_set: HashSet<BoardId> = ctx.allowed_boards.iter().copied().collect();
+    let search_boards = load_jump_boards_vm(&state, &allowed_search_set).await;
     let page = parse_page_num(q.page.as_deref());
     let limit = 25i64;
     let offset = (page - 1) * limit;
 
-    let hits = if !parsed_query.has_any_criteria() {
+    let hits = if !has_search_criteria {
         Vec::new()
     } else {
         execute_structured_search(
@@ -2101,6 +2245,14 @@ pub async fn search_get(
             "viewer_is_admin": auth.session.as_ref().is_some_and(|s| s.identity.is_admin),
             "unread_badge": ctx.unread_badge,
             "query": raw_query,
+            "has_criteria": has_search_criteria,
+            "filter_board": board_filter.unwrap_or_default(),
+            "filter_author": author_filter.unwrap_or_default(),
+            "filter_after": after_str,
+            "filter_before": before_str,
+            "filter_title_only": parsed_query.in_title_only,
+            "active_sort": sort_str,
+            "search_boards": search_boards,
             "min_rating": parsed_query.min_rating.unwrap_or(0),
             "hits": hits_vm,
             "saved_searches": saved_vm,
@@ -2127,24 +2279,73 @@ pub async fn members_get(
 
     let req_page = parse_page_num(q.page.as_deref());
     let per_page = 50i32;
-    let total = UserRepo::count_members(&state.pool, q.q.as_deref()).await?;
-    let pagination =
-        build_pagination_meta(state.urls.url_for("/members"), req_page, total, per_page);
+    let active_sort = match q.sort.as_deref() {
+        Some("joined") => "joined",
+        Some("name") => "name",
+        Some("active") => "active",
+        _ => "posts",
+    };
+    let staff_only = q.filter.as_deref() == Some("staff");
+    let active_filter = if staff_only { "staff" } else { "all" };
+    let total = UserRepo::count_members_filtered(&state.pool, q.q.as_deref(), staff_only).await?;
+    let qs = {
+        let mut base_params = url::form_urlencoded::Serializer::new(String::new());
+        if let Some(ref s) = q.q
+            && !s.trim().is_empty()
+        {
+            base_params.append_pair("q", s.trim());
+        }
+        if active_sort != "posts" {
+            base_params.append_pair("sort", active_sort);
+        }
+        if staff_only {
+            base_params.append_pair("filter", "staff");
+        }
+        base_params.finish()
+    };
+    let members_base_url = if qs.is_empty() {
+        state.urls.url_for("/members")
+    } else {
+        format!("{}?{qs}", state.urls.url_for("/members"))
+    };
+    let pagination = build_pagination_meta(members_base_url, req_page, total, per_page);
     let offset = (pagination.page - 1) * i64::from(per_page);
-    let rows =
-        UserRepo::list_members(&state.pool, q.q.as_deref(), i64::from(per_page), offset).await?;
+    let rows = UserRepo::list_members_filtered(
+        &state.pool,
+        q.q.as_deref(),
+        active_sort,
+        staff_only,
+        i64::from(per_page),
+        offset,
+    )
+    .await?;
 
+    let hide_avatars = auth.session.as_ref().is_some_and(|s| s.user.hide_avatars);
     let members_vm: Vec<serde_json::Value> = rows
         .into_iter()
         .map(|m| {
+            let avatar_url = resolve_mini_avatar_url(
+                &state.urls,
+                hide_avatars,
+                Some(m.id),
+                m.has_uploaded_avatar,
+                m.avatar_url.as_deref(),
+            );
             serde_json::json!({
                 "id": m.id,
                 "username": m.username,
                 "display_name": m.display_name,
                 "url": state.urls.url_for(&resource_path("users", m.id, &slugify(&m.username))),
                 "group_name": m.group_name,
+                "is_staff": m.is_staff,
+                "is_admin": m.is_admin,
+                "avatar_url": avatar_url,
+                "initials": author_initials(&m.display_name),
+                "hue": author_avatar_hue(&m.display_name),
+                "show_avatar": !hide_avatars,
                 "post_count": m.post_count,
                 "joined_label": m.created_at.format("%Y-%m-%d").to_string(),
+                "last_active_label": m.last_active_at.map(|ts| fmt_time(ts).1).unwrap_or_else(|| "Never".to_string()),
             })
         })
         .collect();
@@ -2168,6 +2369,8 @@ pub async fn members_get(
             "viewer_is_admin": auth.session.as_ref().is_some_and(|s| s.identity.is_admin),
             "unread_badge": ctx.unread_badge,
             "search_query": q.q.unwrap_or_default(),
+            "active_sort": active_sort,
+            "active_filter": active_filter,
             "members": members_vm,
             "pagination": pagination,
         }),

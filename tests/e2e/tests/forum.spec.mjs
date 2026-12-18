@@ -408,4 +408,73 @@ test.describe("Boardwright real-browser E2E suite", () => {
     inv.assertClean();
     await ctx.close();
   });
+
+  test("7. v1.5.6 Parity & Controls: Search Filters, Members Sort/Staff, Jump Menu, Bulk Mod, Inline Quick-Edit & Posts/Page", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // 1. Search page visual filters (Board, Author, After/Before, Title-only, Sort)
+    await page.goto("/search", { waitUntil: "load" });
+    await expect(page.locator("select[name='board']")).toBeVisible();
+    await expect(page.locator("input[name='author']")).toBeVisible();
+    await expect(page.locator("select[name='sort']")).toBeVisible();
+    await expect(page.locator("input[name='title_only']")).toBeVisible();
+    await page.fill("input[name='q']", "Welcome");
+    await page.selectOption("select[name='sort']", "oldest");
+    await page.locator("form.bw-search-form button[type='submit']").click();
+    await page.waitForLoadState("load");
+    await snap(page, "17-v156-search-filters-desktop.png", "v1.5.6 Search Form Filters & Results", "desktop");
+
+    // 2. Members directory: Staff filter, sort dropdown, mini avatars
+    await page.goto("/members?filter=staff&sort=name", { waitUntil: "load" });
+    await expect(page.locator(".bw-member-cell .bw-mini-avatar").first()).toBeVisible();
+    await expect(page.locator("select[name='sort']")).toHaveValue("name");
+    await snap(page, "18-v156-members-directory-desktop.png", "v1.5.6 Members Directory (Staff Filter & Avatars)", "desktop");
+
+    // 3. Board view: Bulk Mod checkboxes + action bar + Jump-to-Board footer
+    await page.goto("/", { waitUntil: "load" });
+    await page.locator("a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await expect(page.locator(".bw-bulk-mod-bar")).toBeVisible();
+    await expect(page.locator("select[data-bw-jump-board]")).toBeVisible();
+    await page.locator("input[data-bw-bulk-item]").first().check();
+    await expect(page.locator("[data-bw-bulk-count]")).toHaveText("1");
+    await snap(page, "19-v156-board-bulk-mod-desktop.png", "v1.5.6 Board Bulk Mod Bar & Jump Menu", "desktop");
+
+    // 4. Topic view: Inline Post Quick-Edit + Jump-to-Board footer
+    await page.locator(".bw-topic-row a.bw-board-name").first().click();
+    await page.waitForLoadState("load");
+    await expect(page.locator("select[data-bw-jump-board]")).toBeVisible();
+    const qeBtn = page.locator("button[data-bw-quickedit]").first();
+    await expect(qeBtn).toBeVisible();
+    await qeBtn.click();
+    const qeForm = page.locator(".bw-quickedit-form").first();
+    await expect(qeForm).toBeVisible();
+    const qeTa = qeForm.locator("textarea[name='body_raw']");
+    const prevText = await qeTa.inputValue();
+    await qeTa.fill(`${prevText}\n\nVerified inline quick-edit in v1.5.6!`);
+    await snap(page, "20-v156-inline-quick-edit-desktop.png", "v1.5.6 Inline Post Quick-Edit Form", "desktop");
+    await qeForm.locator("button[type='submit']").click();
+    await expect(page.locator(".bw-post-body", { hasText: "Verified inline quick-edit in v1.5.6!" }).first()).toBeVisible();
+
+    // 5. Preferences: Posts per Page selector
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await expect(page.locator("select[name='posts_per_page']")).toBeVisible();
+    await page.selectOption("select[name='posts_per_page']", "25");
+    await page.locator("button[type='submit']", { hasText: "Save Preferences" }).click();
+    await page.waitForLoadState("load");
+    await expect(page.locator("select[name='posts_per_page']")).toHaveValue("25");
+
+    // 6. Admin Settings & Maintenance: External Image Mirroring controls
+    await page.goto("/admin/settings", { waitUntil: "load" });
+    await expect(page.locator("select[name='mirror_external_images']")).toBeVisible();
+    await page.goto("/admin/maintenance", { waitUntil: "load" });
+    await expect(page.locator("input[name='target']")).toBeVisible();
+
+    inv.assertClean();
+    await ctx.close();
+  });
 });

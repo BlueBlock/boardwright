@@ -6,7 +6,7 @@
 //! - Per-board Topic Templates (`boards.topic_template`)
 //! - Scheduled Topic Auto-Lock (`topics.auto_lock_at`)
 
-use bw_core::search::ParsedSearchQuery;
+use bw_core::search::{ParsedSearchQuery, SearchSort};
 use bw_core::types::{BoardId, TopicId, UserId};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -101,7 +101,7 @@ impl AnnouncementRepo {
         pool: &PgPool,
         board_id: Option<BoardId>,
     ) -> Result<Vec<AnnouncementRecord>, DbError> {
-        let rows = sqlx::query_as::<_, AnnouncementRecord>(
+        let mut rows = sqlx::query_as::<_, AnnouncementRecord>(
             "SELECT id, board_id, title, body_html, variant, is_active, starts_at, ends_at, created_by, created_at
              FROM announcements
              WHERE is_active = TRUE
@@ -114,6 +114,15 @@ impl AnnouncementRepo {
         .bind(board_id.map(|b| b.0))
         .fetch_all(pool)
         .await?;
+        let ver = concat!("v", env!("CARGO_PKG_VERSION"));
+        for row in &mut rows {
+            if row.body_html.contains("{{version}}") {
+                row.body_html = row.body_html.replace("{{version}}", ver);
+            }
+            if row.title.contains("{{version}}") {
+                row.title = row.title.replace("{{version}}", ver);
+            }
+        }
         Ok(rows)
     }
 
@@ -267,7 +276,12 @@ impl AdvancedSearchRepo {
         let has_text = !q.text_terms.trim().is_empty();
         let text_q = q.text_terms.trim();
 
-        let rows = sqlx::query_as::<_, SearchHitRecord>(
+        let order_sql = match q.sort {
+            SearchSort::Newest => "p.created_at DESC, p.id DESC",
+            SearchSort::Oldest => "p.created_at ASC, p.id ASC",
+            SearchSort::Relevance => "rank DESC, p.created_at DESC, p.id DESC",
+        };
+        let sql = format!(
             "SELECT
                 p.id AS post_id,
                 p.topic_id,
@@ -319,26 +333,27 @@ impl AdvancedSearchRepo {
                AND ($11::timestamptz IS NULL OR p.created_at >= $11)
                AND ($12::timestamptz IS NULL OR p.created_at <= $12)
                AND ($15::smallint IS NULL OR (t.rating_count > 0 AND t.rating_avg >= $15::real))
-             ORDER BY rank DESC, p.created_at DESC, p.id DESC
-             LIMIT $13 OFFSET $14",
-        )
-        .bind(&bids)
-        .bind(regconfig)
-        .bind(has_text)
-        .bind(text_q)
-        .bind(q.author.as_deref())
-        .bind(q.board_slug.as_deref())
-        .bind(q.tag_slug.as_deref())
-        .bind(q.only_solved)
-        .bind(q.has_attachment)
-        .bind(q.in_title_only)
-        .bind(q.after)
-        .bind(q.before)
-        .bind(limit)
-        .bind(offset)
-        .bind(q.min_rating.map(i16::from))
-        .fetch_all(pool)
-        .await?;
+             ORDER BY {order_sql}
+             LIMIT $13 OFFSET $14"
+        );
+        let rows = sqlx::query_as::<_, SearchHitRecord>(sqlx::AssertSqlSafe(sql))
+            .bind(&bids)
+            .bind(regconfig)
+            .bind(has_text)
+            .bind(text_q)
+            .bind(q.author.as_deref())
+            .bind(q.board_slug.as_deref())
+            .bind(q.tag_slug.as_deref())
+            .bind(q.only_solved)
+            .bind(q.has_attachment)
+            .bind(q.in_title_only)
+            .bind(q.after)
+            .bind(q.before)
+            .bind(limit)
+            .bind(offset)
+            .bind(q.min_rating.map(i16::from))
+            .fetch_all(pool)
+            .await?;
         Ok(rows)
     }
 }

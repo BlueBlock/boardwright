@@ -88,6 +88,28 @@
       <small style="opacity: 0.8;">To offer zero-external-call GIFs/stickers, upload self-hosted packs under <a href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>. The composer GIF button stays hidden unless at least one local pack or external provider is configured.</small>
     </fieldset>
     <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">External Image Mirroring (Opt-In, Anti-Link-Rot)</legend>
+      <input type="hidden" name="mirror_settings_present" value="1">
+      <label>
+        Mirroring Mode
+        <select name="mirror_external_images" style="padding: 6px;">
+          <option value="off"{% if not mirror_media or mirror_media.mode == 'off' %} selected{% endif %}>Off (Never fetch external post images)</option>
+          <option value="mirror_new"{% if mirror_media and mirror_media.mode == 'mirror_new' %} selected{% endif %}>Mirror New &amp; Edited Posts (Background archive)</option>
+          <option value="mirror_all"{% if mirror_media and mirror_media.mode == 'mirror_all' %} selected{% endif %}>Mirror All (New posts + manual/CLI historical backfill)</option>
+        </select>
+      </label>
+      <label>Max Image Size (MB, 1–25)
+        <input type="number" name="mirror_max_mb" value="{{ mirror_media.max_mb | default(10) }}" min="1" max="25" style="padding: 6px; width: 90px;">
+      </label>
+      <label>Total Mirror Storage Budget (MB, 64–102400)
+        <input type="number" name="mirror_storage_budget_mb" value="{{ mirror_media.storage_budget_mb | default(1024) }}" min="64" max="102400" style="padding: 6px; width: 120px;">
+      </label>
+      <label>Blocked Source Domains (comma-separated, e.g. <code>tracker.example, badcdn.org</code>)
+        <input type="text" name="mirror_blocked_domains" value="{{ mirror_media.blocked_domains | default('', true) }}" placeholder="Optional comma-separated domains" style="width: 100%; padding: 6px;">
+      </label>
+      <small style="opacity: 0.8;">SSRF-hardened: blocks loopback/RFC1918/link-local/CGNAT IPs, strips EXIF/GPS metadata while preserving animated GIFs, never mutates raw post source, and enforces Private Forum Mode authentication on <code>/media/external/*</code>.</small>
+    </fieldset>
+    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
       <legend style="font-weight: 600;">ActivityPub Federation Bridge (Opt-In)</legend>
       <input type="hidden" name="federation_settings_present" value="1">
       <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub federation for guest-readable public boards (automatically blocked in Private Forum Mode)</label>

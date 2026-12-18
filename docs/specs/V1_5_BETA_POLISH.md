@@ -168,7 +168,7 @@
 
 ### `BP-013` — High-Contrast Board/Topic Status Icons, Unread Row Accent & Sub-Board Index Grid
 - **Type:** UX / Theme (`P2`)
-- **Status:** `Implemented (v1.5.5)`
+- **Status:** `Shipped (v1.5.5)`
 - **Problem:**
   - `themes/default/macros/icons.html` renders plain 16×16 `<circle>` SVGs for `unread` and `read` that inherit plain `currentColor` with no `.bw-icon--unread` / `.bw-icon--read` styling in `theme.css`. On dark themes (`midnight`, `dark`, `graphite`), hollow read circles appear bright white and visually compete with unread indicators rather than receding.
   - `theme.css` defines a 3px left unread bar on `.bw-board-row.is-unread` and `.bw-topic-row.is-unread`, but the `<tr>` elements in `board_index.html` and `board_view.html` omit those classes so the bar never renders.
@@ -191,7 +191,7 @@
 
 ### `BP-014` — Last Poster Name on Topic Lists & Compact Mini Avatars in Last Post Columns
 - **Type:** UX / Classic Parity (`P2`)
-- **Status:** `Implemented (v1.5.5)`
+- **Status:** `Shipped (v1.5.5)`
 - **Problem:**
   - On `board_view.html` (topic list), the `Last Post` column renders only a timestamp (`last_post_label`) without showing who posted last, forcing users to open threads to see whether someone replied after them or which member weighed in.
   - On `board_index.html`, the `Last Post` column shows the last poster's username in text only, without a compact avatar thumbnail for rapid visual scanning.
@@ -210,7 +210,7 @@
 
 ### `BP-015` — Composer Formatting Toolbar, Live Preview, File Picker, Format-Aware Paste & Smiley Picker
 - **Type:** Feature / UX (`P1`)
-- **Status:** `Implemented (v1.5.5)`
+- **Status:** `Shipped (v1.5.5)`
 - **Problem:**
   - Both full composer (`composer.html`) and Quick Reply (`topic_view.html`) currently present bare `<textarea>` fields without formatting buttons, live preview, a clickable file-upload button (blocking mobile/touch uploads), or a smiley picker—even though `POST /composer/preview`, `POST /composer/attachments`, and custom smiley packs already exist on the backend.
   - Clipboard image paste and drag-and-drop in `app.js` currently insert Markdown syntax (`![name](/attachments/id)`) unconditionally, even when the user's selected format is `smf_bbcode`, and do not display visual uploaded-attachment thumbnails with remove/insert controls.
@@ -231,7 +231,7 @@
 
 ### `BP-016` — Board Index Collapsible Categories, Board RSS Links & Sub-Board Activity Rollup
 - **Type:** UX / Classic Parity (`P2`)
-- **Status:** `Implemented (v1.5.5)`
+- **Status:** `Shipped (v1.5.5)`
 - **Problem:**
   - `initCategoryCollapse()` is already implemented in `app.js`, but `board_index.html` never renders `[data-bw-collapse-toggle]` buttons and collapsed states are not persisted across reloads.
   - Per-board RSS/Atom feeds (`/boards/{id}/feed`) exist in `feed_handlers.rs` but are not discoverable on board rows or board headers.
@@ -247,7 +247,7 @@
 
 ### `BP-017` — Topic List Ergonomics (Inline Page Jumps, Sort Controls & Status Indicators)
 - **Type:** UX / Classic Parity (`P2`)
-- **Status:** `Implemented (v1.5.5)`
+- **Status:** `Shipped (v1.5.5)`
 - **Problem:**
   - Multi-page topics on `board_view.html` offer no direct page-number jump links (forcing users to open Page 1 first), there are no topic sort controls, and rows do not distinguish topics the viewer has participated in or topics containing polls/attachments.
 - **Specification:**
@@ -261,7 +261,7 @@
 
 ### `BP-018` — Thread Reading Polish (1-Click Quote, `OP` Badge, Clean Post Action Popovers & Who's Viewing)
 - **Type:** UX / Classic Parity (`P2`)
-- **Status:** `Implemented (v1.5.5)`
+- **Status:** `Shipped (v1.5.5)`
 - **Problem:**
   - Every post currently renders open `<input>` textboxes for Report and (for OP/mods) Threadmarks right in `.bw-post-actions`, creating visual noise.
   - Quoting a single post requires clicking `+ Quote` and then clicking `Insert Quotes (1)` in Quick Reply.
@@ -279,11 +279,11 @@
 
 ---
 
-## Approved (Follow-On Batch — `v1.5.6`)
+## Shipped (`v1.5.6` — Search/Members/Jump Controls, Inline Quick-Edit, Bulk Mod, Posts-per-Page & External Image Mirroring)
 
 ### `BP-019` — Search Page Form Controls, Members Directory Sorting/Avatars & Jump-to-Board Footer
 - **Type:** UX / Classic Parity (`P2`)
-- **Status:** `Approved`
+- **Status:** `Shipped (v1.5.6)`
 - **Specification:**
   - **Search form controls (`search.html`):** Add collapsible visual filter controls (Board dropdown, Author input, Date range, Title-only checkbox, Sort by Relevance/Newest/Oldest) that map cleanly onto the existing structured search engine alongside operator syntax.
   - **Members directory (`members.html`):** Add mini avatars (with initials fallback), sort options (`Posts`, `Joined`, `Name`, `Last Active`), and a quick `Staff` filter tab.
@@ -294,7 +294,7 @@
 
 ### `BP-020` — Inline Post Quick-Edit, Bulk Topic Moderation & Posts-per-Page Preference
 - **Type:** Feature / Moderation (`P2`)
-- **Status:** `Approved`
+- **Status:** `Shipped (v1.5.6)`
 - **Specification:**
   - **Inline Quick-Edit:** Progressive-enhancement button on editable posts that loads/edits `body_raw` + `edit_reason` in place via existing edit endpoint (falling back cleanly to `/posts/{id}/edit` without JS, preserving `body_format`, and supporting drag-and-drop / clipboard paste / file-picker image uploads).
   - **Bulk Topic Moderation (`board_view.html`):** For users with board moderation permissions, render selection checkboxes on topic rows with a compact bulk action bar (**Lock / Unlock**, **Sticky / Unsticky**, **Move to Board**, **Soft-Delete**), CSRF-protected and fully audit-logged.
@@ -306,7 +306,7 @@
 
 ### `BP-021` — Opt-In External Image Mirroring & Local Archive Cache (Anti-Link-Rot)
 - **Type:** Feature / Media Resilience (`P2`)
-- **Status:** `Approved`
+- **Status:** `Shipped (v1.5.6)`
 - **Problem:**
   - External `[img]` / Markdown image URLs hosted on third-party services routinely break over time (link rot, hotlink blocks, expired domains), leak member IP addresses to third-party hosts, and trigger mixed-content warnings on legacy `http://` links.
 - **Specification:**

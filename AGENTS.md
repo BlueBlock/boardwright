@@ -44,5 +44,10 @@ When starting work in this repository, read in this order:
   - Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace` with `BW_REQUIRE_E2E=1` (PostgreSQL + MySQL) so all 5 importer E2E suites and `bw-cli` binary tests execute rather than skipping.
   - When modifying SMTP, S3, or Meilisearch code, run `BW_REQUIRE_EXTERNAL_SERVICES=1 cargo test -p bw-web --test external_services_tests` against Mailpit, `versity/versitygw` (do not use `minio/minio:latest`), and Meilisearch.
   - When modifying templates, CSS, or client JS (`themes/`), run the tracked Playwright E2E suite (`node tests/e2e/run-e2e.mjs`) and inspect the generated offline gallery (`tests/e2e/output/screenshots/index.html`).
+- **Docker & Test Container Hygiene:**
+  - **Never auto-start Docker Desktop** (`Docker Desktop.exe`, `docker desktop start`, etc.) from scripts or agent commands. If the Docker daemon is not already running, fail fast with a clear message instead of launching Docker Desktop silently.
+  - **Never invent ad-hoc versioned container names** (such as `bw-v156-pg`, `bw-v156-mysql`, etc.) with raw `docker run` commands.
+  - Always run Docker-backed verification through the canonical ephemeral test runner (`./scripts/test-e2e-db.sh run -- ...` on Linux/macOS or `.\scripts\test-e2e-db.ps1 run -- ...` on Windows, backed by `docker-compose.test.yml` with fixed `bw-test-*` container names, `restart: "no"`, and guaranteed `down -v --remove-orphans` teardown in a `trap`/`finally` block) — or against a pre-configured `DATABASE_URL` / `TEST_DATABASE_URL` / remote test host when provided.
+  - Use `--external` / `-External` on the runner for Mailpit, `versity/versitygw`, and Meilisearch external-service tests, and verify zero `bw-test-*` containers remain after test runs complete.
 - Use `sqlx` parameterized queries exclusively; never interpolate untrusted input into SQL.
 - Sanitize all rendered user HTML through `ammonia` with an explicit allowlist.

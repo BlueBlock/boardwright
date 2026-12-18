@@ -118,9 +118,44 @@
 </div>
 
 <section class="bw-panel" aria-label="Topics">
+  {% if bulk_mod and bulk_mod.show -%}
+  <form method="post" action="{{ bulk_mod.action_url }}" data-bw-bulk-form>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="bw-bulk-mod-bar">
+      <strong class="bw-bulk-mod-label">Bulk Moderation (<span data-bw-bulk-count>0</span> selected)</strong>
+      <select name="bulk_action" aria-label="Bulk moderation action" data-bw-bulk-action>
+        <option value="">Choose action...</option>
+        {% if bulk_mod.can_lock -%}
+        <option value="lock">Lock Selected</option>
+        <option value="unlock">Unlock Selected</option>
+        {% endif -%}
+        {% if bulk_mod.can_sticky -%}
+        <option value="sticky">Sticky Selected</option>
+        <option value="unsticky">Unsticky Selected</option>
+        {% endif -%}
+        {% if bulk_mod.can_move -%}
+        <option value="move">Move Selected...</option>
+        {% endif -%}
+        {% if bulk_mod.can_delete -%}
+        <option value="delete">Delete Selected</option>
+        {% endif -%}
+      </select>
+      {% if bulk_mod.can_move -%}
+      <select name="dest_board_id" aria-label="Destination board" data-bw-bulk-dest hidden>
+        {% for jb in jump_boards -%}
+        <option value="{{ jb.id }}"{% if jb.id == board.id %} disabled{% endif %}>{{ jb.label }}</option>
+        {% endfor -%}
+      </select>
+      {% endif -%}
+      <button class="bw-btn bw-btn--sm bw-btn--primary" type="submit">Apply</button>
+    </div>
+  {% endif -%}
   <table class="bw-table">
     <thead>
       <tr>
+        {% if bulk_mod and bulk_mod.show -%}
+        <th class="bw-col-check"><input type="checkbox" aria-label="Select all topics" data-bw-bulk-all></th>
+        {% endif -%}
         <th class="bw-col-icon"><span class="bw-sr-only">State</span></th>
         <th>Topic</th>
         <th class="bw-col-stats">Replies / Views</th>
@@ -130,11 +165,16 @@
     <tbody>
       {% if topics | length == 0 -%}
       <tr>
-        <td colspan="4" style="padding: 16px;">No topics in this board yet.</td>
+        <td colspan="{% if bulk_mod and bulk_mod.show %}5{% else %}4{% endif %}" style="padding: 16px;">No topics in this board yet.</td>
       </tr>
       {% else -%}
         {% for t in topics -%}
         <tr class="bw-topic-row{% if t.is_unread %} is-unread{% endif %}">
+          {% if bulk_mod and bulk_mod.show -%}
+          <td class="bw-col-check">
+            <input type="checkbox" name="topic_ids" value="{{ t.id }}" aria-label="Select {{ t.title }}" data-bw-bulk-item>
+          </td>
+          {% endif -%}
           <td class="bw-col-icon">
             {% if t.is_sticky %}{{ icons.icon("sticky", "Sticky") }}{% endif %}
             {% if t.is_locked %}{{ icons.icon("locked", "Locked") }}{% endif %}
@@ -205,10 +245,24 @@
       {% endif -%}
     </tbody>
   </table>
+  {% if bulk_mod and bulk_mod.show -%}
+  </form>
+  {% endif -%}
 </section>
 
-<div class="bw-toolbar">
+<div class="bw-toolbar bw-footer-nav-bar">
   {% include "partials/pagination.html" %}
+  {% if jump_boards and jump_boards | length > 0 -%}
+  <label class="bw-jump-board">
+    <span>Jump to:</span>
+    <select aria-label="Jump to board" data-bw-jump-board>
+      <option value="">Select a board...</option>
+      {% for jb in jump_boards -%}
+      <option value="{{ jb.url }}"{% if jb.id == board.id %} selected{% endif %}>{{ jb.label }}</option>
+      {% endfor -%}
+    </select>
+  </label>
+  {% endif -%}
 </div>
 
 {% if viewers -%}

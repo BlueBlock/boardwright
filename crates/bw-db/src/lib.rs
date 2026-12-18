@@ -27,6 +27,7 @@ pub mod tags;
 pub mod users;
 pub mod v14;
 pub mod v15;
+pub mod v156;
 pub mod wave2;
 pub mod webhooks;
 

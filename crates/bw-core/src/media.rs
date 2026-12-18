@@ -1,7 +1,9 @@
 //! Lossless pure-Rust EXIF/GPS/XMP metadata stripping for uploaded images (JPEG, PNG, WebP)
 //! and internal forum link extraction for wiki-grade topic backlinks.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
+
+use sha2::{Digest as _, Sha256};
 
 /// Strips EXIF, GPS, XMP, IPTC, and text comment metadata losslessly from JPEG, PNG, and WebP
 /// images without re-compressing pixel data. Returns original bytes unchanged if the input is
@@ -182,5 +184,227 @@ fn collect_path_ids(haystack: &str, needle: &str, out: &mut BTreeSet<i64>) {
             out.insert(id);
         }
         offset = digit_start;
+    }
+}
+
+/// Computes a deterministic SHA-256 hex digest for an external image URL.
+#[must_use]
+pub fn external_image_url_hash(url: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(url.trim().as_bytes());
+    hex::encode(h.finalize())
+}
+
+/// Builds a sharded `BlobStore` key for a mirrored external image (`external_images/aa/bb/<hash>.<ext>`).
+#[must_use]
+pub fn external_image_blob_key(url_hash: &str, ext: &str) -> String {
+    let clean_hash: String = url_hash.chars().filter(|c| c.is_ascii_hexdigit()).collect();
+    let clean_ext: String = ext.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let p1 = clean_hash.get(0..2).unwrap_or("00");
+    let p2 = clean_hash.get(2..4).unwrap_or("00");
+    let final_ext = if clean_ext.is_empty() {
+        "bin"
+    } else {
+        clean_ext.as_str()
+    };
+    format!("external_images/{p1}/{p2}/{clean_hash}.{final_ext}")
+}
+
+/// Strict magic-byte detection for safe mirrorable raster images ONLY (JPEG, PNG, WebP, GIF).
+/// Deliberately rejects SVG, HTML, XML, ICO, PDF, and arbitrary binaries.
+#[must_use]
+pub fn detect_mirrorable_image_mime(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some(("image/jpeg", "jpg"));
+    }
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some(("image/png", "png"));
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return Some(("image/gif", "gif"));
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some(("image/webp", "webp"));
+    }
+    None
+}
+
+/// Checks whether a URL's host matches any domain in a comma/newline-separated denylist.
+#[must_use]
+pub fn is_external_image_domain_blocked(url: &str, blocked_domains_raw: &str) -> bool {
+    let Ok(parsed) = url::Url::parse(url) else {
+        return true;
+    };
+    let Some(host) = parsed.host_str().map(str::to_ascii_lowercase) else {
+        return true;
+    };
+    for token in blocked_domains_raw.split([',', '\n', '\r', ';', ' ']) {
+        let rule = token.trim().trim_start_matches('.').to_ascii_lowercase();
+        if rule.is_empty() {
+            continue;
+        }
+        if host == rule || host.ends_with(&format!(".{rule}")) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extracts unique external `https://` and `http://` image URLs from rendered `<img ... src="...">` tags.
+#[must_use]
+pub fn extract_external_img_urls(html: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut seen = BTreeSet::new();
+    let lower = html.to_ascii_lowercase();
+    let mut pos = 0usize;
+
+    while let Some(rel) = lower[pos..].find("<img") {
+        let tag_start = pos + rel;
+        let Some(tag_end_rel) = lower[tag_start..].find('>') else {
+            break;
+        };
+        let tag_end = tag_start + tag_end_rel + 1;
+        let tag_raw = &html[tag_start..tag_end];
+        let tag_lower = &lower[tag_start..tag_end];
+        if let Some(src_val) = extract_attr_value(tag_raw, tag_lower, "src") {
+            let unescaped = src_val.replace("&amp;", "&");
+            let trimmed = unescaped.trim();
+            let tl = trimmed.to_ascii_lowercase();
+            if (tl.starts_with("https://") || tl.starts_with("http://"))
+                && !trimmed.chars().any(char::is_control)
+                && seen.insert(trimmed.to_string())
+            {
+                urls.push(trimmed.to_string());
+                if urls.len() >= 32 {
+                    break;
+                }
+            }
+        }
+        pos = tag_end;
+    }
+
+    urls
+}
+
+/// Non-destructively substitutes mirrored external `<img src="...">` URLs with local `/media/external/{hash}` paths.
+#[must_use]
+pub fn rewrite_html_external_images(html: &str, url_to_local: &HashMap<String, String>) -> String {
+    if url_to_local.is_empty() || !html.contains("<img") && !html.contains("<IMG") {
+        return html.to_string();
+    }
+    let lower = html.to_ascii_lowercase();
+    let mut out = String::with_capacity(html.len());
+    let mut pos = 0usize;
+
+    while let Some(rel) = lower[pos..].find("<img") {
+        let tag_start = pos + rel;
+        out.push_str(&html[pos..tag_start]);
+        let Some(tag_end_rel) = lower[tag_start..].find('>') else {
+            out.push_str(&html[tag_start..]);
+            return out;
+        };
+        let tag_end = tag_start + tag_end_rel + 1;
+        let tag_raw = &html[tag_start..tag_end];
+        let tag_lower = &lower[tag_start..tag_end];
+
+        if let Some((val_start, val_end, raw_val)) = extract_attr_span(tag_raw, tag_lower, "src") {
+            let unescaped = raw_val.replace("&amp;", "&");
+            if let Some(local_url) = url_to_local.get(unescaped.trim()) {
+                out.push_str(&tag_raw[..val_start]);
+                out.push_str(local_url);
+                out.push_str(&tag_raw[val_end..]);
+                pos = tag_end;
+                continue;
+            }
+        }
+        out.push_str(tag_raw);
+        pos = tag_end;
+    }
+    out.push_str(&html[pos..]);
+    out
+}
+
+fn extract_attr_value<'a>(tag_raw: &'a str, tag_lower: &str, attr: &str) -> Option<&'a str> {
+    extract_attr_span(tag_raw, tag_lower, attr).map(|(_, _, v)| v)
+}
+
+fn extract_attr_span<'a>(
+    tag_raw: &'a str,
+    tag_lower: &str,
+    attr: &str,
+) -> Option<(usize, usize, &'a str)> {
+    let needle = format!("{attr}=\"");
+    let mut search_from = 0usize;
+    while let Some(rel) = tag_lower[search_from..].find(&needle) {
+        let abs = search_from + rel;
+        let prev_ok = abs == 0
+            || tag_lower
+                .as_bytes()
+                .get(abs - 1)
+                .is_some_and(|b| b.is_ascii_whitespace());
+        if prev_ok {
+            let val_start = abs + needle.len();
+            if let Some(end_rel) = tag_raw[val_start..].find('"') {
+                let val_end = val_start + end_rel;
+                return Some((val_start, val_end, &tag_raw[val_start..val_end]));
+            }
+        }
+        search_from = abs + needle.len();
+    }
+    None
+}
+
+#[cfg(test)]
+mod external_image_tests {
+    use super::*;
+
+    #[test]
+    fn magic_byte_detector_allows_only_safe_raster_formats() {
+        assert_eq!(
+            detect_mirrorable_image_mime(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some(("image/jpeg", "jpg"))
+        );
+        assert_eq!(
+            detect_mirrorable_image_mime(b"\x89PNG\r\n\x1a\nxxxx"),
+            Some(("image/png", "png"))
+        );
+        assert_eq!(
+            detect_mirrorable_image_mime(b"GIF89a\x01\x00"),
+            Some(("image/gif", "gif"))
+        );
+        assert_eq!(
+            detect_mirrorable_image_mime(b"RIFF\x00\x00\x00\x00WEBP"),
+            Some(("image/webp", "webp"))
+        );
+        assert_eq!(detect_mirrorable_image_mime(b"<svg xmlns=\"x\"/>"), None);
+        assert_eq!(detect_mirrorable_image_mime(b"<html><body>hi</body>"), None);
+    }
+
+    #[test]
+    fn extract_and_rewrite_external_images_preserves_local_images() {
+        let html = r#"<p><img src="https://cdn.example.net/photo.jpg?a=1&amp;b=2" alt="x"><img src="/attachments/5" alt="local"></p>"#;
+        let urls = extract_external_img_urls(html);
+        assert_eq!(urls, vec!["https://cdn.example.net/photo.jpg?a=1&b=2"]);
+
+        let mut map = HashMap::new();
+        map.insert(
+            "https://cdn.example.net/photo.jpg?a=1&b=2".to_string(),
+            "/media/external/deadbeef".to_string(),
+        );
+        let rewritten = rewrite_html_external_images(html, &map);
+        assert!(rewritten.contains(r#"src="/media/external/deadbeef""#));
+        assert!(rewritten.contains(r#"src="/attachments/5""#));
+    }
+
+    #[test]
+    fn domain_denylist_matches_exact_and_subdomains() {
+        assert!(is_external_image_domain_blocked(
+            "https://img.evil.example/a.png",
+            "evil.example, blocked.test"
+        ));
+        assert!(!is_external_image_domain_blocked(
+            "https://good.example/a.png",
+            "evil.example"
+        ));
     }
 }

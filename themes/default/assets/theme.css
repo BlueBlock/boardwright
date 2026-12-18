@@ -2898,7 +2898,179 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
   gap: 4px;
 }
 
+/* v1.5.6: Search Filters, Members Directory, Bulk Mod, Jump-to-Board, Inline Quick-Edit */
+.bw-search-form {
+  display: grid;
+  gap: 10px;
+}
+
+.bw-search-main-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bw-search-input {
+  flex: 1;
+  min-width: 220px;
+  padding: 8px 10px;
+}
+
+.bw-search-filters-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+  gap: 8px 12px;
+}
+
+.bw-search-field {
+  display: grid;
+  gap: 4px;
+  font-size: 0.82rem;
+  color: var(--bw-text-muted);
+}
+
+.bw-search-field input,
+.bw-search-field select {
+  padding: 6px 8px;
+  width: 100%;
+}
+
+.bw-search-options-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.bw-search-check {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.86rem;
+}
+
+.bw-members-toolbar {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.bw-members-filter-form {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.bw-members-filter-form input[type="search"] {
+  padding: 5px 8px;
+}
+
+.bw-member-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bw-col-check {
+  width: 30px;
+  text-align: center;
+  padding-left: 8px;
+  padding-right: 4px;
+}
+
+.bw-bulk-mod-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--bw-bg-subtle);
+  border-bottom: 1px var(--bw-border-style) var(--bw-border-subtle);
+  font-size: 0.85rem;
+}
+
+.bw-bulk-mod-label {
+  margin-right: 4px;
+}
+
+.bw-footer-nav-bar {
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bw-jump-board {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.85rem;
+  color: var(--bw-text-muted);
+}
+
+.bw-jump-board select {
+  padding: 5px 8px;
+  max-width: 260px;
+}
+
+.bw-quickedit-slot {
+  padding: 10px 14px;
+}
+
+.bw-quickedit-form {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--bw-border-strong);
+  border-radius: var(--bw-radius-sm);
+  background: var(--bw-bg-subtle);
+}
+
+.bw-quickedit-form.is-dragover {
+  border-color: var(--bw-accent);
+  box-shadow: 0 0 0 2px var(--bw-accent-soft);
+}
+
+.bw-quickedit-toolbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.bw-quickedit-form textarea {
+  width: 100%;
+  padding: 8px;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.bw-quickedit-reason {
+  padding: 6px 8px;
+  width: 100%;
+  max-width: 420px;
+}
+
+.bw-quickedit-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.bw-quickedit-status {
+  font-size: 0.82rem;
+  color: var(--bw-text-muted);
+}
+
 @media (max-width: 720px) {
+  .bw-table td.bw-col-check {
+    float: left;
+    width: auto;
+    margin-right: 6px;
+    padding-top: 3px;
+  }
+
   .bw-table td.bw-col-icon {
     float: left;
     width: auto;
@@ -2907,7 +3079,7 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
     padding-top: 2px;
   }
 
-  .bw-table td:nth-child(2) {
+  .bw-table td:not(.bw-col-check):not(.bw-col-icon):not(.bw-col-stats):not(.bw-col-lastpost) {
     width: auto;
     overflow: hidden;
   }
@@ -2935,5 +3107,14 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
   .bw-smiley-grid {
     left: 0;
     right: auto;
+  }
+
+  .bw-jump-board {
+    width: 100%;
+  }
+
+  .bw-jump-board select {
+    flex: 1;
+    max-width: none;
   }
 }

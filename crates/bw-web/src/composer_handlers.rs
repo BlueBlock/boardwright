@@ -905,7 +905,7 @@ pub async fn edit_post_post(
     } else {
         BodyFormat::Markdown
     };
-    finalize_post_html(&state, updated.id, body_raw, format).await;
+    let final_html = finalize_post_html(&state, updated.id, body_raw, format).await;
     let _ = BacklinkRepo::sync_for_post(
         &state.pool,
         PostId(updated.id),
@@ -913,6 +913,30 @@ pub async fn edit_post_post(
         body_raw,
     )
     .await;
+
+    let wants_json = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|a| a.contains("application/json"));
+    if wants_json {
+        let mut display_html = vec![final_html];
+        crate::v156_handlers::apply_mirrored_images_to_bodies(
+            &state,
+            ctx.settings.mirror_external_images,
+            &mut display_html,
+        )
+        .await;
+        let edited_label = updated.edited_at.map(|ts| fmt_time(ts).1);
+        return Ok(Json(serde_json::json!({
+            "ok": true,
+            "post_id": updated.id,
+            "body_html": display_html.pop().unwrap_or_default(),
+            "edited_label": edited_label,
+            "edit_reason": updated.edit_reason,
+            "attachments_changed": !attach_ids.is_empty() || !remove_ids.is_empty(),
+        }))
+        .into_response());
+    }
 
     Ok(Redirect::to(&state.urls.url_for(&format!("/posts/{post_id}"))).into_response())
 }
@@ -1173,7 +1197,12 @@ async fn render_html_with_site_context(
     }
 }
 
-async fn finalize_post_html(state: &AppState, post_id: i64, body_raw: &str, format: BodyFormat) {
+async fn finalize_post_html(
+    state: &AppState,
+    post_id: i64,
+    body_raw: &str,
+    format: BodyFormat,
+) -> String {
     let attachments = MediaRepo::list_attachments_for_posts(&state.pool, &[PostId(post_id)])
         .await
         .ok()
@@ -1181,6 +1210,8 @@ async fn finalize_post_html(state: &AppState, post_id: i64, body_raw: &str, form
         .unwrap_or_default();
     let html = render_html_with_site_context(state, body_raw, format, &attachments).await;
     let _ = ForumRepo::update_post_html_cache(&state.pool, PostId(post_id), &html).await;
+    crate::v156_handlers::enqueue_external_images_for_html(state, &html).await;
+    html
 }
 
 pub(crate) async fn load_embed_options(state: &AppState) -> bw_plugins::embeds::EmbedOptions {

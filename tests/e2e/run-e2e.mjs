@@ -108,8 +108,16 @@ try {
   }
   console.log(`[e2e] Server ready at ${baseUrl}; running Playwright...`);
 
-  const npxCmd = process.platform === "win32" ? "npx.cmd" : "npx";
-  const pw = spawn(npxCmd, ["playwright", "test"], {
+  const localPw = path.join(
+    __dirname,
+    "node_modules",
+    ".bin",
+    process.platform === "win32" ? "playwright.cmd" : "playwright"
+  );
+  const useLocalPw = fs.existsSync(localPw);
+  const pwCmd = useLocalPw ? localPw : (process.platform === "win32" ? "npx.cmd" : "npx");
+  const pwArgs = useLocalPw ? ["test"] : ["playwright", "test"];
+  const pw = spawn(pwCmd, pwArgs, {
     cwd: __dirname,
     shell: process.platform === "win32",
     env: {

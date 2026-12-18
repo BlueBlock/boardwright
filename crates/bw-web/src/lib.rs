@@ -32,6 +32,7 @@ pub mod themes;
 pub mod unread_handlers;
 pub mod url;
 pub mod v14_handlers;
+pub mod v156_handlers;
 pub mod v15_handlers;
 pub mod wave2_handlers;
 pub mod webhooks;

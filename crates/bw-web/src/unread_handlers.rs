@@ -161,11 +161,12 @@ pub async fn topic_unread_jump_get(
         return Err(WebError::NotFound("Topic not found".to_string()));
     }
 
+    let eff_ppp = crate::forum_handlers::effective_posts_per_page(&auth, &ctx.settings);
     let loc = ReadStateRepo::first_unread_post_location(
         &state.pool,
         sess.user.user_id(),
         TopicId(topic_id),
-        ctx.settings.posts_per_page,
+        eff_ppp,
     )
     .await?;
 

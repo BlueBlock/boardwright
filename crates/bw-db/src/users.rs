@@ -18,6 +18,10 @@ pub struct MemberSummaryRecord {
     pub display_name: String,
     pub group_name: String,
     pub badge_color: Option<String>,
+    pub is_staff: bool,
+    pub is_admin: bool,
+    pub has_uploaded_avatar: bool,
+    pub avatar_url: Option<String>,
     pub post_count: i32,
     pub topic_count: i32,
     pub custom_title: String,
@@ -30,7 +34,7 @@ pub const USER_SELECT_COLS: &str =
     status, primary_group_id, post_count, topic_count, custom_title,
     signature_raw, signature_format, signature_html_cache,
     avatar_attachment_id, avatar_url, theme_id, color_scheme, timezone,
-    default_post_format, hide_signatures, hide_avatars, hide_online, is_bot,
+    default_post_format, posts_per_page, hide_signatures, hide_avatars, hide_online, is_bot,
     read_cutoff_post_id, last_login_at, last_active_at, created_at";
 
 #[derive(Debug, Clone, FromRow)]
@@ -55,6 +59,7 @@ pub struct UserRecord {
     pub color_scheme: Option<String>,
     pub timezone: String,
     pub default_post_format: String,
+    pub posts_per_page: Option<i32>,
     pub hide_signatures: bool,
     pub hide_avatars: bool,
     pub hide_online: bool,
@@ -659,6 +664,14 @@ impl UserRepo {
     }
 
     pub async fn count_members(pool: &PgPool, search: Option<&str>) -> Result<i64, DbError> {
+        Self::count_members_filtered(pool, search, false).await
+    }
+
+    pub async fn count_members_filtered(
+        pool: &PgPool,
+        search: Option<&str>,
+        staff_only: bool,
+    ) -> Result<i64, DbError> {
         let needle = search
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -666,11 +679,14 @@ impl UserRepo {
 
         let count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*)
-             FROM users
-             WHERE status = 'active'
-               AND ($1::text IS NULL OR LOWER(username) LIKE $1 OR LOWER(display_name) LIKE $1)",
+             FROM users u
+             JOIN groups g ON g.id = u.primary_group_id
+             WHERE u.status = 'active'
+               AND ($1::text IS NULL OR LOWER(u.username) LIKE $1 OR LOWER(u.display_name) LIKE $1)
+               AND (NOT $2 OR g.is_staff = TRUE OR g.is_admin = TRUE)",
         )
         .bind(&needle)
+        .bind(staff_only)
         .fetch_one(pool)
         .await?;
         Ok(count)
@@ -682,27 +698,50 @@ impl UserRepo {
         limit: i64,
         offset: i64,
     ) -> Result<Vec<MemberSummaryRecord>, DbError> {
+        Self::list_members_filtered(pool, search, "posts", false, limit, offset).await
+    }
+
+    pub async fn list_members_filtered(
+        pool: &PgPool,
+        search: Option<&str>,
+        sort: &str,
+        staff_only: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<MemberSummaryRecord>, DbError> {
         let needle = search
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| format!("%{}%", s.to_ascii_lowercase()));
-
-        let rows = sqlx::query_as::<_, MemberSummaryRecord>(
+        let order_sql = match sort {
+            "joined" => "u.created_at DESC, u.id DESC",
+            "name" => "LOWER(u.display_name) ASC, u.id ASC",
+            "active" => "u.last_active_at DESC NULLS LAST, u.id ASC",
+            _ => "u.post_count DESC, u.id ASC",
+        };
+        let sql = format!(
             "SELECT u.id, u.username, u.display_name, g.name AS group_name,
-                    g.badge_color, u.post_count, u.topic_count, u.custom_title,
+                    g.badge_color, g.is_staff, g.is_admin,
+                    (u.avatar_attachment_id IS NOT NULL) AS has_uploaded_avatar,
+                    u.avatar_url,
+                    u.post_count, u.topic_count, u.custom_title,
                     u.last_active_at, u.created_at
              FROM users u
              JOIN groups g ON g.id = u.primary_group_id
              WHERE u.status = 'active'
                AND ($1::text IS NULL OR LOWER(u.username) LIKE $1 OR LOWER(u.display_name) LIKE $1)
-             ORDER BY u.post_count DESC, u.id ASC
-             LIMIT $2 OFFSET $3",
-        )
-        .bind(&needle)
-        .bind(limit.clamp(1, 100))
-        .bind(offset.max(0))
-        .fetch_all(pool)
-        .await?;
+               AND (NOT $2 OR g.is_staff = TRUE OR g.is_admin = TRUE)
+             ORDER BY {order_sql}
+             LIMIT $3 OFFSET $4"
+        );
+
+        let rows = sqlx::query_as::<_, MemberSummaryRecord>(sqlx::AssertSqlSafe(sql))
+            .bind(&needle)
+            .bind(staff_only)
+            .bind(limit.clamp(1, 100))
+            .bind(offset.max(0))
+            .fetch_all(pool)
+            .await?;
         Ok(rows)
     }
 
@@ -891,6 +930,7 @@ impl UserRepo {
         color_scheme: Option<&str>,
         timezone: &str,
         default_post_format: BodyFormat,
+        posts_per_page: Option<i32>,
         hide_signatures: bool,
         hide_avatars: bool,
         hide_online: bool,
@@ -899,15 +939,17 @@ impl UserRepo {
             BodyFormat::Markdown => "markdown",
             BodyFormat::SmfBbcode => "smf_bbcode",
         };
+        let clamped_ppp = posts_per_page.map(|n| n.clamp(5, 100));
         sqlx::query(
             "UPDATE users
              SET theme_id = $2,
                  color_scheme = $3,
                  timezone = $4,
                  default_post_format = $5,
-                 hide_signatures = $6,
-                 hide_avatars = $7,
-                 hide_online = $8,
+                 posts_per_page = $6,
+                 hide_signatures = $7,
+                 hide_avatars = $8,
+                 hide_online = $9,
                  updated_at = NOW()
              WHERE id = $1",
         )
@@ -916,6 +958,7 @@ impl UserRepo {
         .bind(color_scheme)
         .bind(timezone)
         .bind(fmt_str)
+        .bind(clamped_ppp)
         .bind(hide_signatures)
         .bind(hide_avatars)
         .bind(hide_online)
