@@ -396,3 +396,36 @@ html[data-theme-id="retro-bbs"] .bw-share-notice {
   border-style: dashed;
   border-color: var(--bw-border-strong);
 }
+
+/* Optional Plugin Ecosystem v1 Retro-BBS CRT parity (`PLG-001`..`PLG-006`) */
+html[data-theme-id="retro-bbs"] .bw-sponsor-banner,
+html[data-theme-id="retro-bbs"] .bw-sponsor-tag,
+html[data-theme-id="retro-bbs"] .bw-sponsor-img,
+html[data-theme-id="retro-bbs"] .bw-classified-fieldset,
+html[data-theme-id="retro-bbs"] .bw-classified-card,
+html[data-theme-id="retro-bbs"] .bw-classified-pill,
+html[data-theme-id="retro-bbs"] .bw-gallery-lightbox {
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html[data-theme-id="retro-bbs"] .bw-sponsor-banner {
+  border: 1px dashed var(--bw-border-strong);
+  border-left: 3px solid var(--bw-accent);
+  background: var(--bw-bg-surface);
+}
+
+html[data-theme-id="retro-bbs"] .bw-classified-card {
+  border: 1px solid var(--bw-border-strong);
+  border-left: 4px solid var(--bw-accent);
+}
+
+html[data-theme-id="retro-bbs"] .bw-classified-pill {
+  font-family: var(--bw-font-mono);
+  text-transform: uppercase;
+}
+
+html[data-theme-id="retro-bbs"] .bw-gallery-lightbox {
+  border: 2px solid var(--bw-border-strong);
+  background: var(--bw-bg-page);
+}

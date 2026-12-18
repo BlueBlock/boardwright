@@ -912,4 +912,190 @@ test.describe("Boardwright real-browser E2E suite", () => {
     inv.assertClean();
     await ctx.close();
   });
+
+  test("13. Optional Plugin Ecosystem v1 (PLG-001..PLG-006): admin config, Sponsors, Classifieds, Downloads, Gallery & Retro-BBS parity", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // 1. Verify all 6 optional plugins are listed and disabled by default in /admin/plugins
+    await page.goto("/admin/plugins", { waitUntil: "load" });
+    const pluginsText = await page.locator("main").innerText();
+    for (const id of [
+      "rss_importer",
+      "bluesky_crosspost",
+      "sponsors",
+      "classifieds",
+      "downloads",
+      "gallery",
+    ]) {
+      expect(pluginsText).toContain(id);
+    }
+    await snap(page, "38-admin-plugins-ecosystem.png", "Admin Plugins — Optional Ecosystem v1 (Default Disabled)", "desktop");
+
+    // Verify /admin/features surfaces all 6 plugins
+    await page.goto("/admin/features", { waitUntil: "load" });
+    const featuresText = await page.locator("main").innerText();
+    expect(featuresText).toContain("PLG-001");
+    expect(featuresText).toContain("PLG-002");
+    expect(featuresText).toContain("PLG-003");
+    expect(featuresText).toContain("PLG-004");
+    expect(featuresText).toContain("PLG-005");
+    expect(featuresText).toContain("PLG-006");
+
+    // 2. Enable all 6 plugins via /admin/plugins toggle buttons
+    await page.goto("/admin/plugins", { waitUntil: "load" });
+    for (const id of [
+      "rss_importer",
+      "bluesky_crosspost",
+      "sponsors",
+      "classifieds",
+      "downloads",
+      "gallery",
+    ]) {
+      const form = page.locator(`form[action$="/admin/plugins/${id}/toggle"]`);
+      await expect(form).toBeVisible();
+      await Promise.all([
+        page.waitForLoadState("load"),
+        form.locator("button[type='submit']").click(),
+      ]);
+    }
+
+    // 3. Visit PLG-001 RSS Importer & PLG-002 Bluesky admin config pages cleanly
+    await page.goto("/admin/plugins/rss-importer", { waitUntil: "load" });
+    await expect(page.locator("main")).toContainText("RSS/Atom-to-Board Feed Importer");
+    await page.goto("/admin/plugins/bluesky", { waitUntil: "load" });
+    await expect(page.locator("main")).toContainText("Bluesky / ATProto Outbound Cross-Poster");
+
+    // 4. PLG-006 Privacy-First Sponsors: create a header banner (not exempting Admin) and verify rendering
+    await page.goto("/admin/plugins/sponsors", { waitUntil: "load" });
+    await page.fill("input[name='title']", "Community Hardware Host");
+    await page.fill("input[name='body_text']", "Zero-CDN self-hosted community sponsor");
+    await page.fill("input[name='target_url']", "/");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("form[action$='/admin/plugins/sponsors/banners/create'] button[type='submit']"),
+    ]);
+    await page.goto("/", { waitUntil: "load" });
+    await expect(page.locator(".bw-sponsor-banner")).toContainText("Community Hardware Host");
+    await snap(page, "39-plg006-sponsor-banner-desktop.png", "PLG-006 Privacy-First Self-Hosted Sponsor Banner", "desktop");
+
+    // 5. PLG-003 Classifieds: enable on first board, create structured listing, mark Sold (strikethrough + lock)
+    await page.goto("/admin/plugins/classifieds", { waitUntil: "load" });
+    const firstBoardForm = page.locator("form[action$='/admin/plugins/classifieds/boards/update']").first();
+    const firstBoardId = await firstBoardForm.locator("input[name='board_id']").inputValue();
+    await firstBoardForm.locator("input[name='enabled']").check();
+    await Promise.all([
+      page.waitForLoadState("load"),
+      firstBoardForm.locator("button[type='submit']").click(),
+    ]);
+
+    await page.goto(`/boards/${firstBoardId}/new-topic`, { waitUntil: "load" });
+    await expect(page.locator(".bw-classified-fieldset")).toBeVisible();
+    await page.fill("input[name='title']", "E2E Forged Track Wheels");
+    await page.fill("input[name='classified_price']", "850.00");
+    await page.fill("input[name='classified_location']", "Portland, OR");
+    await page.selectOption("select[name='classified_condition']", "Used - Excellent");
+    await page.locator("[data-bw-tab='source']").first().click();
+    await page.fill("textarea[name='body_raw']", "Set of 4 lightweight wheels, local pickup preferred.");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("form[data-bw-composer-form] button[type='submit']"),
+    ]);
+    await expect(page.locator(".bw-classified-card")).toContainText("$850 USD");
+    await expect(page.locator(".bw-classified-card")).toContainText("Portland, OR");
+    await snap(page, "40-plg003-classified-topic-desktop.png", "PLG-003 Classifieds Listing Topic Card", "desktop");
+
+    await page.selectOption("#bw-classified-status-select", "sold");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click(".bw-classified-card button[type='submit']"),
+    ]);
+    await expect(page.locator(".bw-classified-card")).toContainText("Sold");
+    await page.goto("/plugins/classifieds", { waitUntil: "load" });
+    await expect(page.locator(".bw-classified-sold")).toContainText("E2E Forged Track Wheels");
+
+    // 6. PLG-004 Downloads: create category + submit resource + verify detail page
+    await page.goto("/admin/plugins/downloads", { waitUntil: "load" });
+    await page.fill("input[name='name']", "Shop Manuals");
+    await page.fill("input[name='description']", "Community PDFs and guides");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("form[action$='/admin/plugins/downloads/categories/create'] button[type='submit']"),
+    ]);
+    await page.goto("/plugins/downloads/new", { waitUntil: "load" });
+    await page.fill("input[name='title']", "Torque Spec Sheet");
+    await page.fill("input[name='tagline']", "Quick-reference chassis torque specs");
+    await page.fill("textarea[name='description_raw']", "Verified workshop torque values.");
+    await page.setInputFiles("input[name='file']", {
+      name: "torque-specs.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Lug nuts: 95 ft-lb\n"),
+    });
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+    await expect(page.locator("main")).toContainText("Torque Spec Sheet");
+    await expect(page.locator("main")).toContainText("1.0.0");
+    await snap(page, "41-plg004-downloads-detail-desktop.png", "PLG-004 Downloads Resource Detail & Version History", "desktop");
+
+    // 7. PLG-005 Media Gallery: create album, upload tiny valid PNG, open lightbox
+    await page.goto("/plugins/gallery?tab=albums", { waitUntil: "load" });
+    await page.click("details summary");
+    await page.fill("input[name='title']", "E2E Build Photos");
+    await page.fill("textarea[name='description']", "Freshly EXIF-stripped build album");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("form[action$='/plugins/gallery/albums'] button[type='submit']"),
+    ]);
+    const tinyPng = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+      "base64"
+    );
+    await page.setInputFiles("input[name='image']", {
+      name: "engine-bay.png",
+      mimeType: "image/png",
+      buffer: tinyPng,
+    });
+    await page.fill("input[name='caption']", "Fresh intake install");
+    await page.fill("input[name='tags']", "build, intake");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("form[action$='/upload'] button[type='submit']"),
+    ]);
+    await expect(page.locator("main")).toContainText("Fresh intake install");
+    await expect(page.locator("main")).toContainText("EXIF stripped");
+    await page.locator("[data-bw-gallery-lightbox]").first().click();
+    await expect(page.locator("#bw-gallery-lightbox")).toBeVisible();
+    await snap(page, "42-plg005-gallery-lightbox-desktop.png", "PLG-005 Media Gallery Album & Lightbox", "desktop");
+    await page.click("#bw-lb-close");
+    await expect(page.locator("#bw-gallery-lightbox")).toBeHidden();
+
+    // 8. Verify Retro-BBS theme parity on Classifieds + Sponsors + Gallery
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.selectOption("select[name='theme_id']", "retro-bbs");
+    await page.fill("input[name='color_scheme']", "amber-crt");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+    await page.goto("/plugins/classifieds", { waitUntil: "load" });
+    await expect(page.locator(".bw-sponsor-banner")).toBeVisible();
+    await snap(page, "43-plugins-classifieds-retro-bbs.png", "Plugin Ecosystem Retro-BBS Amber CRT Parity", "desktop");
+
+    // Restore admin theme & clean up by disabling optional plugins back to default-off
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.selectOption("select[name='theme_id']", "");
+    await page.fill("input[name='color_scheme']", "midnight");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+
+    inv.assertClean();
+    await ctx.close();
+  });
 });

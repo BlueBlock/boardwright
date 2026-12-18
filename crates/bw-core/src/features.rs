@@ -432,7 +432,7 @@ pub const FEATURE_PACKS: &[FeaturePackDefinition] = &[
         tagline: "Live visual Markdown composer, rich link embeds & image archiving",
         description: "Upgrades posting and media durability with the self-hosted visual editor, privacy-preserving click-to-load embeds, and optional external image mirroring.",
         included_features: &["feature.visual_composer", "plugin.embeds.enabled"],
-        optional_features: &["media.mirror_external_images"],
+        optional_features: &["media.mirror_external_images", "plugin.gallery.enabled"],
     },
     FeaturePackDefinition {
         id: "community_engagement",
@@ -447,7 +447,7 @@ pub const FEATURE_PACKS: &[FeaturePackDefinition] = &[
             "feature.tags",
             "feature.mentions",
         ],
-        optional_features: &[],
+        optional_features: &["plugin.classifieds.enabled", "plugin.sponsors.enabled"],
     },
     FeaturePackDefinition {
         id: "knowledge_base",
@@ -460,7 +460,7 @@ pub const FEATURE_PACKS: &[FeaturePackDefinition] = &[
             "feature.backlinks",
             "feature.saved_searches",
         ],
-        optional_features: &[],
+        optional_features: &["plugin.downloads.enabled"],
     },
     FeaturePackDefinition {
         id: "private_security",
