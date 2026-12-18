@@ -39,5 +39,6 @@ When starting work in this repository, read in this order:
 
 - Keep domain logic in `bw-core`, decoupled from HTTP (`bw-web`) and SQL (`bw-db`).
 - Write unit tests for permission evaluation, read-state cutoff edge cases, BBCode parsing/sanitization (especially XSS vectors and malformed nesting), and password hash verification/upgrade paths.
+- **Bug-to-Regression-Test Rule:** Every confirmed bug fix (backend, template/HTML, CSS/JS, CLI, or importer) MUST add a regression test (unit, HTTP/DB integration, or Playwright E2E) that would have failed before the fix. Do not close a bug without automated regression coverage.
 - Use `sqlx` parameterized queries exclusively; never interpolate untrusted input into SQL.
 - Sanitize all rendered user HTML through `ammonia` with an explicit allowlist.

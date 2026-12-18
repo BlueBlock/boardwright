@@ -73,6 +73,8 @@ username = ""
 password = ""
 from_address = "forum@example.com"
 from_name = "Boardwright Forum"
+# Opt-in plaintext SMTP for local test relays (e.g. Mailpit). Always keep false in production.
+allow_insecure_plaintext = false
 
 [search]
 # "postgres" (default, zero external daemons) or "meilisearch" (optional scale backend)

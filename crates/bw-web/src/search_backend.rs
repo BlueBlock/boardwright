@@ -292,7 +292,7 @@ pub async fn sync_post_to_meilisearch(
             };
             let body_bytes = serde_json::to_vec(&vec![doc]).map_err(|e| e.to_string())?;
             let mut req = client
-                .post(format!("{base}/indexes/{idx}/documents"))
+                .post(format!("{base}/indexes/{idx}/documents?primaryKey=id"))
                 .header("content-type", "application/json")
                 .body(body_bytes);
             if !cfg.meilisearch_api_key.trim().is_empty() {
@@ -410,7 +410,7 @@ pub async fn reindex_all_to_meilisearch(
         total += docs.len();
         let batch_bytes = serde_json::to_vec(&docs).map_err(|e| e.to_string())?;
         let mut req = client
-            .post(format!("{base}/indexes/{idx}/documents"))
+            .post(format!("{base}/indexes/{idx}/documents?primaryKey=id"))
             .header("content-type", "application/json")
             .body(batch_bytes);
         if !cfg.meilisearch_api_key.trim().is_empty() {

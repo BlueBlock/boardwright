@@ -10,7 +10,7 @@
 
 1. **Intake & Acknowledge:** New beta feedback is sorted into **Confirmed Bug**, **Idea / Enhancement**, or **Question**. Confirmed bugs are acknowledged as logged for a fix; ideas are acknowledged as added to the ideas list for review (no delivery commitment until promoted).
 2. **Spec Gate (This Document):** Approved bugs and promoted ideas move into the **Approved** section for the next release batch with clear acceptance criteria.
-3. **Batched Implementation:** Approved items are implemented together on a single release branch (e.g., `beta/v1.5.1`) with unit/integration regression tests, reviewed as one cohesive diff, and merged to `main`.
+3. **Batched Implementation & Regression-Test Gate:** Approved items are implemented together on a single release branch (e.g., `beta/v1.5.1`) with mandatory failing-first regression tests (unit/HTTP/DB and, for UI/JS/CSS bugs, Playwright E2E assertions), reviewed as one cohesive diff, and merged to `main`. No confirmed bug ships without a regression test.
 4. **Release & Close the Loop:** Shipped builds publish concise changelog notes, and reporters of shipped items receive a follow-up ping to verify the change.
 
 ---
@@ -35,8 +35,8 @@
 - **Specification:**
   - Add migration `0010_user_bot_flag.sql` adding `users.is_bot BOOLEAN NOT NULL DEFAULT FALSE`.
   - Exclude `is_bot = TRUE` rows from `ForumRepo::load_forum_stats` (`total_members`, `newest_member_id`, `newest_member_name`).
-  - Rename the `--preset cars` sandbox host display name to **Boardwright AI Dev Crew** and flag seeded synthetic demo users with `is_bot = TRUE`.
-  - Expose `display_name` (syncing `topics.author_name_snapshot` and `posts.author_name_snapshot` in a transaction) and an `is_bot` checkbox in `/admin/users`.
+  - Rename the `--preset cars` sandbox host display name to **Boardwright Bot**, flag seeded synthetic demo users with `is_bot = TRUE`, and sync existing demo user display names + historical `author_name_snapshot` labels when re-running the seeder.
+  - Expose `display_name` and an `is_bot` checkbox in `/admin/users`, and sync `topics.author_name_snapshot`, `posts.author_name_snapshot`, and `staff_notes.author_name_snapshot` in a transaction on both `/admin/users` and `/settings/profile` display-name updates.
 - **Acceptance Criteria:**
   - Creating or flagging a bot account never replaces the latest human user in **Newest Member** or increments `total_members`.
   - Renaming a user via `/admin/users` updates both `users.display_name` and existing post/topic author snapshots.

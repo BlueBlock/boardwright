@@ -59,10 +59,14 @@ impl SmtpMailer {
             .body(body_text.to_string())
             .map_err(|e| MailError::Build(e.to_string()))?;
 
-        let mut builder =
+        let mut builder = if self.cfg.allow_insecure_plaintext {
+            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(self.cfg.host.trim())
+                .port(self.cfg.port)
+        } else {
             AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(self.cfg.host.trim())
                 .map_err(|e| MailError::Transport(e.to_string()))?
-                .port(self.cfg.port);
+                .port(self.cfg.port)
+        };
 
         if !self.cfg.username.trim().is_empty() {
             builder = builder.credentials(Credentials::new(

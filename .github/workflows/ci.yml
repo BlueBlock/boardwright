@@ -18,7 +18,7 @@ env:
 
 jobs:
   lint-and-test:
-    name: Format, Clippy & Full 12-Crate Test Suite
+    name: Format, Clippy & Full 12-Crate Test Suite (PG + MySQL)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -34,6 +34,18 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: rootpass
+          MYSQL_DATABASE: smf_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -prootpass"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 15
 
     steps:
       - name: Free runner disk space
@@ -65,10 +77,140 @@ jobs:
       - name: Clippy check (all 12 crates & targets)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Run full workspace unit & PostgreSQL integration tests
+      - name: Run full workspace unit, PostgreSQL, CLI & 5-importer E2E tests
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardwright_test
+          TEST_MYSQL_URL: mysql://root:rootpass@127.0.0.1:3306/smf_test
+          BW_REQUIRE_E2E: "1"
         run: cargo test --workspace --locked
 
       - name: Verify release CLI build
         run: cargo build --release -p bw-cli
+
+  e2e-browser:
+    name: Real-Browser Playwright E2E (Desktop + Mobile)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: boardwright_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build boardwright binary
+        run: cargo build --locked -p bw-cli
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright Chromium
+        working-directory: tests/e2e
+        run: |
+          npm install
+          npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E suite & generate offline screenshot gallery
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardwright_e2e
+          BW_BIN: ${{ github.workspace }}/target/debug/boardwright
+        run: node tests/e2e/run-e2e.mjs
+
+      - name: Upload offline screenshot gallery artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screenshots-gallery
+          path: tests/e2e/output/screenshots/
+          retention-days: 14
+
+  external-services:
+    name: External Services Smoke (SMTP Mailpit, S3, Meilisearch)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: boardwright_ext
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      mailpit:
+        image: axllent/mailpit:latest
+        ports:
+          - 1025:1025
+          - 8025:8025
+      meilisearch:
+        image: getmeili/meilisearch:v1.12
+        env:
+          MEILI_ENV: development
+          MEILI_MASTER_KEY: ci_meili_master_key_1234
+        ports:
+          - 7700:7700
+
+    steps:
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start VersityGW S3-compatible test server
+        run: |
+          docker run -d --rm --name ci-s3 \
+            -e ROOT_ACCESS_KEY=minioadmin \
+            -e ROOT_SECRET_KEY=minioadmin \
+            -p 127.0.0.1:19000:7070 \
+            versity/versitygw:latest posix /tmp
+          sleep 2
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run live SMTP, S3 & Meilisearch integration tests
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/boardwright_ext
+          BW_REQUIRE_EXTERNAL_SERVICES: "1"
+          TEST_SMTP_HOST: 127.0.0.1
+          TEST_SMTP_PORT: "1025"
+          TEST_MAILPIT_API_URL: http://127.0.0.1:8025
+          TEST_S3_ENDPOINT: http://127.0.0.1:19000
+          TEST_S3_BUCKET: bw-ci-bucket
+          TEST_S3_ACCESS_KEY: minioadmin
+          TEST_S3_SECRET_KEY: minioadmin
+          TEST_MEILI_URL: http://127.0.0.1:7700
+          TEST_MEILI_API_KEY: ci_meili_master_key_1234
+        run: cargo test --locked -p bw-web --test external_services_tests -- --nocapture

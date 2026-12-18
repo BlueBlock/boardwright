@@ -29,12 +29,16 @@ ReadWritePaths=/var/lib/boardwright/data /var/lib/boardwright/plugins
 
 ---
 
-## 2. Docker Compose
+## 2. Docker Compose & Fast Small Deploys
 
 ```bash
 cp boardwright.toml.example boardwright.toml # or generate via `boardwright setup`
 docker compose up -d --build
 ```
+
+### Rapid Updates (Themes vs. Rust Code)
+- **HTML/CSS/JS theme tweaks (zero compile, zero restart):** Because `./themes` is mounted into `/var/lib/boardwright/themes`, sync updated theme files and click **Reload Themes** in `/admin/themes` to hot-reload templates in place.
+- **Prebuilt GHCR images (fast layer-cached pulls & rollbacks):** Release tags (`v*`) publish layer-cached images to `ghcr.io/blueblock/boardwright:<tag>`, so updating a server pulls only the changed binary layer (`docker compose pull && docker compose up -d`) and rolling back is a single tag change.
 
 ---
 

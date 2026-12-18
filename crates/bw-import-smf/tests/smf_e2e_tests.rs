@@ -4,7 +4,7 @@ use bw_core::password::{Argon2Config, verify_password};
 use bw_core::totp::decrypt_totp_secret;
 use bw_core::types::{BoardId, GroupId, PasswordScheme, UserId};
 use bw_db::blob::LocalBlobStore;
-use bw_db::pool::{connect_pool, run_migrations};
+use bw_db::pool::run_migrations;
 use bw_db::rbac::RbacRepo;
 use bw_import_smf::audit::{AuditSmfConfig, audit_smf};
 use bw_import_smf::reader::{ImportSmfConfig, import_smf};
@@ -18,20 +18,19 @@ fn raw_mysql(sql: &str) -> sqlx::query::Query<'static, sqlx::MySql, sqlx::mysql:
     sqlx::query(sqlx::AssertSqlSafe(sql))
 }
 
-async fn setup_test_dbs(mysql_url: &str, pg_url: &str) -> (MySqlPool, sqlx::PgPool) {
+async fn reset_isolated_test_dbs(mysql_url: &str, pp: &sqlx::PgPool) -> MySqlPool {
     let mp = MySqlPool::connect(mysql_url).await.expect("connect mysql");
-    let pp = connect_pool(pg_url, 5).await.expect("connect postgres");
-    // Reset target Postgres schema cleanly for isolated e2e run.
+    // Reset this test's isolated sqlx::test Postgres database cleanly for each SMF generation pass.
     sqlx::query("DROP SCHEMA IF EXISTS public CASCADE")
-        .execute(&pp)
+        .execute(pp)
         .await
         .expect("drop pg schema");
     sqlx::query("CREATE SCHEMA public")
-        .execute(&pp)
+        .execute(pp)
         .await
         .expect("create pg schema");
-    run_migrations(&pp).await.expect("run pg migrations");
-    (mp, pp)
+    run_migrations(pp).await.expect("run pg migrations");
+    mp
 }
 
 async fn drop_prefixed_tables(mp: &MySqlPool, prefix: &str) {
@@ -608,21 +607,22 @@ async fn seed_synthetic_smf_corpus(
     .expect("modtbl");
 }
 
-#[tokio::test]
-async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity() {
+#[sqlx::test(migrations = false)]
+async fn end_to_end_smf20_and_smf21_audit_dry_run_import_delta_and_parity(pp: sqlx::PgPool) {
+    let require_e2e = std::env::var("BW_REQUIRE_E2E").as_deref() == Ok("1");
     let Ok(mysql_url) = std::env::var("TEST_MYSQL_URL") else {
+        assert!(
+            !require_e2e,
+            "BW_REQUIRE_E2E=1 is set but TEST_MYSQL_URL is missing"
+        );
         eprintln!("Skipping smf_e2e_tests: TEST_MYSQL_URL not set");
-        return;
-    };
-    let Ok(pg_url) = std::env::var("DATABASE_URL") else {
-        eprintln!("Skipping smf_e2e_tests: DATABASE_URL not set");
         return;
     };
 
     for (is_21, prefix) in [(false, "smf20_"), (true, "smf21_")] {
         let tmp_att = TempDir::new().expect("att dir");
         let tmp_data = TempDir::new().expect("blob dir");
-        let (mp, pp) = setup_test_dbs(&mysql_url, &pg_url).await;
+        let mp = reset_isolated_test_dbs(&mysql_url, &pp).await;
         seed_synthetic_smf_corpus(&mp, prefix, is_21, tmp_att.path()).await;
 
         // 1. Read-only Wave 0 Audit

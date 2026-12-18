@@ -426,12 +426,15 @@ dependencies = [
  "clap",
  "http",
  "rand 0.8.8",
+ "reqwest",
  "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
  "toml 0.8.23",
  "tower",
  "tracing-subscriber",
+ "url",
  "zeroize",
 ]
 

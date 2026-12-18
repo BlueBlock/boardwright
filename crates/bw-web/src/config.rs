@@ -252,6 +252,8 @@ pub struct SmtpConfig {
     pub password: String,
     pub from_address: String,
     pub from_name: String,
+    /// Opt-in plaintext SMTP for local test relays (e.g. Mailpit). Always keep `false` in production.
+    pub allow_insecure_plaintext: bool,
 }
 
 impl Default for SmtpConfig {
@@ -264,6 +266,7 @@ impl Default for SmtpConfig {
             password: String::new(),
             from_address: "noreply@example.invalid".to_string(),
             from_name: "Boardwright Forum".to_string(),
+            allow_insecure_plaintext: false,
         }
     }
 }
@@ -409,6 +412,9 @@ impl AppConfig {
         }
         if let Ok(v) = std::env::var("BW__SMTP__PASSWORD") {
             self.smtp.password = v;
+        }
+        if let Ok(v) = std::env::var("BW__SMTP__ALLOW_INSECURE_PLAINTEXT") {
+            self.smtp.allow_insecure_plaintext = v.eq_ignore_ascii_case("true") || v == "1";
         }
         if let Ok(v) = std::env::var("BW__METRICS__ENABLED") {
             self.metrics.enabled = v.eq_ignore_ascii_case("true") || v == "1";

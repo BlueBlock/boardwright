@@ -23,3 +23,9 @@
 .idea/
 .DS_Store
 Thumbs.db
+
+# Playwright E2E dependencies and run artifacts
+tests/e2e/node_modules/
+tests/e2e/test-results/
+tests/e2e/playwright-report/
+tests/e2e/output/
