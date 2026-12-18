@@ -3,9 +3,11 @@
 
   const THEME_SCHEMES = {
     default: [
+      { id: "midnight", label: "Midnight Cobalt" },
       { id: "auto", label: "Auto (System)" },
       { id: "light", label: "Light" },
-      { id: "dark", label: "Dark" }
+      { id: "dark", label: "Dark" },
+      { id: "graphite", label: "Graphite" }
     ],
     "retro-bbs": [
       { id: "amber-crt", label: "Amber CRT" },
@@ -18,7 +20,7 @@
   function resolveScheme(themeId, schemeId) {
     if (themeId === "default" && schemeId === "auto") {
       return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
+        ? "midnight"
         : "light";
     }
     return schemeId;
@@ -194,6 +196,7 @@
 
     const img = modal.querySelector(".bw-lightbox-img");
     const caption = modal.querySelector("[data-bw-lightbox-caption]");
+    const openLink = modal.querySelector("[data-bw-lightbox-open]");
     const closeBtn = modal.querySelector("[data-bw-lightbox-close]");
     const prevBtn = modal.querySelector("[data-bw-lightbox-prev]");
     const nextBtn = modal.querySelector("[data-bw-lightbox-next]");
@@ -202,9 +205,11 @@
     function show(newIdx) {
       idx = (newIdx + triggers.length) % triggers.length;
       const el = triggers[idx];
-      img.src = el.getAttribute("data-full-src") || "";
+      const src = el.getAttribute("data-full-src") || "";
+      img.src = src;
       img.alt = el.getAttribute("data-caption") || "Attachment preview";
       caption.textContent = `${el.getAttribute("data-caption") || ""} (${idx + 1} / ${triggers.length})`;
+      if (openLink) openLink.href = src || "#";
       modal.classList.add("is-open");
       modal.setAttribute("aria-hidden", "false");
     }
@@ -662,7 +667,9 @@
       es.addEventListener("user_alert", () => {
         if (!notifBadge) return;
         const cur = parseInt(notifBadge.textContent || "0", 10);
-        notifBadge.textContent = String(Number.isFinite(cur) ? cur + 1 : 1);
+        const next = Number.isFinite(cur) ? cur + 1 : 1;
+        notifBadge.textContent = String(next);
+        notifBadge.setAttribute("data-count", String(next));
       });
     } catch (_) {}
   }
@@ -816,6 +823,51 @@
     }
   }
 
+  function initEmbedClickToLoad() {
+    document.querySelectorAll(".bw-embed-card[data-bw-yt-id], .bw-embed-card[data-bw-vimeo-id]").forEach((card) => {
+      const playBox = card.querySelector(".bw-embed-play");
+      if (!playBox) return;
+      playBox.setAttribute("role", "button");
+      playBox.setAttribute("tabindex", "0");
+
+      const loadPlayer = () => {
+        if (card.querySelector(".bw-embed-frame-wrap")) return;
+        const ytId = card.getAttribute("data-bw-yt-id");
+        const vimeoId = card.getAttribute("data-bw-vimeo-id");
+        let src = "";
+        let title = "Embedded video player";
+        if (ytId && /^[A-Za-z0-9_-]{6,32}$/.test(ytId)) {
+          src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(ytId)}?autoplay=1&rel=0`;
+          title = "YouTube video player";
+        } else if (vimeoId && /^[0-9]{4,16}$/.test(vimeoId)) {
+          src = `https://player.vimeo.com/video/${encodeURIComponent(vimeoId)}?autoplay=1&dnt=1`;
+          title = "Vimeo video player";
+        } else {
+          return;
+        }
+        const wrap = document.createElement("div");
+        wrap.className = "bw-embed-frame-wrap";
+        const iframe = document.createElement("iframe");
+        iframe.src = src;
+        iframe.title = title;
+        iframe.loading = "lazy";
+        iframe.allowFullscreen = true;
+        iframe.referrerPolicy = "no-referrer";
+        iframe.allow = "accelerometer; autoplay; encrypted-media; picture-in-picture";
+        wrap.appendChild(iframe);
+        playBox.replaceWith(wrap);
+      };
+
+      playBox.addEventListener("click", loadPlayer);
+      playBox.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          loadPlayer();
+        }
+      });
+    });
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
     initThemePicker();
     initLocalTimes();
@@ -824,6 +876,7 @@
     initCopyButtons();
     initMultiQuoteAndComposer();
     initLightbox();
+    initEmbedClickToLoad();
     initHighlightAndMultiQuote();
     initAutoSaveAndPasteUpload();
     initWebAuthnPasskeys();

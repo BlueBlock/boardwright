@@ -35,10 +35,11 @@
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
   <h2 style="margin-top: 0; font-size: 1.05rem;">Embeds Plugin Settings</h2>
-  <form method="post" action="{{ url_for('/admin/plugins/embeds/settings') }}" style="display: flex; gap: 10px; align-items: center;">
+  <form method="post" action="{{ url_for('/admin/plugins/embeds/settings') }}" style="display: grid; gap: 10px; max-width: 640px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label><input type="checkbox" name="fetch_metadata" value="1"{% if embeds_fetch_metadata %} checked{% endif %}> Fetch SSRF-checked OpenGraph metadata for generic URLs</label>
-    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Plugin Settings</button>
+    <label><input type="checkbox" name="x_fallback_enabled" value="1"{% if embeds_x_fallback_enabled %} checked{% endif %}> Fetch theme-native X/Twitter fallback cards (server-cached, zero third-party browser scripts)</label>
+    <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Plugin Settings</button></div>
   </form>
 </section>
 

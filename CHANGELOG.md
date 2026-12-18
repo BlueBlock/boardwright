@@ -2,6 +2,16 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.2] - 2026-12-17
+
+### Added / Improved
+- **Flagship Colorful Dark Mode (`midnight`) & `graphite` Color Schemes (`BP-006`):** Added a layered deep-navy, royal-indigo, ocean-teal, and warm-amber **Midnight Cobalt** (`midnight`) dark color scheme as the default for `themes/default/` (with migration `0012_default_midnight_theme.sql` upgrading untouched stock `auto` defaults), plus a neutral charcoal **Graphite** (`graphite`) scheme and Preferences datalist picker.
+- **Zero-Noise Navigation Badges (`BP-006`):** Top-bar `PMs`, `Alerts`, and `Unread` badge pills now stay hidden when the count is `0` (`data-count="0"`) and pop in automatically as a high-contrast warm amber pill when count `> 0` (including live SSE increments).
+- **Member Profile → Posts Full Bodies (`BP-005`):** `/users/{id}-{slug}?tab=posts` now renders sanitized full post bodies inline inside clean post cards with numbered pagination and a **Full Posts / Compact List** toggle while enforcing strict per-board RBAC.
+- **Inline Attachment Thumbnails, Lightbox & `<audio>`/`<video>` Playback (`BP-007`):** Post attachments now display clickable image thumbnails wired to the zero-CDN `<dialog>` lightbox modal (`#bw-lightbox`) and native `<audio controls>` / `<video controls>` players when `attachment.view_inline` is granted, backed by HTTP `Range` (`206 Partial Content`) streaming in `/attachments/{id}` while keeping SVG/HTML/binary files strictly forced download + sandboxed CSP.
+- **Rich Media & X/Twitter Embeds v2 (`BP-008`):** Upgraded `bw-embeds` to support privacy-enhanced click-to-load YouTube and Vimeo cards (`youtube-nocookie.com` / `player.vimeo.com`, zero external frames loaded until click), theme-native server-cached X/Twitter fallback cards (`plugin.embeds.x_fallback_enabled` in `/admin/plugins`), `<br>`-separated bare URL lines, and historical post backfill (`boardwright maintain backfill-embeds` + `/admin/maintenance`).
+- **Who's Online & Tabbed Activity Statistics (`Wave 10`):** Added live 15-minute online presence (`0011_online_presence_and_activity_stats.sql`), spider vs. guest display modes (`hide` / `label`), `hide_online` privacy enforcement, RBAC-filtered `/who`, simultaneous peaks, 5-minute online sampling, all-time monthly & per-board history, 7×24 posting rhythm heatmap, pure-SVG charts, and admin CSV export.
+
 ## [1.5.1] - 2026-12-17
 
 ### Fixed

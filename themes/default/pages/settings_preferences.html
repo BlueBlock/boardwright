@@ -32,7 +32,18 @@
     </label>
     <label>
       Color Scheme
-      <input type="text" name="color_scheme" value="{{ user_color_scheme }}" placeholder="auto / light / dark / amber-crt" style="width: 100%; padding: 8px;">
+      <input type="text" name="color_scheme" list="bw-color-scheme-options" value="{{ user_color_scheme | default('', true) }}" placeholder="midnight / auto / light / dark / graphite / amber-crt" style="width: 100%; padding: 8px;">
+      <datalist id="bw-color-scheme-options">
+        <option value="midnight">Midnight Cobalt (Colorful Dark)</option>
+        <option value="auto">Auto (System)</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark (Slate)</option>
+        <option value="graphite">Graphite (Neutral Dark)</option>
+        <option value="amber-crt">Amber CRT (Retro BBS)</option>
+        <option value="green-phosphor">Green Phosphor (Retro BBS)</option>
+        <option value="ansi-16">DOS ANSI-16 (Retro BBS)</option>
+        <option value="paper-terminal">Paper Terminal (Retro BBS)</option>
+      </datalist>
     </label>
     {% endif -%}
     <label>Timezone <input type="text" name="timezone" value="{{ timezone }}" style="width: 100%; padding: 8px;"></label>

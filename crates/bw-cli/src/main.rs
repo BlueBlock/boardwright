@@ -363,6 +363,17 @@ enum MaintainCommand {
         #[arg(short, long, default_value = "boardwright.toml")]
         config: PathBuf,
     },
+    /// Backfill rich media & X/Twitter embed cards across imported/historical posts
+    BackfillEmbeds {
+        #[arg(long, env = "DATABASE_URL")]
+        database_url: String,
+        #[arg(long, default_value_t = 500)]
+        limit: i64,
+        #[arg(long, default_value_t = false)]
+        fetch_metadata: bool,
+        #[arg(long, default_value_t = false)]
+        x_fallback: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -680,6 +691,27 @@ async fn run() -> Result<(), RunError> {
             println!(
                 "Reindexed {count} posts to Meilisearch index '{}'.",
                 cfg.search.meilisearch_index
+            );
+        }
+        Some(Command::Maintain {
+            action:
+                MaintainCommand::BackfillEmbeds {
+                    database_url,
+                    limit,
+                    fetch_metadata,
+                    x_fallback,
+                },
+        }) => {
+            let pool = connect_pool(&database_url, 4).await?;
+            let opts = bw_plugins::embeds::EmbedOptions {
+                fetch_metadata,
+                x_fallback_enabled: x_fallback,
+                x_fallback_base_url: None,
+            };
+            let s = bw_plugins::embeds::backfill_post_embeds(&pool, &opts, limit).await?;
+            println!(
+                "Embed backfill complete: scanned {} posts, updated {}.",
+                s.posts_scanned, s.posts_updated
             );
         }
         Some(Command::Plugin { action }) => {

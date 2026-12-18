@@ -896,24 +896,16 @@ pub async fn composer_preview_post(
         }
     };
     let final_html = if state.is_plugin_enabled("embeds").await {
-        let fetch_meta =
-            bw_db::settings::SettingsRepo::get_raw(&state.pool, "plugin.embeds.fetch_metadata")
-                .await
-                .ok()
-                .flatten()
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-        bw_plugins::embeds::transform_rendered_html(&state.pool, &rendered_html, fetch_meta).await
+        let opts = load_embed_options(&state).await;
+        bw_plugins::embeds::transform_rendered_html_with_options(&state.pool, &rendered_html, &opts)
+            .await
     } else {
         rendered_html
     };
     Ok(Html(final_html))
 }
 
-async fn apply_embeds_plugin_to_post(state: &AppState, post_id: i64, html_cache: &str) {
-    if !state.is_plugin_enabled("embeds").await {
-        return;
-    }
+pub(crate) async fn load_embed_options(state: &AppState) -> bw_plugins::embeds::EmbedOptions {
     let fetch_meta =
         bw_db::settings::SettingsRepo::get_raw(&state.pool, "plugin.embeds.fetch_metadata")
             .await
@@ -921,8 +913,28 @@ async fn apply_embeds_plugin_to_post(state: &AppState, post_id: i64, html_cache:
             .flatten()
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+    let x_fallback =
+        bw_db::settings::SettingsRepo::get_raw(&state.pool, "plugin.embeds.x_fallback_enabled")
+            .await
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+    bw_plugins::embeds::EmbedOptions {
+        fetch_metadata: fetch_meta,
+        x_fallback_enabled: x_fallback,
+        x_fallback_base_url: None,
+    }
+}
+
+async fn apply_embeds_plugin_to_post(state: &AppState, post_id: i64, html_cache: &str) {
+    if !state.is_plugin_enabled("embeds").await {
+        return;
+    }
+    let opts = load_embed_options(state).await;
     let enriched =
-        bw_plugins::embeds::transform_rendered_html(&state.pool, html_cache, fetch_meta).await;
+        bw_plugins::embeds::transform_rendered_html_with_options(&state.pool, html_cache, &opts)
+            .await;
     if enriched != html_cache {
         let _ = sqlx::query("UPDATE posts SET body_html_cache = $2 WHERE id = $1")
             .bind(post_id)
@@ -1085,22 +1097,25 @@ pub async fn attachment_upload_post(
 pub async fn attachment_download_by_id_get(
     state: State<AppState>,
     auth: Extension<AuthContext>,
+    req_headers: HeaderMap,
     Path(id): Path<i64>,
 ) -> Result<Response, WebError> {
-    serve_attachment(state, auth, id).await
+    serve_attachment(state, auth, req_headers, id).await
 }
 
 pub async fn attachment_download_with_name_get(
     state: State<AppState>,
     auth: Extension<AuthContext>,
+    req_headers: HeaderMap,
     Path((id, _filename)): Path<(i64, String)>,
 ) -> Result<Response, WebError> {
-    serve_attachment(state, auth, id).await
+    serve_attachment(state, auth, req_headers, id).await
 }
 
 async fn serve_attachment(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
+    req_headers: HeaderMap,
     attachment_id: i64,
 ) -> Result<Response, WebError> {
     let Some(att) =
@@ -1113,6 +1128,7 @@ async fn serve_attachment(
     let eval = ctx.evaluator();
     let viewer = auth.session.as_ref().map(|s| &s.identity);
 
+    let mut viewer_can_inline = is_safe_inline_mime(&att.mime_type);
     if let Some(bid) = att.board_id {
         if att.post_deleted_at.is_some() || att.post_is_approved != Some(true) {
             return Err(WebError::NotFound("Attachment not found".to_string()));
@@ -1121,8 +1137,9 @@ async fn serve_attachment(
         if !eval.can_board(viewer, "board.view", board_id) {
             return Err(WebError::NotFound("Attachment not found".to_string()));
         }
-        let can_inline = is_safe_raster_mime(&att.mime_type)
+        let can_inline = is_safe_inline_mime(&att.mime_type)
             && eval.can_board(viewer, "attachment.view_inline", board_id);
+        viewer_can_inline = can_inline;
         let can_dl = eval.can_board(viewer, "attachment.download", board_id);
         if !can_dl && !can_inline {
             return Err(WebError::Forbidden(
@@ -1144,11 +1161,11 @@ async fn serve_attachment(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
+    headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
 
-    let is_safe_raster = is_safe_raster_mime(&att.mime_type);
     let safe_name = sanitize_filename(&att.filename);
 
-    if is_safe_raster {
+    if viewer_can_inline {
         if let Ok(hv) = HeaderValue::from_str(&att.mime_type) {
             headers.insert(header::CONTENT_TYPE, hv);
         }
@@ -1186,7 +1203,7 @@ async fn serve_attachment(
         }
     }
 
-    let disp = if is_safe_raster {
+    let disp = if viewer_can_inline {
         format!("inline; filename=\"{safe_name}\"")
     } else {
         format!("attachment; filename=\"{safe_name}\"")
@@ -1218,6 +1235,29 @@ async fn serve_attachment(
     else {
         return Err(WebError::NotFound("Attachment file missing".to_string()));
     };
+
+    if let Some(range_hdr) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        let total = bytes.len();
+        if let Some((start, end)) = parse_single_byte_range(range_hdr, total) {
+            let slice = bytes.slice(start..=end);
+            if let Ok(hv) = HeaderValue::from_str(&format!("bytes {start}-{end}/{total}")) {
+                headers.insert(header::CONTENT_RANGE, hv);
+            }
+            if let Ok(hv) = HeaderValue::from_str(&slice.len().to_string()) {
+                headers.insert(header::CONTENT_LENGTH, hv);
+            }
+            return Ok((StatusCode::PARTIAL_CONTENT, headers, slice).into_response());
+        }
+        if let Ok(hv) = HeaderValue::from_str(&format!("bytes */{total}")) {
+            headers.insert(header::CONTENT_RANGE, hv);
+        }
+        return Ok((
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            headers,
+            axum::body::Body::empty(),
+        )
+            .into_response());
+    }
 
     Ok((StatusCode::OK, headers, bytes).into_response())
 }
@@ -1279,11 +1319,66 @@ fn parse_id_list(raw: Option<&str>) -> Vec<AttachmentId> {
         .collect()
 }
 
-fn is_safe_raster_mime(mime: &str) -> bool {
+pub(crate) fn is_safe_raster_mime(mime: &str) -> bool {
     matches!(
         mime.trim().to_ascii_lowercase().as_str(),
         "image/png" | "image/jpeg" | "image/webp" | "image/gif"
     )
+}
+
+pub(crate) fn is_safe_audio_mime(mime: &str) -> bool {
+    matches!(
+        mime.trim().to_ascii_lowercase().as_str(),
+        "audio/mpeg" | "audio/ogg" | "audio/wav" | "audio/mp4" | "audio/webm"
+    )
+}
+
+pub(crate) fn is_safe_video_mime(mime: &str) -> bool {
+    matches!(
+        mime.trim().to_ascii_lowercase().as_str(),
+        "video/mp4" | "video/webm" | "video/ogg"
+    )
+}
+
+pub(crate) fn is_safe_inline_mime(mime: &str) -> bool {
+    is_safe_raster_mime(mime) || is_safe_audio_mime(mime) || is_safe_video_mime(mime)
+}
+
+fn parse_single_byte_range(header_val: &str, total: usize) -> Option<(usize, usize)> {
+    if total == 0 {
+        return None;
+    }
+    let spec = header_val.trim().strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        return None;
+    }
+    let (start_str, end_str) = spec.split_once('-')?;
+    let start_str = start_str.trim();
+    let end_str = end_str.trim();
+
+    if start_str.is_empty() {
+        let suffix: usize = end_str.parse().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        let start = total.saturating_sub(suffix);
+        return Some((start, total - 1));
+    }
+
+    let start: usize = start_str.parse().ok()?;
+    if start >= total {
+        return None;
+    }
+    let end = if end_str.is_empty() {
+        total - 1
+    } else {
+        let parsed_end: usize = end_str.parse().ok()?;
+        if parsed_end < start {
+            return None;
+        }
+        parsed_end.min(total - 1)
+    };
+    Some((start, end))
 }
 
 fn detect_mime_from_magic(filename: &str, data: &[u8]) -> String {

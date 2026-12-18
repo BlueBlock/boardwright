@@ -362,9 +362,30 @@
           <h3 class="bw-attachments-title">Attachments ({{ p.attachments | length }})</h3>
           <div class="bw-attach-grid">
             {% for a in p.attachments -%}
-              <a class="bw-btn bw-btn--sm" href="{{ a.url }}">
+              {% if a.is_image and a.can_view_inline -%}
+              <button type="button" class="bw-attach-thumb" data-bw-lightbox data-full-src="{{ a.url }}" data-caption="{{ a.filename }} ({{ a.size_label }})">
+                <img src="{{ a.url }}" alt="{{ a.filename }}" loading="lazy">
+                <span class="bw-attach-thumb-meta">{{ a.filename }} ({{ a.size_label }})</span>
+              </button>
+              {% elif a.is_video and a.can_view_inline -%}
+              <figure class="bw-attach-media">
+                <video controls preload="metadata" src="{{ a.url }}"></video>
+                <figcaption>
+                  <a href="{{ a.url }}">{{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})</a>
+                </figcaption>
+              </figure>
+              {% elif a.is_audio and a.can_view_inline -%}
+              <figure class="bw-attach-media bw-attach-media--audio">
+                <audio controls preload="metadata" src="{{ a.url }}"></audio>
+                <figcaption>
+                  <a href="{{ a.url }}">{{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})</a>
+                </figcaption>
+              </figure>
+              {% else -%}
+              <a class="bw-attach-file" href="{{ a.url }}">
                 {{ icons.icon("attach", "Attachment") }} {{ a.filename }} ({{ a.size_label }})
               </a>
+              {% endif -%}
             {% endfor -%}
           </div>
         </section>
@@ -534,4 +555,19 @@
   </form>
 </section>
 {% endif -%}
+
+<div id="bw-lightbox" class="bw-lightbox" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Image attachment preview">
+  <div class="bw-lightbox-dialog">
+    <img class="bw-lightbox-img" src="" alt="">
+    <div class="bw-lightbox-bar">
+      <span data-bw-lightbox-caption></span>
+      <div class="bw-toolbar-group">
+        <a class="bw-btn bw-btn--sm" href="#" target="_blank" rel="noopener" data-bw-lightbox-open>Open Full Size</a>
+        <button class="bw-btn bw-btn--sm" type="button" data-bw-lightbox-prev>&laquo; Prev</button>
+        <button class="bw-btn bw-btn--sm" type="button" data-bw-lightbox-next>Next &raquo;</button>
+        <button class="bw-btn bw-btn--sm bw-btn--primary" type="button" data-bw-lightbox-close>Close</button>
+      </div>
+    </div>
+  </div>
+</div>
 {% endblock %}

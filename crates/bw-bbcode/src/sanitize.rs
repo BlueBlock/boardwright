@@ -63,7 +63,15 @@ pub fn sanitize_html(raw_html: &str) -> String {
     tag_attrs.insert("details", ["data-bw-spoiler"].into_iter().collect());
     tag_attrs.insert(
         "div",
-        ["dir", "data-lang", "data-bw-embed"].into_iter().collect(),
+        [
+            "dir",
+            "data-lang",
+            "data-bw-embed",
+            "data-bw-yt-id",
+            "data-bw-vimeo-id",
+        ]
+        .into_iter()
+        .collect(),
     );
     tag_attrs.insert("figure", ["data-bw-lightbox"].into_iter().collect());
     tag_attrs.insert(
@@ -109,6 +117,15 @@ pub fn sanitize_html(raw_html: &str) -> String {
                 "bw-action-me",
                 "bw-attach-card",
                 "bw-embed-card",
+                "bw-embed-yt",
+                "bw-embed-vimeo",
+                "bw-embed-x",
+                "bw-embed-header",
+                "bw-embed-meta",
+                "bw-embed-body",
+                "bw-embed-quote",
+                "bw-embed-footer",
+                "bw-embed-play",
             ],
         )
         .add_allowed_classes("pre", &["bw-pre", "bw-code"])
@@ -125,12 +142,34 @@ pub fn sanitize_html(raw_html: &str) -> String {
                 "bw-embed-link",
             ],
         )
-        .add_allowed_classes("span", &["bw-mention"])
+        .add_allowed_classes(
+            "span",
+            &[
+                "bw-mention",
+                "bw-embed-badge",
+                "bw-embed-author",
+                "bw-embed-handle",
+                "bw-embed-time",
+            ],
+        )
         .attribute_filter(|element, attribute, value| {
             if attribute == "style" {
                 return filter_safe_style(element, value).map(Cow::Owned);
             }
             if (attribute == "href" || attribute == "src") && value.starts_with("//") {
+                return None;
+            }
+            if attribute == "data-bw-yt-id"
+                && !((6..=32).contains(&value.len())
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
+            {
+                return None;
+            }
+            if attribute == "data-bw-vimeo-id"
+                && !((4..=16).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit()))
+            {
                 return None;
             }
             Some(Cow::Borrowed(value))

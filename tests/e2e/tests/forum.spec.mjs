@@ -218,4 +218,84 @@ test.describe("Boardwright real-browser E2E suite", () => {
     inv.assertClean();
     await ctx.close();
   });
+
+  test("4. Batch A parity: Midnight default, zero-noise nav badges, Graphite scheme, Profile full posts & rich embeds", async ({ browser }) => {
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    const inv = attachInvariants(page);
+
+    await loginAsAdmin(page);
+
+    // Reset back to Site Default (Midnight Cobalt) in Preferences
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.selectOption("select[name='theme_id']", "");
+    await page.fill("input[name='color_scheme']", "midnight");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+
+    await page.goto("/", { waitUntil: "load" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme-id", "default");
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "midnight");
+
+    // Zero-count nav badges are hidden visually (zero header noise)
+    const pmsBadge = page.locator("#bw-nav-pms");
+    if ((await pmsBadge.getAttribute("data-count")) === "0") {
+      await expect(pmsBadge).toBeHidden();
+    }
+    const notifsBadge = page.locator("#bw-nav-notifs");
+    if ((await notifsBadge.getAttribute("data-count")) === "0") {
+      await expect(notifsBadge).toBeHidden();
+    }
+
+    // Create a topic with standalone YouTube & X links -> zero third-party requests, styled embed cards
+    await page.locator("a[href*='/boards/']").first().click();
+    await page.waitForLoadState("load");
+    await page.locator("a[href*='/new-topic']").first().click();
+    await page.waitForLoadState("load");
+    await page.fill("input[name='title']", "Rich Embeds & Profile Posts Verification");
+    await page.fill(
+      "textarea[name='body_raw']",
+      "ProfileFullPostSentinel body text!\n\nhttps://youtu.be/dQw4w9WgXcQ\n\nhttps://x.com/rustlang/status/1899123456789012345"
+    );
+    await Promise.all([
+      page.waitForURL(/\/topics\/\d+/),
+      page.click("main form button[type='submit']"),
+    ]);
+    await page.waitForLoadState("load");
+    await expect(page.locator(".bw-embed-yt[data-bw-yt-id='dQw4w9WgXcQ']")).toBeVisible();
+    await expect(page.locator(".bw-embed-x")).toBeVisible();
+    await expect(page.locator("iframe")).toHaveCount(0);
+    await snap(page, "10-midnight-rich-embeds-desktop.png", "Midnight Theme & Rich Embeds (Desktop)", "desktop");
+
+    // Member Profile -> Posts tab shows full post bodies inline + Compact toggle
+    await page.goto("/members", { waitUntil: "load" });
+    await page.locator(`a[href*='/users/']:has-text('${ADMIN_USER}')`).first().click();
+    await page.waitForLoadState("load");
+    await page.locator("a[href*='?tab=posts']").first().click();
+    await page.waitForLoadState("load");
+    await expect(page.locator(".bw-profile-post-card").first()).toBeVisible();
+    await expect(page.locator(".bw-profile-post-body").first()).toContainText("ProfileFullPostSentinel");
+    await snap(page, "11-profile-posts-full-desktop.png", "Profile Posts Tab Full Bodies (Midnight)", "desktop");
+
+    await page.locator("a[href*='view=compact']").first().click();
+    await page.waitForLoadState("load");
+    await expect(page.locator(".bw-profile-post-card")).toHaveCount(0);
+    await expect(page.locator(".bw-profile-post-compact").first()).toBeVisible();
+
+    // Switch to Graphite dark scheme and capture screenshot
+    await page.goto("/settings/preferences", { waitUntil: "load" });
+    await page.fill("input[name='color_scheme']", "graphite");
+    await Promise.all([
+      page.waitForLoadState("load"),
+      page.click("main form button[type='submit']"),
+    ]);
+    await page.goto("/", { waitUntil: "load" });
+    await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "graphite");
+    await snap(page, "12-graphite-theme-desktop.png", "Graphite Dark Scheme (Desktop)", "desktop");
+
+    inv.assertClean();
+    await ctx.close();
+  });
 });

@@ -13,10 +13,10 @@
       try {
         var root = document.documentElement;
         var themeId = root.getAttribute("data-theme-id") || "default";
-        var scheme = root.getAttribute("data-color-scheme") || "auto";
+        var scheme = root.getAttribute("data-color-scheme") || "midnight";
         if (themeId === "default" && scheme === "auto") {
           var isDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-          root.setAttribute("data-color-scheme", isDark ? "dark" : "light");
+          root.setAttribute("data-color-scheme", isDark ? "midnight" : "light");
         }
       } catch (_) {}
     })();
@@ -50,8 +50,10 @@
           <button class="bw-btn bw-btn--sm" type="button" data-bw-open-palette title="Quick jump (Ctrl+K or /)">Jump (Ctrl+K)</button>
           <span class="bw-btn bw-btn--sm" title="Active theme">{{ theme.name }} ({{ theme.color_scheme }})</span>
           {% if viewer_authenticated -%}
-          <a class="bw-btn bw-btn--sm" href="{{ url_for('/messages') }}">PMs <span id="bw-nav-pms" class="bw-nav-badge">{{ unread_pms_badge | default("0") }}</span></a>
-          <a class="bw-btn bw-btn--sm" href="{{ url_for('/notifications') }}">Alerts <span id="bw-nav-notifs" class="bw-nav-badge">{{ unread_notifs_badge | default("0") }}</span></a>
+          {% set _pms = unread_pms_badge | default("0", true) %}
+          {% set _notifs = unread_notifs_badge | default("0", true) %}
+          <a class="bw-btn bw-btn--sm" href="{{ url_for('/messages') }}">PMs <span id="bw-nav-pms" class="bw-nav-badge" data-count="{{ _pms }}">{{ _pms }}</span></a>
+          <a class="bw-btn bw-btn--sm" href="{{ url_for('/notifications') }}">Alerts <span id="bw-nav-notifs" class="bw-nav-badge" data-count="{{ _notifs }}">{{ _notifs }}</span></a>
           <a class="bw-btn bw-btn--sm" href="{{ url_for('/settings/profile') }}">Settings</a>
           <form method="post" action="{{ url_for('/logout') }}" style="display: inline;">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -68,7 +70,8 @@
         <ul class="bw-nav-links">
           <li><a href="{{ url_for('/') }}">Boards</a></li>
           {% if viewer_authenticated -%}
-          <li><a href="{{ url_for('/unread') }}">Unread <span id="bw-nav-unread" class="bw-nav-badge">{{ unread_badge | default("0") }}</span></a></li>
+          {% set _unread = unread_badge | default("0", true) %}
+          <li><a href="{{ url_for('/unread') }}">Unread <span id="bw-nav-unread" class="bw-nav-badge" data-count="{{ _unread }}">{{ _unread }}</span></a></li>
           <li><a href="{{ url_for('/unread/replies') }}">Replies</a></li>
           <li><a href="{{ url_for('/watched') }}">Watched</a></li>
           {% endif -%}

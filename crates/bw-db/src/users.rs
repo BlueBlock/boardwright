@@ -741,6 +741,54 @@ impl UserRepo {
         Ok(rows)
     }
 
+    pub async fn count_user_posts(
+        pool: &PgPool,
+        target_user_id: UserId,
+        allowed_board_ids: &[BoardId],
+    ) -> Result<i64, DbError> {
+        if allowed_board_ids.is_empty() {
+            return Ok(0);
+        }
+        let ids: Vec<i64> = allowed_board_ids.iter().map(|b| b.0).collect();
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint
+             FROM posts p
+             JOIN topics t ON t.id = p.topic_id
+             WHERE p.author_id = $1
+               AND p.board_id = ANY($2)
+               AND p.deleted_at IS NULL AND p.is_approved = TRUE
+               AND t.deleted_at IS NULL AND t.is_approved = TRUE",
+        )
+        .bind(target_user_id.0)
+        .bind(&ids)
+        .fetch_one(pool)
+        .await?;
+        Ok(total)
+    }
+
+    pub async fn count_user_topics(
+        pool: &PgPool,
+        target_user_id: UserId,
+        allowed_board_ids: &[BoardId],
+    ) -> Result<i64, DbError> {
+        if allowed_board_ids.is_empty() {
+            return Ok(0);
+        }
+        let ids: Vec<i64> = allowed_board_ids.iter().map(|b| b.0).collect();
+        let total: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint
+             FROM topics
+             WHERE author_id = $1
+               AND board_id = ANY($2)
+               AND deleted_at IS NULL AND is_approved = TRUE",
+        )
+        .bind(target_user_id.0)
+        .bind(&ids)
+        .fetch_one(pool)
+        .await?;
+        Ok(total)
+    }
+
     pub async fn list_user_topics(
         pool: &PgPool,
         target_user_id: UserId,

@@ -66,22 +66,107 @@
 
 ---
 
-## Ideas / Under Review (Not Committed Yet)
+## Approved — Batch A (`v1.5.2` — Visual Polish, Profile Posts, Inline Media & Rich Embeds)
 
-*Items here are logged from beta feedback for product review. Move an item to **Approved** before implementing.*
+### `BP-006` — Flagship Tasteful Colorful Dark Mode (`midnight`), `graphite` Scheme & Zero-Noise Nav Badges
+- **Type:** UX / Theme (`P2`)
+- **Status:** `Approved (v1.5.2)`
+- **Problem:** The default `dark` scheme is monochrome gray, and navigation badges (`PMs`, `Alerts`, `Unread`) display colored `0` circles even when the user has zero unread items.
+- **Specification:**
+  - Add `midnight` (deep ink-navy canvas, layered slate-indigo surfaces, royal-indigo → deep-teal gradient header, crisp sky-cobalt links, warm amber-gold unread/sticky cues, emerald online/solved status, soft violet staff badges, warm-white body copy) and `graphite` (low-glare neutral charcoal) to `themes/default/theme.toml` (`color_schemes = ["midnight", "auto", "light", "dark", "graphite"]`, `default_color_scheme = "midnight"`).
+  - Map `auto` in dark OS mode to `midnight` and light OS mode to `light`.
+  - Hide `.bw-nav-badge` pills when count is `0` (`data-count="0"` → hidden via CSS while preserving `#bw-nav-pms`, `#bw-nav-notifs`, `#bw-nav-unread` in the DOM for live SSE updates); render a crisp high-contrast attention pill when count `> 0`.
+  - Update `themes/default/assets/app.js` theme switcher and SSE live notification handler to reflect the new schemes and live `0 -> N` badge transitions.
+- **Acceptance Criteria:**
+  - Default theme renders `midnight` with WCAG AA/AAA text contrast and zero external CDNs.
+  - Zero-count nav badges are hidden on initial SSR load and become visible dynamically when count `> 0`.
+  - Playwright E2E verifies `midnight`, `graphite`, `light`, and `retro-bbs` on desktop and mobile.
 
 ### `BP-005` — Render Full Post Bodies on Member Profile → **Posts** Tab
 - **Type:** Feature / Classic Parity (`P2`)
-- **Summary:** Currently `/users/{id}-{slug}?tab=posts` renders only a one-line link list (`Topic Title in Board · Date`). Classic forum users frequently visit a specific member's profile to skim full recent posts without clicking into every thread individually.
-- **Proposed Scope (if promoted):**
-  - Include `body_html_cache` (already sanitized via `ammonia`) in `UserRepo::list_user_posts` and render compact post cards on `?tab=posts` (topic title, board link, timestamp, permalink, rendered body) with pagination and strict RBAC board filtering (`allowed_board_ids`).
-  - Optional compact/full toggle or default full-body view with sensible per-page limit (`15`–`20` posts/page).
+- **Status:** `Approved (v1.5.2)`
+- **Problem:** `/users/{id}-{slug}?tab=posts` currently renders only a one-line link list (`Topic Title in Board · Date`), preventing members from skimming another member's recent posts directly.
+- **Specification:**
+  - Use `body_html_cache` (already sanitized via `ammonia`) from `UserRepo::list_user_posts`, add `UserRepo::count_user_posts` for numbered pagination (`15` posts/page), and keep strict RBAC filtering (`allowed_board_ids`) and soft-delete/approval checks.
+  - Render compact post cards on `?tab=posts` (topic title, board link, timestamp, permalink `#post-{id}`, rendered `.bw-post-body`) with a `?view=full|compact` toggle (default `full`).
+- **Acceptance Criteria:**
+  - `GET /users/{id}-{slug}?tab=posts` renders sanitized full post bodies with pagination and `?view=compact` support.
+  - Restricted-board posts never leak to unauthorized viewers.
+  - Regression test added in `crates/bw-web/tests/phase2_pm_poll_profile_tests.rs`.
 
-### `BP-006` — Classic-Forum Familiarity & Visual Simplicity Pass
+### `BP-007` — Inline Attachment Thumbnails, Lightbox & `<audio>`/`<video>` Playback Under Posts
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Approved (v1.5.2)`
+- **Problem:** Under posts in `topic_view.html`, all attachments render as plain download buttons rather than inline photo thumbnails with lightbox zoom or native audio/video players.
+- **Specification:**
+  - Populate `is_image`, `is_audio`, `is_video`, `mime_type`, `thumbnail_url`, and `can_view_inline` (`attachment.view_inline`) in the topic view attachment model.
+  - Support HTTP `Range` (`206 Partial Content`) streaming headers in `/attachments/{id}` for allowlisted safe media (`audio/mpeg`, `audio/ogg`, `audio/wav`, `audio/mp4`, `audio/webm`, `video/mp4`, `video/webm`, `video/ogg`) while keeping SVG/HTML/arbitrary files forced `Content-Disposition: attachment` + `X-Content-Type-Options: nosniff`.
+  - Render image attachments as responsive thumbnail cards wired to the zero-CDN `<dialog>` lightbox (`#bw-lightbox`) with keyboard navigation, and audio/video attachments as native `<audio controls>`/`<video controls>` players with download links.
+- **Acceptance Criteria:**
+  - Image attachments render inline thumbnails + lightbox under posts when `attachment.view_inline` is granted; non-media and unsafe MIME types remain forced downloads.
+  - HTTP `Range` requests on video/audio attachments return `206 Partial Content` with valid `Content-Range`.
+  - Regression tests added for inline gating, Range serving, and Playwright lightbox interaction.
+
+### `BP-008` — Rich Media & X/Twitter Post Embeds (`bw-embeds` v2) & Historical Backfill
+- **Type:** Feature / Plugin (`P2`)
+- **Status:** `Approved (v1.5.2)`
+- **Problem:** `bw-embeds` currently emits basic text links for YouTube and plain OpenGraph text cards, lacks X/Twitter fallback card caching, and does not backfill imported historical posts.
+- **Specification:**
+  - **YouTube:** Privacy-enhanced click-to-load card (`youtube-nocookie.com`) that loads an inline `<iframe>` only upon explicit user click (zero third-party requests on initial page render).
+  - **X / Twitter (`x.com`, `twitter.com` status URLs):** SSRF-checked server-side metadata fetch with optional configurable fallback JSON endpoint (`plugin.embeds.x_fallback_enabled`, default `false` until admin enables or `fetch_metadata` is enabled) cached in `plg_embeds_cache.card_json` (author, handle, text, timestamp, media preview metadata) rendered as a theme-native `.bw-embed-x` card matching `midnight`/`dark`/`graphite`/`light`/`retro-bbs` with zero third-party widget scripts.
+  - **General HTTPS & Video/Social Links (Vimeo, Reddit, Bluesky, OpenGraph):** SSRF-pinned fetch (4s timeout, 512 KB cap, `ammonia`-sanitized rich card) cached in `plg_embeds_cache`.
+  - **Historical Backfill:** Add `boardwright maintain backfill-embeds [--limit N]` CLI command and `/admin/maintenance` trigger to enrich imported posts asynchronously.
+- **Acceptance Criteria:**
+  - Standalone YouTube, X/Twitter, and OpenGraph URLs render sanitized rich cards cleanly with zero third-party network calls on page load.
+  - Private/loopback IPs are SSRF-blocked, hostile metadata is stripped by `ammonia`, and `backfill-embeds` updates eligible posts idempotently.
+
+---
+
+## Approved — Batch B (`v1.5.3` — Classic Community Parity Mods)
+
+### `BP-009` — Per-Board 1–5 Star Topic Rating Bar & Search Filter
+- **Type:** Feature / Classic Parity (`P2`)
+- **Status:** `Approved (v1.5.3)`
+- **Specification:**
+  - Migration adding `boards.enable_topic_ratings`, `topic_ratings (topic_id, user_id, rating 1..5)`, and denormalized `topics.rating_avg` / `topics.rating_count`.
+  - Interactive CSRF-protected `POST /topics/{id}/rate` control on enabled boards, compact star badge on board topic rows, and `rating:>=N` / `min-rating:N` structured Search operator (`bw-core::search` + PG FTS + `/search` UI).
+
+### `BP-010` — Per-User Login IP Allowlist
+- **Type:** Security / Classic Parity (`P2`)
+- **Status:** `Approved (v1.5.3)`
+- **Specification:**
+  - Migration adding per-user allowed login IP/CIDR entries (`user_allowed_ips` or `users.allowed_login_cidrs`), editable in `/settings/account` with current-IP display and self-lockout guard.
+  - Enforced on password and passkey login against trusted client IP (`client_ip.rs`), audit-logged on rejection, with admin emergency clear in `/admin/users`.
+
+### `BP-011` — Privacy-First Opt-In Composer GIF & Sticker Picker
+- **Type:** Feature / UX (`P2`)
+- **Status:** `Approved (v1.5.3)`
+- **Specification:**
+  - Self-hosted GIF/sticker packs managed under `/admin/smileys` (served from `/assets/gifs/{filename}`, zero external calls) plus strictly opt-in admin-configured external search provider (`composer.gif_provider = none|giphy|tenor`, disabled by default) proxied server-side via rate-limited authenticated `GET /api/gifs/search` so member IPs never contact third-party trackers.
+  - Picker button stays hidden when both local packs are empty and external provider is `none`.
+
+### `BP-006b` — Classic Familiarity & Secondary Toolbar Decluttering
 - **Type:** UX / Theme (`P2`)
-- **Summary:** Early feedback indicates some longtime classic-forum users feel there are too many unfamiliar controls/elements at first glance compared to the old forum.
-- **Proposed Scope (if promoted):**
-  - Collect specific friction points from testers first (top nav items, thread toolbar buttons such as Reader Mode/Threadmarks/Gallery, post footer controls, density/colors) before deciding between default-theme decluttering vs. an optional "Classic" theme preset.
+- **Status:** `Approved (v1.5.3)`
+- **Specification:**
+  - Group secondary thread tools (Reader Mode, Threadmarks, Gallery, Slow Mode) into a compact **More Tools** disclosure menu on narrow viewports while keeping Reply, Quote, Unread, and Pagination prominent.
+
+---
+
+## Approved — Batch C (`v1.5.4` — SMF Third-Party Mod Importers & Attachment Resilience)
+
+### `BP-012` — Optional Third-Party SMF Mod Table Importers & Attachment Resilience
+- **Type:** Migration (`P2`)
+- **Status:** `Approved (v1.5.4)`
+- **Specification:**
+  - Extend `bw-import` IR and `bw-import-smf` to auto-detect and idempotently import optional third-party SMF tables when present: post reactions (`{prefix}rates_types` + `{prefix}rates` → `plg_reactions_*`), message bookmarks (`{prefix}message_bookmarks` → `plg_bookmarks_items`), topic ratings (`{prefix}topic_ratings` → `topic_ratings`), and optional historical monthly online-peak summaries via a generic CLI flag.
+  - Tolerate attachment file-size mismatches (record actual file bytes + SHA-256 and emit summary warning) and missing files on disk (log warning without aborting import).
+
+---
+
+## Ideas / Under Review (Not Committed Yet)
+
+*(None currently — all triaged items have been promoted into Batches A–C above.)*
 
 ---
 

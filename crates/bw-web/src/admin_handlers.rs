@@ -277,6 +277,7 @@ pub struct BoardThemeOverrideForm {
 pub struct PluginSettingsForm {
     pub _csrf: Option<String>,
     pub fetch_metadata: Option<String>,
+    pub x_fallback_enabled: Option<String>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -1787,6 +1788,10 @@ pub async fn admin_plugins_get(
         .await?
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    let x_fallback = SettingsRepo::get_raw(&state.pool, "plugin.embeds.x_fallback_enabled")
+        .await?
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     let disk_wasm = scan_disk_wasm_plugins(
         &state.pool,
@@ -1844,6 +1849,7 @@ pub async fn admin_plugins_get(
             "unread_badge": ctx.unread_badge,
             "plugins": plugins_vm,
             "embeds_fetch_metadata": fetch_meta,
+            "embeds_x_fallback_enabled": x_fallback,
             "plugins_dir": state.config.plugins.plugins_dir.display().to_string(),
             "wasm_plugins": wasm_vm,
             "registry": {
@@ -1910,6 +1916,13 @@ pub async fn admin_plugin_settings_post(
             &state.pool,
             "plugin.embeds.fetch_metadata",
             serde_json::json!(form.fetch_metadata.is_some()),
+            Some(sess.user.user_id()),
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "plugin.embeds.x_fallback_enabled",
+            serde_json::json!(form.x_fallback_enabled.is_some()),
             Some(sess.user.user_id()),
         )
         .await?;
@@ -2306,6 +2319,14 @@ pub async fn admin_maintenance_run_post(
             .await
             .map_err(|e| WebError::Database(e.into()))?;
             format!("Rebuilt FTS vectors for {} posts", res.rows_affected())
+        }
+        "backfill_embeds" => {
+            let opts = crate::composer_handlers::load_embed_options(&state).await;
+            let s = bw_plugins::embeds::backfill_post_embeds(&state.pool, &opts, 500).await?;
+            format!(
+                "Backfilled embeds across {} scanned posts ({} updated)",
+                s.posts_scanned, s.posts_updated
+            )
         }
         _ => return Err(WebError::BadRequest("Unknown maintenance task".to_string())),
     };

@@ -88,6 +88,11 @@
       <input type="hidden" name="task" value="rebuild_fts">
       <button class="bw-btn" type="submit">Rebuild FTS Search Vectors</button>
     </form>
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="backfill_embeds">
+      <button class="bw-btn" type="submit">Backfill Rich Media &amp; X Embeds (500 Posts)</button>
+    </form>
   </div>
 </section>
 

@@ -72,7 +72,7 @@ impl Default for SiteSettings {
             topics_per_page: 25,
             posts_per_page: 20,
             theme_default_id: "default".to_string(),
-            theme_default_color_scheme: "auto".to_string(),
+            theme_default_color_scheme: "midnight".to_string(),
             theme_allow_user_selection: true,
             deletion_mode: DeletionMode::SoftDelete,
             search_ts_config: "english".to_string(),

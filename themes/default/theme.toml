@@ -2,11 +2,11 @@ id = "default"
 name = "Boardwright Classic"
 version = "0.1.0"
 author = "Boardwright Contributors"
-description = "Clean, high-density classic bulletin-board theme with Light and Dark color schemes"
+description = "Clean, high-density classic bulletin-board theme with Midnight Cobalt, Graphite, Dark, and Light color schemes"
 engine_compat = "1"
 
-color_schemes = ["auto", "light", "dark"]
-default_color_scheme = "auto"
+color_schemes = ["midnight", "auto", "light", "dark", "graphite"]
+default_color_scheme = "midnight"
 
 [assets]
 stylesheets = ["assets/theme.css"]

@@ -1,7 +1,8 @@
 {% if pagination and pagination.total_pages > 1 -%}
+{% set sep = "&" if "?" in pagination.base_url else "?" -%}
 <nav class="bw-pagination" aria-label="Pagination">
   {% if pagination.page > 1 -%}
-    <a class="bw-page-link" href="{{ pagination.base_url }}?page={{ pagination.page - 1 }}">&laquo; Prev</a>
+    <a class="bw-page-link" href="{{ pagination.base_url }}{{ sep }}page={{ pagination.page - 1 }}">&laquo; Prev</a>
   {% endif -%}
   {% for p in pagination.pages -%}
     {% if p == pagination.page -%}
@@ -9,11 +10,11 @@
     {% elif p == 1 -%}
       <a class="bw-page-link" href="{{ pagination.base_url }}">1</a>
     {% else -%}
-      <a class="bw-page-link" href="{{ pagination.base_url }}?page={{ p }}">{{ p }}</a>
+      <a class="bw-page-link" href="{{ pagination.base_url }}{{ sep }}page={{ p }}">{{ p }}</a>
     {% endif -%}
   {% endfor -%}
   {% if pagination.page < pagination.total_pages -%}
-    <a class="bw-page-link" href="{{ pagination.base_url }}?page={{ pagination.page + 1 }}">Next &raquo;</a>
+    <a class="bw-page-link" href="{{ pagination.base_url }}{{ sep }}page={{ pagination.page + 1 }}">Next &raquo;</a>
   {% endif -%}
 </nav>
 {% endif -%}

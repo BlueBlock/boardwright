@@ -152,6 +152,7 @@ pub struct MemberQuery {
 pub struct ProfileTabQuery {
     pub tab: Option<String>,
     pub page: Option<String>,
+    pub view: Option<String>,
 }
 
 pub fn build_pagination_meta(
@@ -1284,6 +1285,7 @@ pub async fn topic_view_get(
         );
         let can_view_rev = eval.can_board(viewer, "post.view_revisions", board_id)
             || eval.can_board(viewer, "mod.edit_any", board_id);
+        let can_view_inline = eval.can_board(viewer, "attachment.view_inline", board_id);
         let atts = attachments_map
             .get(&PostId(p.id))
             .map(|list| {
@@ -1295,6 +1297,10 @@ pub async fn topic_view_get(
                             "mime_type": a.mime_type,
                             "size_label": human_size(a.size_bytes),
                             "url": state.urls.url_for(&format!("/attachments/{}/{}", a.id, slugify(&a.filename))),
+                            "is_image": crate::composer_handlers::is_safe_raster_mime(&a.mime_type),
+                            "is_audio": crate::composer_handlers::is_safe_audio_mime(&a.mime_type),
+                            "is_video": crate::composer_handlers::is_safe_video_mime(&a.mime_type),
+                            "can_view_inline": can_view_inline,
                         })
                     })
                     .collect::<Vec<_>>()
@@ -1892,29 +1898,62 @@ pub async fn profile_get(
             .session
             .as_ref()
             .is_some_and(|s| crate::plugin_handlers::can_use_bookmarks(&ctx, &s.identity));
+    let posts_view = match q.view.as_deref() {
+        Some("compact") => "compact",
+        _ => "full",
+    };
     let req_page = parse_page_num(q.page.as_deref());
-    let offset = (req_page - 1) * 20;
+    let posts_per_page: i32 = if tab == "posts" { 15 } else { 10 };
+    let topics_per_page: i32 = 20;
 
-    let (groups, custom_fields, recent_posts, recent_topics) = tokio::try_join!(
+    let (groups, custom_fields, posts_total, topics_total) = tokio::try_join!(
         UserRepo::list_user_groups_with_names(
             &state.pool,
             target.user_id(),
             bw_core::types::GroupId(target.primary_group_id),
         ),
         ProfileRepo::get_user_field_values(&state.pool, target.user_id()),
+        UserRepo::count_user_posts(&state.pool, target.user_id(), &ctx.allowed_boards),
+        UserRepo::count_user_topics(&state.pool, target.user_id(), &ctx.allowed_boards),
+    )?;
+
+    let profile_base_url = state
+        .urls
+        .url_for(&resource_path("users", target.id, &canonical_slug));
+    let posts_base_url = if posts_view == "compact" {
+        format!("{profile_base_url}?tab=posts&view=compact")
+    } else {
+        format!("{profile_base_url}?tab=posts")
+    };
+    let posts_pagination = build_pagination_meta(
+        posts_base_url,
+        if tab == "posts" { req_page } else { 1 },
+        posts_total,
+        posts_per_page,
+    );
+    let topics_pagination = build_pagination_meta(
+        format!("{profile_base_url}?tab=topics"),
+        if tab == "topics" { req_page } else { 1 },
+        topics_total,
+        topics_per_page,
+    );
+    let posts_offset = (posts_pagination.page - 1) * i64::from(posts_per_page);
+    let topics_offset = (topics_pagination.page - 1) * i64::from(topics_per_page);
+
+    let (recent_posts, recent_topics) = tokio::try_join!(
         UserRepo::list_user_posts(
             &state.pool,
             target.user_id(),
             &ctx.allowed_boards,
-            20,
-            offset
+            i64::from(posts_per_page),
+            posts_offset,
         ),
         UserRepo::list_user_topics(
             &state.pool,
             target.user_id(),
             &ctx.allowed_boards,
-            20,
-            offset
+            i64::from(topics_per_page),
+            topics_offset,
         ),
     )?;
 
@@ -1937,12 +1976,17 @@ pub async fn profile_get(
     let posts_vm: Vec<serde_json::Value> = recent_posts
         .into_iter()
         .map(|p| {
+            let (created_iso, created_label) = fmt_time(p.created_at);
             serde_json::json!({
+                "post_id": p.post_id,
                 "post_url": state.urls.url_for(&format!("/posts/{}", p.post_id)),
+                "topic_url": state.urls.url_for(&resource_path("topics", p.topic_id, &p.topic_slug)),
                 "topic_title": p.topic_title,
                 "board_name": p.board_name,
                 "board_url": state.urls.url_for(&resource_path("boards", p.board_id, &p.board_slug)),
-                "created_label": fmt_time(p.created_at).1,
+                "created_iso": created_iso,
+                "created_label": created_label,
+                "body_html": p.body_html_cache,
             })
         })
         .collect();
@@ -2022,9 +2066,6 @@ pub async fn profile_get(
     };
 
     let can_pm = !is_owner && auth.session.is_some() && eval.can_global(viewer, "pm.use");
-    let profile_base_url = state
-        .urls
-        .url_for(&resource_path("users", target.id, &canonical_slug));
 
     let theme = resolve_page_theme(&state, &ctx, &auth, None, None, None);
     let tid = theme.id.clone();
@@ -2046,7 +2087,14 @@ pub async fn profile_get(
             "viewer_is_staff": viewer_is_staff,
             "staff_notes": user_staff_notes_vm,
             "unread_badge": ctx.unread_badge,
+            "unread_pms_badge": ctx.unread_pms_badge,
+            "unread_notifs_badge": ctx.unread_notifs_badge,
             "tab": tab,
+            "posts_view": posts_view,
+            "posts_total": posts_total,
+            "posts_pagination": posts_pagination,
+            "topics_total": topics_total,
+            "topics_pagination": topics_pagination,
             "show_bookmarks_tab": show_bookmarks_tab,
             "bookmarks": bookmarks_vm,
             "profile_base_url": profile_base_url,

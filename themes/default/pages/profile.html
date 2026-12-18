@@ -82,20 +82,54 @@
 
 {% if tab == 'posts' -%}
 <section class="bw-panel">
-  <div class="bw-panel-header"><h2 class="bw-panel-title">Recent Visible Posts</h2></div>
+  <div class="bw-panel-header" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+    <h2 class="bw-panel-title">Recent Visible Posts{% if posts_total is defined %} ({{ posts_total }}){% endif %}</h2>
+    <div class="bw-toolbar-group">
+      <a class="bw-btn bw-btn--sm{% if posts_view != 'compact' %} bw-btn--primary{% endif %}" href="{{ profile_base_url }}?tab=posts">Full Posts</a>
+      <a class="bw-btn bw-btn--sm{% if posts_view == 'compact' %} bw-btn--primary{% endif %}" href="{{ profile_base_url }}?tab=posts&amp;view=compact">Compact List</a>
+    </div>
+  </div>
   <div class="bw-panel-body" style="padding: 16px;">
     {% if posts | length == 0 -%}<p>No visible posts.</p>{% else -%}
-      {% for p in posts -%}
-      <div style="margin-bottom: 10px;">
-        <a href="{{ p.post_url }}"><strong>{{ p.topic_title }}</strong></a> in <a href="{{ p.board_url }}">{{ p.board_name }}</a> &middot; {{ p.created_label }}
-      </div>
-      {% endfor -%}
+      {% if posts_view == 'compact' -%}
+        {% for p in posts -%}
+        <div class="bw-profile-post-compact">
+          <a href="{{ p.post_url }}"><strong>{{ p.topic_title }}</strong></a> in <a href="{{ p.board_url }}">{{ p.board_name }}</a> &middot; <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time>
+        </div>
+        {% endfor -%}
+      {% else -%}
+        <div class="bw-profile-posts-list">
+          {% for p in posts -%}
+          <article class="bw-profile-post-card">
+            <header class="bw-profile-post-header">
+              <div>
+                <a href="{{ p.post_url }}"><strong>{{ p.topic_title }}</strong></a>
+                <span class="bw-text-muted"> in <a href="{{ p.board_url }}">{{ p.board_name }}</a></span>
+              </div>
+              <div class="bw-profile-post-meta">
+                <time datetime="{{ p.created_iso }}">{{ p.created_label }}</time>
+                &middot; <a href="{{ p.post_url }}">#{{ p.post_id }}</a>
+              </div>
+            </header>
+            <div class="bw-post-body bw-profile-post-body">
+              {{ p.body_html | safe }}
+            </div>
+          </article>
+          {% endfor -%}
+        </div>
+      {% endif -%}
+      {% if posts_pagination and posts_pagination.total_pages > 1 -%}
+        {% set pagination = posts_pagination %}
+        <div class="bw-toolbar" style="margin-top: 14px;">
+          {% include "partials/pagination.html" %}
+        </div>
+      {% endif -%}
     {% endif -%}
   </div>
 </section>
 {% elif tab == 'topics' -%}
 <section class="bw-panel">
-  <div class="bw-panel-header"><h2 class="bw-panel-title">Started Topics</h2></div>
+  <div class="bw-panel-header"><h2 class="bw-panel-title">Started Topics{% if topics_total is defined %} ({{ topics_total }}){% endif %}</h2></div>
   <div class="bw-panel-body" style="padding: 16px;">
     {% if topics | length == 0 -%}<p>No visible topics.</p>{% else -%}
       {% for t in topics -%}
@@ -103,6 +137,12 @@
         <a href="{{ t.topic_url }}"><strong>{{ t.title }}</strong></a> &middot; {{ t.reply_count }} replies &middot; {{ t.created_label }}
       </div>
       {% endfor -%}
+      {% if topics_pagination and topics_pagination.total_pages > 1 -%}
+        {% set pagination = topics_pagination %}
+        <div class="bw-toolbar" style="margin-top: 14px;">
+          {% include "partials/pagination.html" %}
+        </div>
+      {% endif -%}
     {% endif -%}
   </div>
 </section>

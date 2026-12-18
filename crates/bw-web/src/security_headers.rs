@@ -83,7 +83,7 @@ pub async fn security_headers_middleware(
         }
 
         let csp = format!(
-            "default-src 'self'; script-src {script_src}; style-src {style_src}; font-src {font_src}; img-src {img_src}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+            "default-src 'self'; script-src {script_src}; style-src {style_src}; font-src {font_src}; img-src {img_src}; frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         );
         if let Ok(hv) = HeaderValue::from_str(&csp) {
             headers.insert(header::CONTENT_SECURITY_POLICY, hv);
