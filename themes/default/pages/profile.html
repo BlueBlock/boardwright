@@ -17,7 +17,7 @@
       <img class="bw-author-avatar" src="{{ profile.avatar_url }}" alt="{{ profile.display_name }} avatar" style="max-width: 96px; max-height: 96px;">
       {% endif -%}
       <div>
-        <h1 style="margin: 0;">{{ profile.display_name }} <small>@{{ profile.username }}</small></h1>
+        <h1 style="margin: 0;">{% if profile.is_online %}<span class="bw-online-dot" title="Online now" aria-label="Online"></span> {% endif %}{{ profile.display_name }} <small>@{{ profile.username }}</small>{% if profile.is_online %} {{ ui.badge("Online", "new") }}{% endif %}</h1>
         {% if profile.custom_title %}<p style="margin: 4px 0;">{{ profile.custom_title }}</p>{% endif %}
         <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px;">
           {% for g in groups -%}{{ ui.badge(g.name, g.variant) }}{% endfor -%}

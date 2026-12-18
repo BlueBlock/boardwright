@@ -79,6 +79,14 @@ fn parses_smf_semicolon_and_ampersand_queries() {
         parse_smf_legacy_query("action=pm"),
         Some(LegacySmfTarget::Pm)
     );
+    assert_eq!(
+        parse_smf_legacy_query("action=who"),
+        Some(LegacySmfTarget::Who)
+    );
+    assert_eq!(
+        parse_smf_legacy_query("action=stats"),
+        Some(LegacySmfTarget::Stats)
+    );
 }
 
 #[sqlx::test(migrator = "bw_db::MIGRATOR")]

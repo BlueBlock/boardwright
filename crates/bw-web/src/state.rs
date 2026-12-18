@@ -70,6 +70,7 @@ pub struct AppState {
     pub dummy_argon2_hash: Arc<String>,
     pub rate_limiter: Arc<AuthRateLimiter>,
     pub view_deltas: Arc<Mutex<HashMap<TopicId, i64>>>,
+    pub presence_throttle: Arc<Mutex<HashMap<String, (Instant, String)>>>,
     pub allow_guest_access: Arc<AtomicBool>,
     pub shutting_down: Arc<AtomicBool>,
     pub metadata_cache: Arc<ArcSwap<Option<SiteMetadataSnapshot>>>,
@@ -173,6 +174,7 @@ impl AppState {
             dummy_argon2_hash,
             rate_limiter: Arc::new(AuthRateLimiter::default()),
             view_deltas: Arc::new(Mutex::new(HashMap::new())),
+            presence_throttle: Arc::new(Mutex::new(HashMap::new())),
             allow_guest_access: Arc::new(AtomicBool::new(allow_guest_access)),
             shutting_down: Arc::new(AtomicBool::new(false)),
             metadata_cache: Arc::new(ArcSwap::from_pointee(None)),
@@ -300,6 +302,36 @@ impl AppState {
     pub fn record_topic_view(&self, topic_id: TopicId) {
         let mut map = self.view_deltas.lock().unwrap_or_else(|p| p.into_inner());
         *map.entry(topic_id).or_insert(0) += 1;
+    }
+
+    /// Returns true if a presence write should be emitted to PostgreSQL for `visitor_key`,
+    /// throttling identical-location writes to at most once every 60 seconds per visitor.
+    pub fn should_record_presence(&self, visitor_key: &str, location_sig: &str) -> bool {
+        let now = Instant::now();
+        let mut map = self
+            .presence_throttle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if map.len() > 2000 {
+            map.retain(|_, (ts, _)| now.duration_since(*ts) < Duration::from_secs(300));
+        }
+        if let Some((last_ts, last_sig)) = map.get(visitor_key)
+            && last_sig == location_sig
+            && now.duration_since(*last_ts) < Duration::from_secs(60)
+        {
+            return false;
+        }
+        map.insert(visitor_key.to_string(), (now, location_sig.to_string()));
+        true
+    }
+
+    /// Clears the presence throttle cache for a specific visitor key (e.g., when toggling `hide_online`).
+    pub fn clear_presence_throttle(&self, visitor_key: &str) {
+        let mut map = self
+            .presence_throttle
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        map.remove(visitor_key);
     }
 
     pub async fn flush_view_counts(&self) -> Result<u64, bw_db::error::DbError> {

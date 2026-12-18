@@ -154,7 +154,10 @@ pub async fn command_palette_api_get(
         serde_json::json!({ "group": "Navigation", "label": "Recent Posts", "url": state.urls.url_for("/recent") }),
         serde_json::json!({ "group": "Navigation", "label": "Search Forum", "url": state.urls.url_for("/search") }),
         serde_json::json!({ "group": "Navigation", "label": "Members Directory", "url": state.urls.url_for("/members") }),
-        serde_json::json!({ "group": "Navigation", "label": "Community Activity", "url": state.urls.url_for("/plugins/activity") }),
+        serde_json::json!({ "group": "Navigation", "label": "Who's Online", "url": state.urls.url_for("/who") }),
+        serde_json::json!({ "group": "Navigation", "label": "Activity Statistics", "url": state.urls.url_for("/plugins/activity") }),
+        serde_json::json!({ "group": "Navigation", "label": "Activity History", "url": state.urls.url_for("/plugins/activity?tab=history") }),
+        serde_json::json!({ "group": "Navigation", "label": "Posting Rhythm Heatmap", "url": state.urls.url_for("/plugins/activity?tab=rhythm") }),
     ];
 
     if let Some(ref sess) = auth.session {

@@ -385,6 +385,7 @@ pub async fn new_topic_post(
         if let Err(err) = bw_plugins::activity::ActivityRepo::rollup_daily(&state.pool, 1).await {
             tracing::warn!(error = %err, "failed to refresh daily activity rollup after topic create");
         }
+        let _ = bw_plugins::activity::ActivityRepo::refresh_current_month(&state.pool).await;
         if state
             .config
             .search
@@ -638,6 +639,7 @@ pub async fn reply_post(
         if let Err(err) = bw_plugins::activity::ActivityRepo::rollup_daily(&state.pool, 1).await {
             tracing::warn!(error = %err, "failed to refresh daily activity rollup after reply create");
         }
+        let _ = bw_plugins::activity::ActivityRepo::refresh_current_month(&state.pool).await;
         if state
             .config
             .search

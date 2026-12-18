@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use axum::routing::post;
@@ -589,4 +589,621 @@ async fn activity_panel_updates_immediately_after_topic_and_reply_creation(pool:
         .expect("summary after reply");
     assert_eq!(after_reply.total_topics, 1);
     assert_eq!(after_reply.total_posts, 2);
+}
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn online_presence_who_guest_display_modes_and_hide_online_privacy(pool: PgPool) {
+    let tmp = TempDir::new().expect("tmp");
+    let (admin, admin_cookie) = seed_user(&pool, "admin_online", GroupId(1)).await;
+    let (stealth, stealth_cookie) = seed_user(&pool, "stealth_online", REGISTERED_GROUP_ID).await;
+    let (alice, alice_cookie) = seed_user(&pool, "alice_online", REGISTERED_GROUP_ID).await;
+    let (bot, bot_cookie) = seed_user(&pool, "bot_online", REGISTERED_GROUP_ID).await;
+
+    // Mark stealth as hide_online=TRUE and bot as is_bot=TRUE.
+    sqlx::query("UPDATE users SET hide_online = TRUE WHERE id = $1")
+        .bind(stealth.id)
+        .execute(&pool)
+        .await
+        .expect("set stealth hide_online");
+    sqlx::query("UPDATE users SET is_bot = TRUE WHERE id = $1")
+        .bind(bot.id)
+        .execute(&pool)
+        .await
+        .expect("set bot flag");
+
+    let cat = ForumRepo::create_category(&pool, "Presence", "presence", 1)
+        .await
+        .expect("cat");
+    let pub_board = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        1,
+        "Public Square",
+        "public-square",
+        "",
+        1,
+        true,
+    )
+    .await
+    .expect("pub board");
+    let staff_prof = AdminRepo::create_permission_profile(&pool, "Staff Presence Only")
+        .await
+        .expect("staff prof");
+    AdminRepo::set_board_permission(&pool, staff_prof.id, GroupId(-1), "board.view", "deny")
+        .await
+        .expect("deny guest");
+    AdminRepo::set_board_permission(
+        &pool,
+        staff_prof.id,
+        REGISTERED_GROUP_ID,
+        "board.view",
+        "deny",
+    )
+    .await
+    .expect("deny reg");
+    let secret_board = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        staff_prof.id,
+        "Vault Room",
+        "vault-room",
+        "",
+        2,
+        true,
+    )
+    .await
+    .expect("secret board");
+
+    let (topic, _) = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(pub_board.id),
+            prefix_id: None,
+            author_id: alice.user_id(),
+            author_name_snapshot: alice.display_name.clone(),
+            title: "Presence Thread".to_string(),
+            slug: "presence-thread".to_string(),
+            body_raw: "Hello online world".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("topic");
+
+    let state = AppState::build(
+        make_cfg(tmp.path().to_path_buf(), false),
+        pool.clone(),
+        None,
+        true,
+    )
+    .expect("state");
+    let app = build_router(state.clone());
+
+    // Simulate visits from alice, stealth (in secret board!), bot, a Googlebot spider, and an unknown guest.
+    for (uri, cookie_opt, ua) in [
+        ("/", Some(alice_cookie.as_str()), "Mozilla/5.0 Chrome/128.0"),
+        (
+            &format!("/boards/{}-vault-room", secret_board.id),
+            Some(stealth_cookie.as_str()),
+            "Mozilla/5.0 Firefox/130.0",
+        ),
+        ("/", Some(bot_cookie.as_str()), "BoardwrightBot/1.0"),
+        (
+            "/",
+            None,
+            "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+        ),
+        ("/", None, "Mozilla/5.0 Safari/605.1"),
+    ] {
+        let mut builder = Request::builder().uri(uri).header(header::USER_AGENT, ua);
+        if let Some(c) = cookie_opt {
+            builder = builder.header(header::COOKIE, c);
+        }
+        let _ = app
+            .clone()
+            .oneshot(builder.body(Body::empty()).expect("req"))
+            .await
+            .expect("res");
+    }
+
+    // Also have admin visit secret board so admin's RBAC location can be checked.
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/boards/{}-vault-room", secret_board.id))
+                .header(header::COOKIE, admin_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+
+    // 1. Default mode = hide: regular member sees alice & admin, NOT stealth, NOT bot, NOT spiders/guests, NOT Vault Room.
+    let idx_alice = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::COOKIE, alice_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(idx_alice.status(), StatusCode::OK);
+    let idx_html = String::from_utf8(
+        to_bytes(idx_alice.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(idx_html.contains("Users Online"));
+    assert!(idx_html.contains("alice_online"));
+    assert!(!idx_html.contains("stealth_online"));
+    assert!(!idx_html.contains("bot_online"));
+    assert!(!idx_html.contains("Spiders"));
+    assert!(idx_html.contains("Most Members Online Ever:"));
+
+    let who_alice = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/who")
+                .header(header::COOKIE, alice_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(who_alice.status(), StatusCode::OK);
+    let who_alice_html = String::from_utf8(
+        to_bytes(who_alice.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(who_alice_html.contains("alice_online"));
+    assert!(!who_alice_html.contains("stealth_online"));
+    assert!(!who_alice_html.contains("Vault Room"));
+    assert!(!who_alice_html.contains("Googlebot"));
+
+    // 2. Admin sees stealth marked Hidden AND sees Vault Room location.
+    let who_admin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/who")
+                .header(header::COOKIE, admin_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(who_admin.status(), StatusCode::OK);
+    let who_admin_html = String::from_utf8(
+        to_bytes(who_admin.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(who_admin_html.contains("stealth_online"));
+    assert!(who_admin_html.contains("Hidden"));
+    assert!(who_admin_html.contains("Vault Room"));
+
+    // 3. Switch Guest Display Mode to `label` with custom labels and verify Spider + Guest rows appear.
+    SettingsRepo::set_raw(
+        &pool,
+        "presence.guest_display_mode",
+        json!("label"),
+        Some(admin.user_id()),
+    )
+    .await
+    .expect("set label mode");
+    SettingsRepo::set_raw(
+        &pool,
+        "presence.spider_label",
+        json!("Crawlers"),
+        Some(admin.user_id()),
+    )
+    .await
+    .expect("set spider label");
+    SettingsRepo::set_raw(
+        &pool,
+        "presence.unknown_label",
+        json!("Visitors"),
+        Some(admin.user_id()),
+    )
+    .await
+    .expect("set unknown label");
+    state.invalidate_metadata_cache();
+
+    let who_labeled = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/who")
+                .header(header::COOKIE, alice_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(who_labeled.status(), StatusCode::OK);
+    let who_labeled_html = String::from_utf8(
+        to_bytes(who_labeled.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(who_labeled_html.contains("Crawlers"));
+    assert!(who_labeled_html.contains("Visitors"));
+    assert!(who_labeled_html.contains("Googlebot"));
+
+    // 4. Online indicator dot renders on topic view & visible profile, hidden on stealth profile for regular members.
+    let topic_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/topics/{}-presence-thread", topic.id))
+                .header(header::COOKIE, alice_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let topic_html = String::from_utf8(
+        to_bytes(topic_res.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(topic_html.contains("bw-online-dot"));
+
+    let stealth_prof_res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/users/{}-stealth_online", stealth.id))
+                .header(header::COOKIE, alice_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    let stealth_prof_html = String::from_utf8(
+        to_bytes(stealth_prof_res.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(!stealth_prof_html.contains("bw-online-dot"));
+    assert!(!stealth_prof_html.contains("Last Active:"));
+
+    // 5. Private Forum Mode blocks guests from /who.
+    SettingsRepo::set_raw(
+        &pool,
+        "site.hide_stats_from_guests",
+        json!(true),
+        Some(admin.user_id()),
+    )
+    .await
+    .expect("hide stats from guests");
+    state.invalidate_metadata_cache();
+    let guest_who = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/who")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(guest_who.status(), StatusCode::SEE_OTHER);
+}
+
+#[sqlx::test(migrator = "bw_db::MIGRATOR")]
+async fn activity_statistics_tabs_history_boards_rhythm_sampler_and_admin_csv(pool: PgPool) {
+    let tmp = TempDir::new().expect("tmp");
+    let (admin, admin_cookie) = seed_user(&pool, "admin_stats", GroupId(1)).await;
+    let (member, member_cookie) = seed_user(&pool, "member_stats", REGISTERED_GROUP_ID).await;
+
+    let cat = ForumRepo::create_category(&pool, "Stats Cat", "stats-cat", 1)
+        .await
+        .expect("cat");
+    let pub_b = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        1,
+        "Open Commons",
+        "open-commons",
+        "",
+        1,
+        true,
+    )
+    .await
+    .expect("pub board");
+    let restricted_prof = AdminRepo::create_permission_profile(&pool, "Admin Stats Only")
+        .await
+        .expect("prof");
+    AdminRepo::set_board_permission(&pool, restricted_prof.id, GroupId(-1), "board.view", "deny")
+        .await
+        .expect("deny guest");
+    AdminRepo::set_board_permission(
+        &pool,
+        restricted_prof.id,
+        REGISTERED_GROUP_ID,
+        "board.view",
+        "deny",
+    )
+    .await
+    .expect("deny reg");
+    let priv_b = ForumRepo::create_board(
+        &pool,
+        CategoryId(cat.id),
+        None,
+        restricted_prof.id,
+        "Secret Bunker",
+        "secret-bunker",
+        "",
+        2,
+        true,
+    )
+    .await
+    .expect("priv board");
+
+    // Seed a current-month topic and a backdated past-month topic on pub_b, plus a restricted topic on priv_b.
+    let (_t_now, _p_now) = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(pub_b.id),
+            prefix_id: None,
+            author_id: member.user_id(),
+            author_name_snapshot: member.display_name.clone(),
+            title: "Current Month Topic".to_string(),
+            slug: "current-month-topic".to_string(),
+            body_raw: "Fresh post".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("topic now");
+
+    let (t_old, p_old) = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(pub_b.id),
+            prefix_id: None,
+            author_id: member.user_id(),
+            author_name_snapshot: member.display_name.clone(),
+            title: "Historical Topic".to_string(),
+            slug: "historical-topic".to_string(),
+            body_raw: "Past month post".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("topic old");
+    sqlx::query("UPDATE posts SET created_at = NOW() - INTERVAL '95 days' WHERE id = $1")
+        .bind(p_old.id)
+        .execute(&pool)
+        .await
+        .expect("backdate post");
+    sqlx::query("UPDATE topics SET created_at = NOW() - INTERVAL '95 days' WHERE id = $1")
+        .bind(t_old.id)
+        .execute(&pool)
+        .await
+        .expect("backdate topic");
+
+    let _ = ForumRepo::create_topic(
+        &pool,
+        CreateTopicInput {
+            board_id: BoardId(priv_b.id),
+            prefix_id: None,
+            author_id: admin.user_id(),
+            author_name_snapshot: admin.display_name.clone(),
+            title: "Restricted Topic".to_string(),
+            slug: "restricted-topic".to_string(),
+            body_raw: "Classified".to_string(),
+            body_format: BodyFormat::Markdown,
+            is_approved: true,
+            ip_addr: None,
+            ts_config: "english".to_string(),
+        },
+    )
+    .await
+    .expect("priv topic");
+
+    let rebuild = ActivityRepo::rebuild_all_history(&pool)
+        .await
+        .expect("rebuild history");
+    assert!(rebuild.monthly_forum_rows >= 2);
+    assert!(rebuild.heatmap_rows >= 2);
+    let _sample = ActivityRepo::record_sample(&pool, false)
+        .await
+        .expect("record sample");
+
+    let state = AppState::build(
+        make_cfg(tmp.path().to_path_buf(), false),
+        pool.clone(),
+        None,
+        true,
+    )
+    .expect("state");
+    let app = build_router(state);
+
+    // 1. Overview tab renders cleanly with sampler health and excludes restricted board for regular member.
+    for (uri, expected_markers) in [
+        (
+            "/plugins/activity?tab=overview",
+            vec!["Overview", "Open Commons", "Sampler health:"],
+        ),
+        (
+            "/plugins/activity?tab=history",
+            vec!["All-Time Monthly History", "Frozen", "Live"],
+        ),
+        (
+            "/plugins/activity?tab=boards&range=all",
+            vec!["Board Activity Breakdown", "Open Commons"],
+        ),
+        (
+            "/plugins/activity?tab=rhythm",
+            vec!["Posting Rhythm Heatmap", "bw-heatmap-table"],
+        ),
+    ] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header(header::COOKIE, member_cookie.as_str())
+                    .body(Body::empty())
+                    .expect("req"),
+            )
+            .await
+            .expect("res");
+        assert_eq!(res.status(), StatusCode::OK, "uri={uri}");
+        let html = String::from_utf8(
+            to_bytes(res.into_body(), usize::MAX)
+                .await
+                .expect("body")
+                .to_vec(),
+        )
+        .expect("utf8");
+        for m in expected_markers {
+            assert!(html.contains(m), "expected '{m}' in {uri}");
+        }
+        assert!(
+            !html.contains("Secret Bunker"),
+            "restricted board leaked in {uri}"
+        );
+        assert!(
+            !html.contains("Export CSV"),
+            "regular member should not see admin CSV button on {uri}"
+        );
+    }
+
+    // 2. Per-board monthly history enforces strict RBAC.
+    let pub_detail = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/plugins/activity/boards/{}", pub_b.id))
+                .header(header::COOKIE, member_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(pub_detail.status(), StatusCode::OK);
+    let pub_detail_html = String::from_utf8(
+        to_bytes(pub_detail.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(pub_detail_html.contains("Open Commons"));
+    assert!(pub_detail_html.contains("member_stats"));
+
+    let priv_detail_member = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/plugins/activity/boards/{}", priv_b.id))
+                .header(header::COOKIE, member_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(priv_detail_member.status(), StatusCode::NOT_FOUND);
+
+    let priv_detail_admin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/plugins/activity/boards/{}", priv_b.id))
+                .header(header::COOKIE, admin_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(priv_detail_admin.status(), StatusCode::OK);
+
+    // 3. CSV export is strictly admin-only.
+    let csv_member = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/plugins/activity/export.csv?dataset=history")
+                .header(header::COOKIE, member_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(csv_member.status(), StatusCode::FORBIDDEN);
+
+    let csv_guest = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/plugins/activity/export.csv?dataset=history")
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(csv_guest.status(), StatusCode::SEE_OTHER);
+
+    let csv_admin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/plugins/activity/export.csv?dataset=history")
+                .header(header::COOKIE, admin_cookie.as_str())
+                .body(Body::empty())
+                .expect("req"),
+        )
+        .await
+        .expect("res");
+    assert_eq!(csv_admin.status(), StatusCode::OK);
+    assert_eq!(
+        csv_admin
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok()),
+        Some("text/csv; charset=utf-8")
+    );
+    let csv_body = String::from_utf8(
+        to_bytes(csv_admin.into_body(), usize::MAX)
+            .await
+            .expect("body")
+            .to_vec(),
+    )
+    .expect("utf8");
+    assert!(csv_body.contains("month,posts,topics,active_authors,peak_members_online"));
+    assert!(csv_body.contains(",frozen"));
+    assert!(csv_body.contains(",live"));
 }

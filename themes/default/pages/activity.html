@@ -1,0 +1,337 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <span>Activity Statistics</span>
+</nav>
+
+<section class="bw-panel" style="margin-bottom: 14px;">
+  <div class="bw-panel-header">
+    <h1 class="bw-panel-title">Activity Statistics</h1>
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/who') }}">Who's Online ({{ online.total_members_online }})</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/') }}">Back to Boards</a>
+    </div>
+  </div>
+  <div class="bw-panel-body" style="padding: 12px 16px;">
+    <div class="bw-toolbar" style="margin: 0;">
+      <div class="bw-toolbar-group bw-activity-tabs" role="tablist" aria-label="Activity Statistics Views">
+        <a class="bw-btn bw-btn--sm{% if tab == 'overview' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=overview&range=' ~ range_raw) }}">Overview</a>
+        <a class="bw-btn bw-btn--sm{% if tab == 'history' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=history') }}">History</a>
+        <a class="bw-btn bw-btn--sm{% if tab == 'boards' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=boards&range=all') }}">Boards</a>
+        <a class="bw-btn bw-btn--sm{% if tab == 'rhythm' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=rhythm') }}">Rhythm</a>
+      </div>
+      {% if viewer_is_admin -%}
+      <div class="bw-toolbar-group">
+        <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity/export.csv?dataset=' ~ tab) }}">Export CSV</a>
+        {% if tab == 'overview' -%}
+        <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity/export.csv?dataset=samples') }}">Samples CSV</a>
+        {% endif -%}
+      </div>
+      {% endif -%}
+    </div>
+  </div>
+</section>
+
+{% if tab == 'overview' -%}
+<section class="bw-panel" style="margin-bottom: 14px;">
+  <div class="bw-panel-header">
+    <h2 class="bw-panel-title">Overview ({{ days }}-Day Window)</h2>
+    <div class="bw-toolbar-group">
+      <a class="bw-btn bw-btn--sm{% if days == 7 %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=overview&range=7') }}">7d</a>
+      <a class="bw-btn bw-btn--sm{% if days == 14 %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=overview&range=14') }}">14d</a>
+      <a class="bw-btn bw-btn--sm{% if days == 30 %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=overview&range=30') }}">30d</a>
+      <a class="bw-btn bw-btn--sm{% if days == 90 %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=overview&range=90') }}">90d</a>
+      <a class="bw-btn bw-btn--sm{% if days == 365 %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=overview&range=365') }}">1y</a>
+    </div>
+  </div>
+  <div class="bw-panel-body" style="padding: 14px 16px;">
+    <div class="bw-stats-kpi-grid">
+      <div class="bw-kpi-card">
+        <strong>{{ online.total_members_online }}</strong>
+        <span>Members Online Now</span>
+        <small class="bw-text-muted">Peak today: {{ online.peak_today_members }} &middot; Ever: {{ online.peak_ever_members }}</small>
+      </div>
+      <div class="bw-kpi-card">
+        <strong>{{ total_posts }}</strong>
+        <span>Posts ({{ days }}d)</span>
+        <small class="bw-text-muted">Visible boards</small>
+      </div>
+      <div class="bw-kpi-card">
+        <strong>{{ total_topics }}</strong>
+        <span>New Topics ({{ days }}d)</span>
+        <small class="bw-text-muted">Visible boards</small>
+      </div>
+      <div class="bw-kpi-card">
+        <strong>{{ avg_active_users }}</strong>
+        <span>Avg Daily Authors</span>
+        <small class="bw-text-muted">Active posting members/day</small>
+      </div>
+      {% if show_registers -%}
+      <div class="bw-kpi-card">
+        <strong>{{ total_new_users }}</strong>
+        <span>New Members ({{ days }}d)</span>
+        <small class="bw-text-muted">Human accounts</small>
+      </div>
+      {% endif -%}
+    </div>
+
+    <div class="bw-activity-row" style="margin-top: 12px; padding: 0;">
+      <div style="flex: 1; min-width: 240px;">
+        <h3 style="margin: 0 0 6px 0; font-size: 0.9rem;">Daily Posting Trend</h3>
+        <div class="bw-sparkline" aria-label="Daily activity trend">{{ sparkline_svg | safe }}</div>
+      </div>
+      {% if samples_svg -%}
+      <div style="flex: 2; min-width: 280px;">
+        <h3 style="margin: 0 0 6px 0; font-size: 0.9rem;">Online Members Trend (5-Min Samples, 7d)</h3>
+        <div class="bw-chart-wrap">{{ samples_svg | safe }}</div>
+      </div>
+      {% endif -%}
+    </div>
+  </div>
+</section>
+
+<div class="bw-stats-two-col">
+  <section class="bw-panel">
+    <div class="bw-panel-header">
+      <h2 class="bw-panel-title">Top Active Boards ({{ days }}d)</h2>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity?tab=boards&range=all') }}">All Boards</a>
+    </div>
+    <div class="bw-panel-body">
+      <table class="bw-table">
+        <thead>
+          <tr><th>Board</th><th class="bw-col-stats">Posts</th><th class="bw-col-stats">Topics</th><th style="width: 90px;">History</th></tr>
+        </thead>
+        <tbody>
+          {% for b in top_boards -%}
+          <tr>
+            <td><a href="{{ b.url }}">{{ b.name }}</a></td>
+            <td class="bw-col-stats">{{ b.posts_count }}</td>
+            <td class="bw-col-stats">{{ b.topics_count }}</td>
+            <td><a class="bw-btn bw-btn--sm" href="{{ b.history_url }}">Monthly</a></td>
+          </tr>
+          {% else -%}
+          <tr><td colspan="4" class="bw-text-muted" style="padding: 12px;">No recorded activity in this window yet.</td></tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bw-panel">
+    <div class="bw-panel-header">
+      <h2 class="bw-panel-title">Top Posters ({{ days }}d)</h2>
+    </div>
+    <div class="bw-panel-body">
+      <table class="bw-table">
+        <thead>
+          <tr><th>Member</th><th class="bw-col-stats">Posts</th><th class="bw-col-stats">Topics</th></tr>
+        </thead>
+        <tbody>
+          {% for p in top_posters -%}
+          <tr>
+            <td><a href="{{ p.url }}">{{ p.display_name }}</a></td>
+            <td class="bw-col-stats">{{ p.posts_count }}</td>
+            <td class="bw-col-stats">{{ p.topics_count }}</td>
+          </tr>
+          {% else -%}
+          <tr><td colspan="3" class="bw-text-muted" style="padding: 12px;">No posts recorded in this window yet.</td></tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+
+<section class="bw-panel" style="margin-top: 14px;">
+  <div class="bw-panel-header"><h2 class="bw-panel-title">Daily Breakdown</h2></div>
+  <div class="bw-panel-body">
+    <table class="bw-table">
+      <thead>
+        <tr>
+          <th>Date (UTC)</th>
+          <th class="bw-col-stats">Posts</th>
+          <th class="bw-col-stats">New Topics</th>
+          <th class="bw-col-stats">Active Authors</th>
+          {% if show_registers %}<th class="bw-col-stats">New Members</th>{% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in daily -%}
+        <tr>
+          <td>{{ d.day }}</td>
+          <td class="bw-col-stats">{{ d.posts_count }}</td>
+          <td class="bw-col-stats">{{ d.topics_count }}</td>
+          <td class="bw-col-stats">{{ d.active_users_count }}</td>
+          {% if show_registers %}<td class="bw-col-stats">{{ d.new_users_count }}</td>{% endif %}
+        </tr>
+        {% else -%}
+        <tr><td colspan="{% if show_registers %}5{% else %}4{% endif %}" class="bw-text-muted" style="padding: 12px;">No daily rollups computed yet.</td></tr>
+        {% endfor -%}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% elif tab == 'history' and history -%}
+<section class="bw-panel" style="margin-bottom: 14px;">
+  <div class="bw-panel-header">
+    <h2 class="bw-panel-title">All-Time Monthly History{% if history.selected_year %} ({{ history.selected_year }}){% endif %}</h2>
+    <div class="bw-toolbar-group">
+      <a class="bw-btn bw-btn--sm{% if not history.selected_year %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=history') }}">All Years</a>
+      {% for yr in history.available_years -%}
+      <a class="bw-btn bw-btn--sm{% if history.selected_year == yr %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=history&year=' ~ yr) }}">{{ yr }}</a>
+      {% endfor -%}
+    </div>
+  </div>
+  <div class="bw-panel-body" style="padding: 14px 16px;">
+    <div class="bw-stats-kpi-grid" style="margin-bottom: 12px;">
+      <div class="bw-kpi-card"><strong>{{ history.months | length }}</strong><span>Months Shown</span></div>
+      <div class="bw-kpi-card"><strong>{{ history.total_posts }}</strong><span>Total Posts</span></div>
+      <div class="bw-kpi-card"><strong>{{ history.total_topics }}</strong><span>Total Topics</span></div>
+      {% if show_registers -%}<div class="bw-kpi-card"><strong>{{ history.total_new_users }}</strong><span>New Members</span></div>{% endif -%}
+    </div>
+    <div class="bw-chart-wrap">{{ history.chart_svg | safe }}</div>
+    <p class="bw-text-muted" style="margin: 8px 0 0 0; font-size: 0.85rem;">
+      Completed past months ({{ history.frozen_months_count }} frozen) are stored as immutable historical snapshots; the current UTC month refreshes live.
+    </p>
+  </div>
+</section>
+
+<section class="bw-panel">
+  <div class="bw-panel-body">
+    <table class="bw-table">
+      <thead>
+        <tr>
+          <th>Month</th>
+          <th class="bw-col-stats">Posts</th>
+          <th class="bw-col-stats">Topics</th>
+          <th class="bw-col-stats">Active Authors</th>
+          <th class="bw-col-stats">Peak Online</th>
+          {% if show_registers %}<th class="bw-col-stats">New Members</th>{% endif %}
+          <th style="width: 90px;">State</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for m in history.months -%}
+        <tr>
+          <td><strong>{{ m.year_month }}</strong></td>
+          <td class="bw-col-stats">{{ m.posts_count }}</td>
+          <td class="bw-col-stats">{{ m.topics_count }}</td>
+          <td class="bw-col-stats">{{ m.active_users_count }}</td>
+          <td class="bw-col-stats">{% if m.peak_members_online > 0 %}{{ m.peak_members_online }}{% else %}-{% endif %}</td>
+          {% if show_registers %}<td class="bw-col-stats">{{ m.new_users_count }}</td>{% endif %}
+          <td>{% if m.is_frozen %}{{ ui.badge("Frozen", "member") }}{% else %}{{ ui.badge("Live", "new") }}{% endif %}</td>
+        </tr>
+        {% else -%}
+        <tr><td colspan="{% if show_registers %}7{% else %}6{% endif %}" class="bw-text-muted" style="padding: 12px;">No monthly history built yet.</td></tr>
+        {% endfor -%}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% elif tab == 'boards' -%}
+<section class="bw-panel">
+  <div class="bw-panel-header">
+    <h2 class="bw-panel-title">Board Activity Breakdown</h2>
+    <div class="bw-toolbar-group">
+      <a class="bw-btn bw-btn--sm{% if range_raw == 'all' or range_raw == '' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=boards&range=all') }}">All Time</a>
+      <a class="bw-btn bw-btn--sm{% if range_raw == '365' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=boards&range=365') }}">1y</a>
+      <a class="bw-btn bw-btn--sm{% if range_raw == '90' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=boards&range=90') }}">90d</a>
+      <a class="bw-btn bw-btn--sm{% if range_raw == '30' %} bw-btn--primary{% endif %}" href="{{ url_for('/plugins/activity?tab=boards&range=30') }}">30d</a>
+    </div>
+  </div>
+  <div class="bw-panel-body">
+    <table class="bw-table">
+      <thead>
+        <tr>
+          <th>Board</th>
+          <th class="bw-col-stats">Posts</th>
+          <th class="bw-col-stats">Topics</th>
+          <th class="bw-col-stats">Share</th>
+          <th style="width: 140px;">Monthly History</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in boards_breakdown -%}
+        <tr>
+          <td>
+            <a href="{{ b.url }}"><strong>{{ b.name }}</strong></a>
+            <div class="bw-share-bar"><div class="bw-share-bar-fill" style="width: {{ b.share_pct }}%;"></div></div>
+          </td>
+          <td class="bw-col-stats">{{ b.posts_count }}</td>
+          <td class="bw-col-stats">{{ b.topics_count }}</td>
+          <td class="bw-col-stats">{{ b.share_pct }}%</td>
+          <td><a class="bw-btn bw-btn--sm" href="{{ b.history_url }}">View History</a></td>
+        </tr>
+        {% else -%}
+        <tr><td colspan="5" class="bw-text-muted" style="padding: 12px;">No visible boards with recorded activity.</td></tr>
+        {% endfor -%}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% elif tab == 'rhythm' and rhythm -%}
+<section class="bw-panel">
+  <div class="bw-panel-header">
+    <h2 class="bw-panel-title">Posting Rhythm Heatmap (Day &times; Hour UTC)</h2>
+  </div>
+  <div class="bw-panel-body" style="padding: 14px 16px;">
+    <div class="bw-stats-kpi-grid" style="margin-bottom: 14px;">
+      <div class="bw-kpi-card"><strong>{{ rhythm.total_posts }}</strong><span>Indexed Posts</span></div>
+      <div class="bw-kpi-card"><strong>{{ rhythm.peak_day_label }}</strong><span>Busiest Day</span></div>
+      <div class="bw-kpi-card"><strong>{{ rhythm.peak_hour_label }}</strong><span>Peak Posting Hour</span></div>
+      <div class="bw-kpi-card"><strong>{{ rhythm.quietest_hour_label }}</strong><span>Quietest Hour</span></div>
+    </div>
+    <div class="bw-heatmap-scroll">
+      <table class="bw-heatmap-table" aria-label="7 by 24 posting heatmap">
+        <thead>
+          <tr>
+            <th>Day</th>
+            {% for h in range(24) -%}
+            <th>{% if h < 10 %}0{% endif %}{{ h }}</th>
+            {% endfor -%}
+            <th>Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in rhythm.rows -%}
+          <tr>
+            <th scope="row">{{ row.day_label }}</th>
+            {% for cell in row.cells -%}
+            <td class="bw-hm-cell bw-hm-l{{ cell.level }}" title="{{ row.day_label }} {% if cell.hour_utc < 10 %}0{% endif %}{{ cell.hour_utc }}:00 UTC — {{ cell.posts_count }} posts">{{ cell.posts_count }}</td>
+            {% endfor -%}
+            <td class="bw-hm-total">{{ row.total_posts }}</td>
+          </tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+    <div class="bw-heatmap-legend">
+      <span>Less</span>
+      <span class="bw-hm-swatch bw-hm-l0"></span>
+      <span class="bw-hm-swatch bw-hm-l1"></span>
+      <span class="bw-hm-swatch bw-hm-l2"></span>
+      <span class="bw-hm-swatch bw-hm-l3"></span>
+      <span class="bw-hm-swatch bw-hm-l4"></span>
+      <span>More (Peak cell: {{ rhythm.max_cell_posts }} posts)</span>
+    </div>
+  </div>
+</section>
+{% endif -%}
+
+<p class="bw-text-muted" style="margin-top: 12px; font-size: 0.82rem;">
+  Sampler health:
+  {% if sampler_health.last_sampled_label -%}
+    Last 5-minute sample {{ sampler_health.last_sampled_label }}
+  {% else -%}
+    No samples recorded yet
+  {% endif -%}
+  &middot; {{ sampler_health.total_samples }} samples &middot; {{ sampler_health.months_indexed }} forum months &middot; {{ sampler_health.board_months_indexed }} board-month rows.
+</p>
+{% endblock %}

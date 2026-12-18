@@ -275,3 +275,15 @@ html[data-theme-id="retro-bbs"] .bw-plugin-badge,
 html[data-theme-id="retro-bbs"] .bw-dev-switcher {
   border-radius: 0;
 }
+
+html[data-theme-id="retro-bbs"] .bw-kpi-card,
+html[data-theme-id="retro-bbs"] .bw-hm-cell,
+html[data-theme-id="retro-bbs"] .bw-hm-swatch,
+html[data-theme-id="retro-bbs"] .bw-share-bar {
+  border-radius: 0;
+}
+
+html[data-theme-id="retro-bbs"] .bw-hm-l3,
+html[data-theme-id="retro-bbs"] .bw-hm-l4 {
+  color: var(--bw-bg-page);
+}

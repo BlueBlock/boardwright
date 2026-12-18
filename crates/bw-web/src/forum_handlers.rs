@@ -18,6 +18,7 @@ use bw_db::media::MediaRepo;
 use bw_db::moderation::ModRepo;
 use bw_db::pm::PmRepo;
 use bw_db::polls::PollRepo;
+use bw_db::presence::{ONLINE_WINDOW_MINUTES, PresenceRepo};
 use bw_db::profile::ProfileRepo;
 use bw_db::read_state::ReadStateRepo;
 use bw_db::settings::SiteSettings;
@@ -356,10 +357,29 @@ pub async fn board_index_get(
             None
         }
     };
+    let viewer_is_staff_idx = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| s.identity.is_staff || s.identity.is_admin);
+    let online_fut = async {
+        if show_stats {
+            PresenceRepo::load_online_snapshot(
+                &state.pool,
+                viewer_is_staff_idx,
+                ctx.settings.guest_display_mode,
+                ONLINE_WINDOW_MINUTES,
+            )
+            .await
+            .ok()
+        } else {
+            None
+        }
+    };
 
-    let (try_res, activity_panel) = tokio::join!(
+    let (try_res, activity_panel, online_snap) = tokio::join!(
         async { tokio::try_join!(cats_boards_fut, last_posts_fut, unread_fut, stats_fut) },
-        activity_fut
+        activity_fut,
+        online_fut
     );
     let ((cats, all_boards), last_posts, direct_unread, forum_stats) = try_res?;
 
@@ -446,6 +466,14 @@ pub async fn board_index_get(
         newest_member_name: s.newest_member_name,
     });
 
+    let online_vm = online_snap.as_ref().map(|snap| {
+        crate::plugin_handlers::build_online_snapshot_vm(
+            &state,
+            snap,
+            &ctx.settings,
+            viewer_is_staff_idx,
+        )
+    });
     let announcements = AnnouncementRepo::list_active_for_scope(&state.pool, None).await?;
     let theme = resolve_page_theme(
         &state,
@@ -471,12 +499,13 @@ pub async fn board_index_get(
             "csrf_token": auth.session.as_ref().map_or("", |s| s.csrf_token.as_str()),
             "viewer_authenticated": auth.session.is_some(),
             "viewer_is_admin": auth.session.as_ref().is_some_and(|s| s.identity.is_admin),
-            "viewer_is_staff": auth.session.as_ref().is_some_and(|s| s.identity.is_staff || s.identity.is_admin),
+            "viewer_is_staff": viewer_is_staff_idx,
             "unread_badge": ctx.unread_badge,
             "unread_pms_badge": ctx.unread_pms_badge,
             "unread_notifs_badge": ctx.unread_notifs_badge,
             "categories": categories_vm,
             "stats": stats_vm,
+            "online": online_vm,
             "activity_panel": activity_panel,
             "max_visible_post_id": max_visible_post_id,
         }),
@@ -1227,6 +1256,17 @@ pub async fn topic_view_get(
         Vec::new()
     };
 
+    let author_ids: Vec<i64> = posts.iter().filter_map(|p| p.author_id).collect();
+    let online_authors = PresenceRepo::online_user_ids(
+        &state.pool,
+        &author_ids,
+        viewer_is_staff_topic,
+        auth.session.as_ref().map(|s| s.user.user_id()),
+        ONLINE_WINDOW_MINUTES,
+    )
+    .await
+    .unwrap_or_default();
+
     let mut post_vms = Vec::with_capacity(posts.len());
     for (idx, p) in posts.into_iter().enumerate() {
         let ordinal = offset + i64::try_from(idx).unwrap_or(0) + 1;
@@ -1304,6 +1344,7 @@ pub async fn topic_view_get(
             "threadmark_category": threadmark_map.get(&p.id).map(|(_, c)| c.as_str()),
             "can_threadmark": can_manage_threadmarks,
             "author_id": p.author_id,
+            "author_is_online": p.author_id.is_some_and(|uid| online_authors.contains(&uid)),
             "author_name": p.author_name_snapshot,
             "author_url": p.author_id.map(|uid| state.urls.url_for(&resource_path("users", uid, ""))),
             "author_group": p.author_group_name,
@@ -2028,7 +2069,20 @@ pub async fn profile_get(
                     target.avatar_url.clone()
                 },
                 "joined_label": target.created_at.format("%Y-%m-%d").to_string(),
-                "last_active_label": target.last_active_at.map(|ts| fmt_time(ts).1),
+                "is_online": PresenceRepo::online_user_ids(
+                    &state.pool,
+                    &[target.id],
+                    viewer_is_staff,
+                    auth.session.as_ref().map(|s| s.user.user_id()),
+                    ONLINE_WINDOW_MINUTES,
+                )
+                .await
+                .is_ok_and(|set| set.contains(&target.id)),
+                "last_active_label": if target.hide_online && !viewer_is_staff && !is_owner {
+                    None
+                } else {
+                    target.last_active_at.map(|ts| fmt_time(ts).1)
+                },
             },
             "groups": group_vms,
             "custom_fields": fields_vm,

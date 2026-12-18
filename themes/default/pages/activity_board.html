@@ -1,0 +1,79 @@
+{% extends "layouts/base.html" %}
+{% import "macros/ui.html" as ui %}
+
+{% block content %}
+<nav class="bw-breadcrumbs" aria-label="Breadcrumb">
+  <a href="{{ url_for('/') }}">{{ site.name }}</a>
+  <span aria-hidden="true">›</span>
+  <a href="{{ url_for('/plugins/activity?tab=boards&range=all') }}">Activity Statistics</a>
+  <span aria-hidden="true">›</span>
+  <span>{{ board_name }}</span>
+</nav>
+
+<section class="bw-panel" style="margin-bottom: 14px;">
+  <div class="bw-panel-header">
+    <h1 class="bw-panel-title">{{ board_name }} — Monthly History</h1>
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      <a class="bw-btn bw-btn--sm" href="{{ board_url }}">Open Board</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity?tab=boards&range=all') }}">All Boards</a>
+    </div>
+  </div>
+  <div class="bw-panel-body" style="padding: 14px 16px;">
+    <div class="bw-stats-kpi-grid" style="margin-bottom: 12px;">
+      <div class="bw-kpi-card"><strong>{{ total_posts }}</strong><span>All-Time Posts</span></div>
+      <div class="bw-kpi-card"><strong>{{ total_topics }}</strong><span>All-Time Topics</span></div>
+      <div class="bw-kpi-card"><strong>{{ months | length }}</strong><span>Active Months</span></div>
+      <div class="bw-kpi-card"><strong>{{ peak_month | default("-", true) }}</strong><span>Peak Month ({{ peak_month_posts }} posts)</span></div>
+    </div>
+    <div class="bw-chart-wrap">{{ chart_svg | safe }}</div>
+  </div>
+</section>
+
+<div class="bw-stats-two-col">
+  <section class="bw-panel">
+    <div class="bw-panel-header"><h2 class="bw-panel-title">Monthly Breakdown</h2></div>
+    <div class="bw-panel-body">
+      <table class="bw-table">
+        <thead>
+          <tr><th>Month</th><th class="bw-col-stats">Posts</th><th class="bw-col-stats">Topics</th><th class="bw-col-stats">Authors</th><th>State</th></tr>
+        </thead>
+        <tbody>
+          {% for m in months -%}
+          <tr>
+            <td><strong>{{ m.year_month }}</strong></td>
+            <td class="bw-col-stats">{{ m.posts_count }}</td>
+            <td class="bw-col-stats">{{ m.topics_count }}</td>
+            <td class="bw-col-stats">{{ m.active_users_count }}</td>
+            <td>{% if m.is_frozen %}{{ ui.badge("Frozen", "member") }}{% else %}{{ ui.badge("Live", "new") }}{% endif %}</td>
+          </tr>
+          {% else -%}
+          <tr><td colspan="5" class="bw-text-muted" style="padding: 12px;">No monthly activity recorded for this board yet.</td></tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="bw-panel">
+    <div class="bw-panel-header"><h2 class="bw-panel-title">Top Posters in {{ board_name }}</h2></div>
+    <div class="bw-panel-body">
+      <table class="bw-table">
+        <thead>
+          <tr><th>Member</th><th class="bw-col-stats">Posts</th><th class="bw-col-stats">Topics</th></tr>
+        </thead>
+        <tbody>
+          {% for p in top_posters -%}
+          <tr>
+            <td><a href="{{ p.url }}">{{ p.display_name }}</a></td>
+            <td class="bw-col-stats">{{ p.posts_count }}</td>
+            <td class="bw-col-stats">{{ p.topics_count }}</td>
+          </tr>
+          {% else -%}
+          <tr><td colspan="3" class="bw-text-muted" style="padding: 12px;">No posts in this board yet.</td></tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+  </section>
+</div>
+{% endblock %}

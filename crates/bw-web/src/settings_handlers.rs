@@ -637,6 +637,14 @@ pub async fn settings_preferences_post(
     )
     .await?;
 
+    // Immediately sync online visibility in `online_presence` and clear throttle cache.
+    let _ = sqlx::query("UPDATE online_presence SET is_hidden = $2 WHERE user_id = $1")
+        .bind(sess.user.id)
+        .bind(hide_onl)
+        .execute(&state.pool)
+        .await;
+    state.clear_presence_throttle(&format!("u:{}", sess.user.id));
+
     Ok(Redirect::to(&state.urls.url_for("/settings/preferences")).into_response())
 }
 

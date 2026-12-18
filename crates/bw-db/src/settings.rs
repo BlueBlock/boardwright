@@ -25,6 +25,13 @@ pub enum DeletionMode {
     RecycleBin,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum GuestDisplayMode {
+    Hide,
+    Label,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SiteSettings {
     pub site_name: String,
@@ -43,6 +50,11 @@ pub struct SiteSettings {
     pub theme_allow_user_selection: bool,
     pub deletion_mode: DeletionMode,
     pub search_ts_config: String,
+    pub guest_display_mode: GuestDisplayMode,
+    pub guest_display_spider_label: String,
+    pub guest_display_unknown_label: String,
+    pub activity_track_guests: bool,
+    pub activity_show_registers: bool,
 }
 
 impl Default for SiteSettings {
@@ -64,6 +76,11 @@ impl Default for SiteSettings {
             theme_allow_user_selection: true,
             deletion_mode: DeletionMode::SoftDelete,
             search_ts_config: "english".to_string(),
+            guest_display_mode: GuestDisplayMode::Hide,
+            guest_display_spider_label: "Spiders".to_string(),
+            guest_display_unknown_label: "Guests".to_string(),
+            activity_track_guests: false,
+            activity_show_registers: false,
         }
     }
 }
@@ -135,6 +152,28 @@ impl SettingsRepo {
         }
         if let Some(v) = get_string(&map, "search.ts_config") {
             s.search_ts_config = v;
+        }
+        if let Some(v) = map
+            .get("presence.guest_display_mode")
+            .and_then(|val| serde_json::from_value::<GuestDisplayMode>(val.clone()).ok())
+        {
+            s.guest_display_mode = v;
+        }
+        if let Some(v) = get_string(&map, "presence.spider_label")
+            && !v.trim().is_empty()
+        {
+            s.guest_display_spider_label = v;
+        }
+        if let Some(v) = get_string(&map, "presence.unknown_label")
+            && !v.trim().is_empty()
+        {
+            s.guest_display_unknown_label = v;
+        }
+        if let Some(v) = get_bool(&map, "activity.track_guests") {
+            s.activity_track_guests = v;
+        }
+        if let Some(v) = get_bool(&map, "activity.show_registers") {
+            s.activity_show_registers = v;
         }
 
         Ok(s)

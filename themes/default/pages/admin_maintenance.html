@@ -43,6 +43,15 @@
       <div>Storage Backend: <strong>{{ storage_backend }}</strong></div>
       <div>SMTP Mailer: <strong>{% if smtp_enabled %}Enabled{% else %}Disabled{% endif %}</strong></div>
     </div>
+    {% if sampler_health -%}
+    <div class="bw-info-box">
+      <h3>Activity Sampler Health</h3>
+      <div>Last 5-Min Sample: <strong>{{ sampler_health.last_sampled_label | default("Not yet recorded", true) }}</strong></div>
+      <div>Total Samples: <strong>{{ sampler_health.total_samples }}</strong></div>
+      <div>History Months: <strong>{{ sampler_health.months_indexed }}</strong></div>
+      <div>Board-Month Rows: <strong>{{ sampler_health.board_months_indexed }}</strong></div>
+    </div>
+    {% endif -%}
   </div>
 </section>
 
@@ -63,6 +72,16 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="task" value="activity_rollup">
       <button class="bw-btn" type="submit">Run 30-Day Activity Rollup</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="activity_rebuild_history">
+      <button class="bw-btn" type="submit">Rebuild All-Time Activity History</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="task" value="activity_sample_now">
+      <button class="bw-btn" type="submit">Record Online Sample Now</button>
     </form>
     <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">

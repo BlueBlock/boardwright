@@ -119,7 +119,12 @@
 <section class="bw-panel bw-activity-panel" aria-labelledby="activity-panel-heading">
   <div class="bw-panel-header">
     <h2 id="activity-panel-heading" class="bw-panel-title">Recent Community Activity ({{ activity_panel.days }}d)</h2>
-    <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity') }}">Details</a>
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity?tab=overview') }}">Overview</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity?tab=history') }}">History</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity?tab=boards&range=all') }}">Boards</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/plugins/activity?tab=rhythm') }}">Rhythm</a>
+    </div>
   </div>
   <div class="bw-activity-row">
     <div class="bw-activity-stats">
@@ -134,23 +139,56 @@
 </section>
 {% endif -%}
 
-{% if stats -%}
+{% if stats or online -%}
 <section class="bw-panel" aria-labelledby="info-center-heading">
   <div class="bw-panel-header">
     <h2 id="info-center-heading" class="bw-panel-title">Info Center</h2>
+    {% if online -%}
+    <a class="bw-btn bw-btn--sm" href="{{ online.who_url }}">Who's Online</a>
+    {% endif -%}
   </div>
   <div class="bw-info-grid">
+    {% if online -%}
+    <div class="bw-info-box bw-info-box--wide">
+      <h3><a href="{{ online.who_url }}">Users Online</a> (Last {{ online.window_minutes }} min)</h3>
+      <div class="bw-online-counts">
+        <strong>{{ online.total_members_online }}</strong> Members{% if viewer_is_staff and online.hidden_members_count > 0 %} ({{ online.hidden_members_count }} Hidden){% endif %}
+        {% if online.show_guests -%}
+          &middot; <strong>{{ online.spiders_online }}</strong> {{ online.spider_label }}
+          &middot; <strong>{{ online.guests_online }}</strong> {{ online.unknown_label }}
+        {% endif -%}
+      </div>
+      <div class="bw-online-list">
+        {% if online.members | length > 0 -%}
+          {% for m in online.members -%}
+            <a href="{{ m.url }}" class="bw-online-user"><span class="bw-online-dot" aria-hidden="true"></span>{{ m.display_name }}{% if m.is_hidden %} <em>(Hidden)</em>{% endif %}</a>{% if not loop.last %}, {% endif %}
+          {% endfor -%}
+        {% else -%}
+          <span class="bw-text-muted">No visible members active in the last {{ online.window_minutes }} minutes.</span>
+        {% endif -%}
+      </div>
+      <div class="bw-text-muted" style="font-size: 0.82rem; margin-top: 4px;">
+        Most Members Online Today: <strong>{{ online.peak_today_members }}</strong>
+        &middot; Most Members Online Ever: <strong>{{ online.peak_ever_members }}</strong>{% if online.peak_ever_label %} ({{ online.peak_ever_label }}){% endif %}
+      </div>
+    </div>
+    {% endif -%}
+    {% if stats -%}
     <div class="bw-info-box">
       <h3>Forum Statistics</h3>
       <div>{{ stats.total_posts }} Posts in {{ stats.total_topics }} Topics by {{ stats.total_members }} Members</div>
       {% if stats.newest_member_name -%}
       <div>Newest Member: <a href="{{ stats.newest_member_url }}">{{ stats.newest_member_name }}</a></div>
       {% endif -%}
+      {% if activity_panel -%}
+      <div style="margin-top: 4px;"><a href="{{ url_for('/plugins/activity') }}">More Activity Statistics &rarr;</a></div>
+      {% endif -%}
     </div>
     <div class="bw-info-box">
       <h3>Legend</h3>
       <div>{{ icons.icon("unread", "Unread posts") }} Unread Posts &nbsp; {{ icons.icon("read", "All read") }} No Unread Posts</div>
     </div>
+    {% endif -%}
   </div>
 </section>
 {% endif -%}

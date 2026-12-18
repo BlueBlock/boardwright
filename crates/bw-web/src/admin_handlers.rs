@@ -106,6 +106,12 @@ pub struct AdminSettingsForm {
     pub federation_enabled: Option<String>,
     pub federation_allow_remote_replies: Option<String>,
     pub federation_moderate_remote_replies: Option<String>,
+    pub presence_settings_present: Option<String>,
+    pub guest_display_mode: Option<String>,
+    pub guest_display_spider_label: Option<String>,
+    pub guest_display_unknown_label: Option<String>,
+    pub activity_track_guests: Option<String>,
+    pub activity_show_registers: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -551,6 +557,59 @@ pub async fn admin_settings_post(
             &state.pool,
             "federation.moderate_remote_replies",
             serde_json::json!(form.federation_moderate_remote_replies.is_some()),
+            uid,
+        )
+        .await?;
+    }
+    if form.presence_settings_present.is_some() {
+        let mode = match form.guest_display_mode.as_deref() {
+            Some("label") => "label",
+            _ => "hide",
+        };
+        let spider_lbl = form
+            .guest_display_spider_label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Spiders");
+        let unknown_lbl = form
+            .guest_display_unknown_label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Guests");
+        SettingsRepo::set_raw(
+            &state.pool,
+            "presence.guest_display_mode",
+            serde_json::json!(mode),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "presence.spider_label",
+            serde_json::json!(spider_lbl),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "presence.unknown_label",
+            serde_json::json!(unknown_lbl),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "activity.track_guests",
+            serde_json::json!(form.activity_track_guests.is_some()),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "activity.show_registers",
+            serde_json::json!(form.activity_show_registers.is_some()),
             uid,
         )
         .await?;
@@ -2128,9 +2187,10 @@ pub async fn admin_maintenance_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
-    let (counts, recent_jobs) = tokio::try_join!(
+    let (counts, recent_jobs, sampler_health) = tokio::try_join!(
         JobsRepo::queue_counts(&state.pool),
         JobsRepo::list_recent(&state.pool, 25),
+        ActivityRepo::load_sampler_health(&state.pool),
     )?;
     let storage_backend = if state
         .config
@@ -2164,6 +2224,12 @@ pub async fn admin_maintenance_get(
             "plugin_count": state.plugins.plugins().len(),
             "storage_backend": storage_backend,
             "smtp_enabled": state.config.smtp.enabled,
+            "sampler_health": {
+                "last_sampled_label": sampler_health.last_sampled_at.map(|ts| fmt_time(ts).1),
+                "total_samples": sampler_health.total_samples,
+                "months_indexed": sampler_health.months_indexed,
+                "board_months_indexed": sampler_health.board_months_indexed,
+            },
             "notice": params.get("notice").cloned(),
         }),
     )?;
@@ -2205,7 +2271,28 @@ pub async fn admin_maintenance_run_post(
         }
         "activity_rollup" => {
             let rows = ActivityRepo::rollup_daily(&state.pool, 30).await?;
-            format!("Rolled up {rows} daily activity rows")
+            let cur = ActivityRepo::refresh_current_month(&state.pool).await?;
+            format!("Rolled up {rows} daily rows and refreshed {cur} current-month rows")
+        }
+        "activity_rebuild_history" => {
+            let s = ActivityRepo::rebuild_all_history(&state.pool).await?;
+            format!(
+                "Rebuilt all-time activity history (months={}, board_months={}, heatmap_cells={}, daily={})",
+                s.monthly_forum_rows, s.monthly_board_rows, s.heatmap_rows, s.daily_rows
+            )
+        }
+        "activity_sample_now" => {
+            let ctx = load_viewer_context(&state, &auth).await?;
+            let sample =
+                ActivityRepo::record_sample(&state.pool, ctx.settings.activity_track_guests)
+                    .await?;
+            format!(
+                "Recorded online sample (members={}, hidden={}, spiders={}, guests={})",
+                sample.members_online,
+                sample.hidden_online,
+                sample.spiders_online,
+                sample.guests_online
+            )
         }
         "rebuild_fts" => {
             let ctx = load_viewer_context(&state, &auth).await?;

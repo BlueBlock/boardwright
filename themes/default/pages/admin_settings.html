@@ -52,6 +52,25 @@
       <label><input type="checkbox" name="probation_block_links" value="1"{% if probation.links_only %} checked{% endif %}> Hold only posts containing external links during probation (uncheck to hold all posts)</label>
     </fieldset>
     <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">Online Presence, Guest Display &amp; Activity Stats</legend>
+      <input type="hidden" name="presence_settings_present" value="1">
+      <label>
+        Guest &amp; Spider Display Mode
+        <select name="guest_display_mode" style="padding: 6px;">
+          <option value="hide"{% if settings.guest_display_mode == 'hide' %} selected{% endif %}>Hide guests &amp; spiders (Members only — recommended for private forums)</option>
+          <option value="label"{% if settings.guest_display_mode == 'label' %} selected{% endif %}>Label honestly (Separate known Spiders vs. unidentified Guests)</option>
+        </select>
+      </label>
+      <label>Known Search-Engine Spider Label
+        <input type="text" name="guest_display_spider_label" value="{{ settings.guest_display_spider_label | default('Spiders', true) }}" style="width: 100%; padding: 6px;">
+      </label>
+      <label>Unidentified Guest Label
+        <input type="text" name="guest_display_unknown_label" value="{{ settings.guest_display_unknown_label | default('Guests', true) }}" style="width: 100%; padding: 6px;">
+      </label>
+      <label><input type="checkbox" name="activity_track_guests" value="1"{% if settings.activity_track_guests %} checked{% endif %}> Record guest &amp; spider counts in 5-minute activity samples</label>
+      <label><input type="checkbox" name="activity_show_registers" value="1"{% if settings.activity_show_registers %} checked{% endif %}> Display new-member registration counts in Activity Statistics &amp; CSV exports</label>
+    </fieldset>
+    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
       <legend style="font-weight: 600;">ActivityPub Federation Bridge (Opt-In)</legend>
       <input type="hidden" name="federation_settings_present" value="1">
       <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub federation for guest-readable public boards (automatically blocked in Private Forum Mode)</label>

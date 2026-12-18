@@ -27,6 +27,8 @@ pub enum LegacySmfTarget {
     UnreadReplies,
     Search { query: Option<String> },
     Pm,
+    Who,
+    Stats,
     Login,
     Register,
 }
@@ -78,6 +80,8 @@ pub fn parse_smf_legacy_query(raw_query: &str) -> Option<LegacySmfTarget> {
             "unreadreplies" => return Some(LegacySmfTarget::UnreadReplies),
             "search" | "search2" => return Some(LegacySmfTarget::Search { query: search_term }),
             "pm" => return Some(LegacySmfTarget::Pm),
+            "who" => return Some(LegacySmfTarget::Who),
+            "stats" => return Some(LegacySmfTarget::Stats),
             "login" => return Some(LegacySmfTarget::Login),
             "register" => return Some(LegacySmfTarget::Register),
             _ => {}
@@ -257,6 +261,8 @@ pub async fn legacy_smf_redirect_middleware(
             None => (StatusCode::FOUND, "/search".to_string()),
         },
         LegacySmfTarget::Pm => (StatusCode::FOUND, "/messages".to_string()),
+        LegacySmfTarget::Who => (StatusCode::FOUND, "/who".to_string()),
+        LegacySmfTarget::Stats => (StatusCode::FOUND, "/plugins/activity".to_string()),
         LegacySmfTarget::Login => (StatusCode::FOUND, "/login".to_string()),
         LegacySmfTarget::Register => (StatusCode::FOUND, "/register".to_string()),
     };

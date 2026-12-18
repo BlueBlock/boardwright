@@ -14,6 +14,7 @@ pub mod plugins;
 pub mod pm;
 pub mod polls;
 pub mod pool;
+pub mod presence;
 pub mod profile;
 pub mod rbac;
 pub mod read_state;

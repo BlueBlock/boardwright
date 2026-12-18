@@ -9,8 +9,9 @@ use axum::response::{IntoResponse, Redirect, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use bw_core::rbac::ViewerIdentity;
-use bw_core::types::{AccountStatus, UserId};
+use bw_core::types::{AccountStatus, BoardId, TopicId, UserId};
 use bw_db::auth::AuthRepo;
+use bw_db::presence::{PresenceRepo, detect_spider_name};
 use bw_db::rbac::RbacRepo;
 use bw_db::users::{UserRecord, UserRepo};
 use chrono::{Duration, Utc};
@@ -168,6 +169,15 @@ pub async fn session_and_guard_middleware(
     let raw_uri_path = req.uri().path().to_string();
     let rel_path = strip_base_path(&raw_uri_path, &state.urls.base_path);
     let dev_switch_allowed = state.dev_switcher_enabled && rel_path == "/__dev/switch-user";
+    let user_agent = req
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let is_trackable_nav = *req.method() == Method::GET
+        && !req.headers().contains_key("hx-request")
+        && is_presence_trackable_path(rel_path);
 
     // 1. Restricted 2FA-enrollment-only session gate
     if let Some(ref sess) = auth_session
@@ -185,6 +195,21 @@ pub async fn session_and_guard_middleware(
         && !dev_switch_allowed
         && !is_private_guest_allowlisted(rel_path)
     {
+        if is_trackable_nav {
+            let vkey = build_guest_visitor_key(&state.form_hmac_key, client_ip, &user_agent);
+            let spider = detect_spider_name(&user_agent);
+            if state.should_record_presence(&vkey, "login") {
+                let _ = PresenceRepo::record_guest_presence(
+                    &state.pool,
+                    &vkey,
+                    spider,
+                    "login",
+                    None,
+                    None,
+                )
+                .await;
+            }
+        }
         let login_url = state.urls.url_for("/login");
         let is_htmx = req.headers().contains_key("hx-request");
         let is_nav = matches!(*req.method(), Method::GET | Method::HEAD);
@@ -220,6 +245,50 @@ pub async fn session_and_guard_middleware(
             res.headers_mut().append(header::SET_COOKIE, hv);
         }
         return res;
+    }
+
+    // Record throttled live online presence for page views (never for static assets/APIs/health).
+    if is_trackable_nav {
+        let (action, board_id, topic_id) = classify_presence_route(rel_path);
+        if let Some(ref sess) = auth_session {
+            let vkey = format!("u:{}", sess.user.id);
+            let sig = format!(
+                "{action}:{}:{}:{}",
+                board_id.map_or(0, |b| b.0),
+                topic_id.map_or(0, |t| t.0),
+                sess.user.hide_online
+            );
+            if state.should_record_presence(&vkey, &sig) {
+                let _ = PresenceRepo::record_member_presence(
+                    &state.pool,
+                    sess.user.user_id(),
+                    sess.user.hide_online,
+                    action,
+                    board_id,
+                    topic_id,
+                )
+                .await;
+            }
+        } else {
+            let vkey = build_guest_visitor_key(&state.form_hmac_key, client_ip, &user_agent);
+            let spider = detect_spider_name(&user_agent);
+            let sig = format!(
+                "{action}:{}:{}",
+                board_id.map_or(0, |b| b.0),
+                topic_id.map_or(0, |t| t.0),
+            );
+            if state.should_record_presence(&vkey, &sig) {
+                let _ = PresenceRepo::record_guest_presence(
+                    &state.pool,
+                    &vkey,
+                    spider,
+                    action,
+                    board_id,
+                    topic_id,
+                )
+                .await;
+            }
+        }
     }
 
     let is_authenticated = auth_session.is_some();
@@ -386,4 +455,80 @@ fn pct_encode_query(raw: &str) -> String {
         }
     }
     out
+}
+
+fn is_presence_trackable_path(rel: &str) -> bool {
+    !(rel.starts_with("/assets/")
+        || rel.starts_with("/themes/")
+        || rel.starts_with("/attachments/")
+        || rel.starts_with("/avatars/")
+        || rel.starts_with("/smileys/")
+        || rel.starts_with("/events/")
+        || rel.starts_with("/api/")
+        || rel.starts_with("/.well-known/")
+        || rel.starts_with("/federation/")
+        || rel.ends_with(".csv")
+        || rel == "/healthz"
+        || rel == "/readyz"
+        || rel == "/metrics"
+        || rel == "/favicon.ico"
+        || rel == "/robots.txt"
+        || is_feed_path(rel))
+}
+
+fn build_guest_visitor_key(key: &[u8; 32], ip: std::net::IpAddr, user_agent: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(key);
+    hasher.update(b"|guest|");
+    hasher.update(ip.to_string().as_bytes());
+    hasher.update(b"|");
+    hasher.update(user_agent.as_bytes());
+    let digest = hasher.finalize();
+    format!("g:{}", URL_SAFE_NO_PAD.encode(&digest[..18]))
+}
+
+fn classify_presence_route(rel: &str) -> (&'static str, Option<BoardId>, Option<TopicId>) {
+    if rel == "/" || rel.is_empty() {
+        return ("index", None, None);
+    }
+    if rel == "/who" {
+        return ("who", None, None);
+    }
+    if rel.starts_with("/plugins/activity") {
+        return ("activity", None, None);
+    }
+    if rel == "/recent" {
+        return ("recent", None, None);
+    }
+    if rel.starts_with("/unread") {
+        return ("unread", None, None);
+    }
+    if rel.starts_with("/search") {
+        return ("search", None, None);
+    }
+    if rel == "/members" {
+        return ("members", None, None);
+    }
+    if rel.starts_with("/users/") {
+        return ("profile", None, None);
+    }
+    if rel.starts_with("/messages") {
+        return ("messages", None, None);
+    }
+    if rel == "/login" || rel == "/2fa" {
+        return ("login", None, None);
+    }
+    if let Some(rest) = rel.strip_prefix("/boards/")
+        && let Some(seg) = rest.split('/').next()
+        && let Some((id, _)) = crate::url::parse_id_and_slug(seg)
+    {
+        return ("board", Some(BoardId(id)), None);
+    }
+    if let Some(rest) = rel.strip_prefix("/topics/")
+        && let Some(seg) = rest.split('/').next()
+        && let Some((id, _)) = crate::url::parse_id_and_slug(seg)
+    {
+        return ("topic", None, Some(TopicId(id)));
+    }
+    ("forum", None, None)
 }

@@ -67,7 +67,10 @@ use crate::mod_handlers::{
     mod_report_detail_get, mod_report_status_post, mod_reports_get, mod_topic_action_post,
     mod_topic_reply_ban_post, mod_warnings_get, mod_warnings_post, post_report_post,
 };
-use crate::plugin_handlers::{activity_page_get, bookmarks_list_get, bookmarks_toggle_post};
+use crate::plugin_handlers::{
+    activity_board_detail_get, activity_export_csv_get, activity_page_get, bookmarks_list_get,
+    bookmarks_toggle_post, who_online_get,
+};
 use crate::pm_handlers::{
     message_add_participant_post, message_archive_post, message_labels_post, message_leave_post,
     message_reply_post, message_report_post, message_thread_get, messages_list_get,
@@ -366,7 +369,13 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/admin/maintenance", get(admin_maintenance_get))
         .route("/admin/maintenance/run", post(admin_maintenance_run_post))
+        .route("/who", get(who_online_get))
         .route("/plugins/activity", get(activity_page_get))
+        .route(
+            "/plugins/activity/boards/{board_id}",
+            get(activity_board_detail_get),
+        )
+        .route("/plugins/activity/export.csv", get(activity_export_csv_get))
         .route("/plugins/bookmarks", get(bookmarks_list_get))
         .route("/plugins/bookmarks/toggle", post(bookmarks_toggle_post))
         .route("/plugins/reactions/toggle", post(reaction_toggle_post))

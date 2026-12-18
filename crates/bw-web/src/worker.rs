@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bw_core::types::{PostId, UserId};
 use bw_db::jobs::{JobRecord, JobsRepo};
+use bw_db::settings::SettingsRepo;
 use bw_db::v14::AutoLockRepo;
 use bw_plugins::activity::ActivityRepo;
 
@@ -21,10 +22,16 @@ pub async fn run_job_worker_loop(state: AppState) {
     let mailer = SmtpMailer::new(state.config.smtp.clone());
     let mut tick_count: u64 = 0;
 
-    // Backfill recent 30 days of activity rollups immediately on startup so the
-    // Recent Community Activity panel never sits at 0 waiting for the hourly tick.
-    if let Err(err) = ActivityRepo::rollup_daily(&state.pool, 30).await {
-        tracing::warn!(error = %err, "initial activity rollup backfill failed");
+    // Backfill recent 30 days + all-time monthly/heatmap history on first run,
+    // and capture an initial online presence sample immediately on startup.
+    if let Err(err) = ActivityRepo::ensure_history_backfilled(&state.pool).await {
+        tracing::warn!(error = %err, "initial activity history backfill failed");
+    }
+    let init_track_guests = SettingsRepo::load_all(&state.pool)
+        .await
+        .is_ok_and(|s| s.activity_track_guests);
+    if let Err(err) = ActivityRepo::record_sample(&state.pool, init_track_guests).await {
+        tracing::warn!(error = %err, "initial online presence sample failed");
     }
 
     while !state.shutting_down.load(Ordering::Relaxed) {
@@ -40,13 +47,23 @@ pub async fn run_job_worker_loop(state: AppState) {
         }
 
         tick_count = tick_count.wrapping_add(1);
-        // Every ~60s reap stale locks & enforce scheduled topic auto-locks; every ~1h refresh rollups.
+        // Every ~60s reap stale locks & enforce scheduled topic auto-locks.
         if tick_count.is_multiple_of(30) {
             let _ = JobsRepo::reap_stale_locks(&state.pool, 300).await;
             let _ = AutoLockRepo::lock_due_topics(&state.pool).await;
         }
+        // Every ~5 minutes capture an online presence sample & prune stale presence rows.
+        if tick_count.is_multiple_of(150) {
+            let track_guests = SettingsRepo::load_all(&state.pool)
+                .await
+                .is_ok_and(|s| s.activity_track_guests);
+            let _ = ActivityRepo::record_sample(&state.pool, track_guests).await;
+        }
+        // Every ~1h refresh daily rollups, current month's live monthly row, heatmap, and prune expired auth.
         if tick_count.is_multiple_of(1800) {
             let _ = ActivityRepo::rollup_daily(&state.pool, 2).await;
+            let _ = ActivityRepo::refresh_current_month(&state.pool).await;
+            let _ = ActivityRepo::rebuild_heatmap(&state.pool).await;
             let _ = JobsRepo::prune_expired_auth_state(&state.pool).await;
             if let Ok(keys) = JobsRepo::prune_abandoned_attachments(&state.pool, 24).await {
                 for (sk, tk) in keys {
@@ -129,6 +146,19 @@ pub async fn execute_claimed_job(state: &AppState, mailer: &SmtpMailer, job: Job
                 .and_then(|d| i32::try_from(d).ok())
                 .unwrap_or(30);
             ActivityRepo::rollup_daily(&state.pool, days)
+                .await
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+        "activity.rebuild_history" => ActivityRepo::rebuild_all_history(&state.pool)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string()),
+        "activity.sample" => {
+            let track_guests = SettingsRepo::load_all(&state.pool)
+                .await
+                .is_ok_and(|s| s.activity_track_guests);
+            ActivityRepo::record_sample(&state.pool, track_guests)
                 .await
                 .map(|_| ())
                 .map_err(|e| e.to_string())
