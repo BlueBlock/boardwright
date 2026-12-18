@@ -860,6 +860,18 @@ Concrete edge cases identified via codebase audit that MUST be handled and regre
 - **Status:** `Moved to Plugin Backlog`
 - **Details:** RSS/Atom-to-Board feed importer and Bluesky/ATProto outbound cross-poster are tracked out-of-core in [PLUGIN_IDEAS.md](PLUGIN_IDEAS.md) as `PLG-001` and `PLG-002`.
 
+### `IDEA-040` — Privacy-First Post Share Icon, Popover & Mobile Web Share (`navigator.share`)
+- **Type:** UX / Polish (`P3`)
+- **Status:** `Under Review`
+- **Problem:** `themes/default/partials/post_card.html` currently renders a plain-text `Copy Link` button only on desktop and exposes no share/copy control in `.bw-post-mobile-bar` on mobile devices.
+- **Proposed Scope:**
+  - Replace/upgrade the desktop text `Copy Link` button into a clean **Share icon** (`icons.icon("share")` SVG in `default`, `[Share]` in `retro-bbs`) rendered on **both desktop and mobile** post headers.
+  - Provide a compact zero-CDN, no-JS-safe `<details>` Share popover containing:
+    - Selectable full canonical post permalink (`https://.../posts/{id}`) + 1-click **Copy URL** with `"Copied!"` feedback.
+    - 1-click **Copy Forum Reference** (`[Topic Title (#ordinal)](url)` in Markdown or `[url=...]...[/url]` in BBCode) to speed up internal cross-linking (automatically feeding `topic_backlinks`).
+    - Progressive-enhancement **Share via Device…** button (`navigator.share`) shown only when the browser supports the native OS Web Share API (iOS/Android/desktop share sheet, strictly zero third-party social share SDKs or trackers).
+    - Subtle *"Members-only link — sign-in required to view"* indicator inside the popover when viewing a Private Forum Mode instance or restricted board.
+
 ---
 
 ## Deferred (Post-Beta)
