@@ -2,13 +2,15 @@
 //! email/webhook execution, and scheduled maintenance rollups.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bw_core::types::{PostId, UserId};
 use bw_db::jobs::{JobRecord, JobsRepo};
 use bw_db::settings::SettingsRepo;
 use bw_db::v14::AutoLockRepo;
+use bw_db::v159_admin::AdminControlRepo;
 use bw_plugins::activity::ActivityRepo;
+use sqlx::PgPool;
 
 use crate::ecosystem_handlers::deliver_ap_activity;
 use crate::mailer::SmtpMailer;
@@ -20,7 +22,6 @@ use crate::webhooks::{WEBHOOK_RETRY_DELAYS_SECS, dispatch_webhook_delivery};
 pub async fn run_job_worker_loop(state: AppState) {
     let worker_id = format!("bw-worker-{}", std::process::id());
     let mailer = SmtpMailer::new(state.config.smtp.clone());
-    let mut tick_count: u64 = 0;
 
     // Backfill recent 30 days + all-time monthly/heatmap history on first run,
     // and capture an initial online presence sample immediately on startup.
@@ -46,26 +47,84 @@ pub async fn run_job_worker_loop(state: AppState) {
             }
         }
 
-        tick_count = tick_count.wrapping_add(1);
-        // Every ~60s reap stale locks & enforce scheduled topic auto-locks.
-        if tick_count.is_multiple_of(30) {
-            let _ = JobsRepo::reap_stale_locks(&state.pool, 300).await;
-            let _ = AutoLockRepo::lock_due_topics(&state.pool).await;
-        }
-        // Every ~5 minutes capture an online presence sample & prune stale presence rows.
-        if tick_count.is_multiple_of(150) {
-            let track_guests = SettingsRepo::load_all(&state.pool)
+        // Claim and execute due PostgreSQL-coordinated scheduled maintenance tasks (`FOR UPDATE SKIP LOCKED`).
+        match AdminControlRepo::claim_due_scheduled_task(&state.pool, &worker_id).await {
+            Ok(Some(task)) => {
+                let started = Instant::now();
+                let outcome = execute_scheduled_task_key(&state, &task.task_key).await;
+                let elapsed_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+                let res_ref = match &outcome {
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(e.as_str()),
+                };
+                if let Err(err) = AdminControlRepo::complete_scheduled_task(
+                    &state.pool,
+                    &task.task_key,
+                    elapsed_ms,
+                    res_ref,
+                )
                 .await
-                .is_ok_and(|s| s.activity_track_guests);
-            let _ = ActivityRepo::record_sample(&state.pool, track_guests).await;
+                {
+                    tracing::warn!(task_key = %task.task_key, error = %err, "failed to finalize scheduled task");
+                }
+                continue;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to poll scheduled_tasks registry");
+            }
         }
-        // Every ~1h refresh daily rollups, current month's live monthly row, heatmap, and prune expired auth.
-        if tick_count.is_multiple_of(1800) {
-            let _ = ActivityRepo::rollup_daily(&state.pool, 2).await;
-            let _ = ActivityRepo::refresh_current_month(&state.pool).await;
-            let _ = ActivityRepo::rebuild_heatmap(&state.pool).await;
-            let _ = JobsRepo::prune_expired_auth_state(&state.pool).await;
+
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+}
+
+/// Executes a named built-in recurring maintenance task (used by both the worker loop and Admin Run Now).
+pub async fn execute_scheduled_task_key(
+    state: &AppState,
+    task_key: &str,
+) -> Result<String, String> {
+    let settings = SettingsRepo::load_all(&state.pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    match task_key {
+        "reap_stale_locks_and_autolock" => {
+            let reaped = JobsRepo::reap_stale_locks(&state.pool, 300)
+                .await
+                .map_err(|e| e.to_string())?;
+            let locked = AutoLockRepo::lock_due_topics(&state.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(format!(
+                "Reaped {reaped} stale locks; auto-locked {locked} due topic(s)."
+            ))
+        }
+        "presence_sample" => {
+            let sample = ActivityRepo::record_sample(&state.pool, settings.activity_track_guests)
+                .await
+                .map_err(|e| e.to_string())?;
+            let total = sample.members_online + sample.guests_online + sample.spiders_online;
+            Ok(format!("Recorded online presence sample (total={total})."))
+        }
+        "activity_rollups" => {
+            ActivityRepo::rollup_daily(&state.pool, 2)
+                .await
+                .map_err(|e| e.to_string())?;
+            ActivityRepo::refresh_current_month(&state.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            ActivityRepo::rebuild_heatmap(&state.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok("Refreshed daily activity rollups, current month, and 7x24 heatmap.".to_string())
+        }
+        "prune_auth_and_drafts" => {
+            let pruned = JobsRepo::prune_expired_auth_state(&state.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let mut orphan_count = 0usize;
             if let Ok(keys) = JobsRepo::prune_abandoned_attachments(&state.pool, 24).await {
+                orphan_count = keys.len();
                 for (sk, tk) in keys {
                     let _ = state.blob_store.delete(&sk).await;
                     if let Some(thumb) = tk {
@@ -73,10 +132,194 @@ pub async fn run_job_worker_loop(state: AppState) {
                     }
                 }
             }
+            Ok(format!(
+                "Pruned expired auth/draft rows ({pruned:?}) and {orphan_count} orphan draft attachment(s)."
+            ))
         }
-
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        "prune_jobs_history" => {
+            let (c, d) = AdminControlRepo::prune_jobs_history(
+                &state.pool,
+                settings.jobs_completed_retention_days,
+                settings.jobs_dead_retention_days,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(format!("Pruned {c} completed and {d} dead job(s)."))
+        }
+        "prune_expired_exports" => {
+            let keys = AdminControlRepo::prune_expired_exports(&state.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            let count = keys.len();
+            for k in keys {
+                let _ = state.blob_store.delete(&k).await;
+            }
+            Ok(format!("Pruned {count} expired user data export ZIP(s)."))
+        }
+        "enforce_cache_budgets" => {
+            // LRU eviction for external image mirror cache & embed thumbnail cache
+            let mirror_evicted = evict_external_image_cache_over_budget(
+                state,
+                settings.mirror_storage_budget_mb * 1024 * 1024,
+            )
+            .await;
+            let embed_evicted = evict_embed_thumbnails_over_budget(
+                state,
+                settings.embeds_thumbnail_budget_mb * 1024 * 1024,
+            )
+            .await;
+            Ok(format!(
+                "LRU cache enforcement complete (mirror_evicted={mirror_evicted}, embed_thumb_evicted={embed_evicted})."
+            ))
+        }
+        "prune_subscribed_federated" => {
+            // Enforces per-board retention caps for subscribed federated boards (BP-061).
+            let pruned = prune_subscribed_board_retention(&state.pool).await;
+            Ok(format!("Pruned {pruned} aged remote federated topic(s)."))
+        }
+        "db_analyze_tables" => {
+            let n = AdminControlRepo::run_safe_analyze(&state.pool)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok(format!(
+                "Ran non-blocking ANALYZE on {n} high-churn PostgreSQL tables."
+            ))
+        }
+        "prune_old_read_notifications" => {
+            let n = AdminControlRepo::prune_old_read_notifications(
+                &state.pool,
+                settings.notifications_read_retention_days,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(format!("Pruned {n} read notification(s)."))
+        }
+        "purge_old_recycle_bin" => {
+            let n = AdminControlRepo::purge_old_recycle_bin_topics(
+                &state.pool,
+                settings.recycle_bin_retention_days,
+            )
+            .await
+            .map_err(|e| e.to_string())?;
+            Ok(format!("Hard-purged {n} aged Recycle Bin topic(s)."))
+        }
+        other => Err(format!("Unknown scheduled task key '{other}'")),
     }
+}
+
+async fn evict_external_image_cache_over_budget(state: &AppState, budget_bytes: i64) -> usize {
+    let total: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(byte_size), 0)::bigint FROM external_image_cache WHERE status = 'ok'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0);
+    if total <= budget_bytes {
+        return 0;
+    }
+    let mut excess = total - budget_bytes;
+    let rows: Vec<(Vec<u8>, Option<String>, i64)> = sqlx::query_as(
+        "SELECT url_hash, blob_key, byte_size
+         FROM external_image_cache
+         WHERE status = 'ok'
+         ORDER BY last_accessed_at ASC
+         LIMIT 200",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    let mut evicted = 0usize;
+    for (hash, blob_key, sz) in rows {
+        if excess <= 0 {
+            break;
+        }
+        let _ = sqlx::query("DELETE FROM external_image_cache WHERE url_hash = $1")
+            .bind(&hash)
+            .execute(&state.pool)
+            .await;
+        if let Some(k) = blob_key {
+            let _ = state.blob_store.delete(&k).await;
+        }
+        excess -= sz.max(1);
+        evicted += 1;
+    }
+    evicted
+}
+
+async fn evict_embed_thumbnails_over_budget(state: &AppState, budget_bytes: i64) -> usize {
+    let Ok(total) = sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(SUM(thumbnail_byte_size), 0)::bigint
+         FROM plg_embeds_cache
+         WHERE thumbnail_key IS NOT NULL AND thumbnail_key <> ''",
+    )
+    .fetch_one(&state.pool)
+    .await
+    else {
+        return 0;
+    };
+    if total <= budget_bytes {
+        return 0;
+    }
+    let mut excess = total - budget_bytes;
+    let Ok(rows) = sqlx::query_as::<_, (Vec<u8>, String, i64)>(
+        "SELECT url_hash, thumbnail_key, thumbnail_byte_size
+         FROM plg_embeds_cache
+         WHERE thumbnail_key IS NOT NULL AND thumbnail_key <> ''
+         ORDER BY last_accessed_at ASC
+         LIMIT 200",
+    )
+    .fetch_all(&state.pool)
+    .await
+    else {
+        return 0;
+    };
+    let mut evicted = 0usize;
+    for (hash, key, sz) in rows {
+        if excess <= 0 {
+            break;
+        }
+        let _ = sqlx::query(
+            "UPDATE plg_embeds_cache SET thumbnail_key = NULL, thumbnail_byte_size = 0 WHERE url_hash = $1",
+        )
+        .bind(&hash)
+        .execute(&state.pool)
+        .await;
+        let _ = state.blob_store.delete(&key).await;
+        excess -= sz.max(1);
+        evicted += 1;
+    }
+    evicted
+}
+
+async fn prune_subscribed_board_retention(pool: &PgPool) -> u64 {
+    let Ok(subs) = sqlx::query_as::<_, (i64, i32)>(
+        "SELECT board_id, max_retained_topics FROM ap_board_subscriptions WHERE max_retained_topics > 0",
+    )
+    .fetch_all(pool)
+    .await
+    else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for (board_id, cap) in subs {
+        if let Ok(r) = sqlx::query(
+            "DELETE FROM topics
+             WHERE id IN (
+                SELECT id FROM topics
+                WHERE board_id = $1 AND is_federated = TRUE
+                ORDER BY last_post_at DESC, id DESC
+                OFFSET $2
+             )",
+        )
+        .bind(board_id)
+        .bind(i64::from(cap))
+        .execute(pool)
+        .await
+        {
+            total += r.rows_affected();
+        }
+    }
+    total
 }
 
 pub async fn execute_claimed_job(state: &AppState, mailer: &SmtpMailer, job: JobRecord) {

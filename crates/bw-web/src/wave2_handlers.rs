@@ -152,8 +152,21 @@ pub async fn sse_events_get(
 
     let rx = state.live_tx.subscribe();
 
-    let event_stream = stream::unfold(rx, move |mut rx| {
+    struct SseSubscriberGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for SseSubscriberGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    state
+        .sse_active_subscribers
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let sub_guard = SseSubscriberGuard(std::sync::Arc::clone(&state.sse_active_subscribers));
+    let lag_counter = std::sync::Arc::clone(&state.sse_lagged_events);
+
+    let event_stream = stream::unfold((rx, sub_guard), move |(mut rx, sub_guard)| {
         let allowed_boards = allowed_board_ids.clone();
+        let lag_counter = std::sync::Arc::clone(&lag_counter);
         async move {
             loop {
                 match rx.recv().await {
@@ -175,7 +188,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("topic_reply").data(payload);
-                            return Some((Ok::<Event, Infallible>(ev), rx));
+                            return Some((Ok::<Event, Infallible>(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::UserAlert {
@@ -192,7 +205,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("user_alert").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::BoardActivity {
@@ -216,7 +229,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("board_activity").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         } else if viewer_user_id.is_some() {
                             let payload = serde_json::json!({
                                 "board_id": board_id,
@@ -224,7 +237,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("unread_bump").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::TopicLockChanged {
@@ -243,7 +256,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("topic_lock").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::PostEdited {
@@ -264,7 +277,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("post_edited").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::PostDeleted {
@@ -285,7 +298,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("post_deleted").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::PmMessage {
@@ -308,7 +321,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("pm_message").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::ReactionUpdate {
@@ -330,7 +343,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("reaction_update").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::PollUpdate {
@@ -363,7 +376,7 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("poll_update").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
                     Ok(LiveEvent::ModQueueUpdate { delta, kind }) => {
@@ -374,10 +387,13 @@ pub async fn sse_events_get(
                             })
                             .to_string();
                             let ev = Event::default().event("mod_queue").data(payload);
-                            return Some((Ok(ev), rx));
+                            return Some((Ok(ev), (rx, sub_guard)));
                         }
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                        lag_counter.fetch_add(n, std::sync::atomic::Ordering::Relaxed);
+                        continue;
+                    }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
                 }
             }

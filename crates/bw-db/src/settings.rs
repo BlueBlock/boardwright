@@ -104,6 +104,30 @@ pub struct SiteSettings {
     pub feature_mentions: bool,
     pub feature_webhooks: bool,
     pub feature_wasm_plugins: bool,
+    // v1.5.9 settings (BP-047..BP-061)
+    pub maintenance_mode: bool,
+    pub maintenance_message: String,
+    pub upload_max_mb: i32,
+    pub upload_max_per_post: i32,
+    pub upload_allowed_extensions: String,
+    pub upload_avatar_max_kb: i32,
+    pub upload_video_enabled: bool,
+    pub upload_audio_enabled: bool,
+    pub upload_video_max_mb: i32,
+    pub upload_audio_max_mb: i32,
+    pub blocked_email_domains: String,
+    pub embeds_mode: String,
+    pub embeds_thumbnail_budget_mb: i64,
+    pub embeds_allowed_providers: String,
+    pub embeds_allow_social_iframes: bool,
+    pub seo_robots_txt: String,
+    pub feature_custom_pages: bool,
+    pub feature_oidc_login: bool,
+    pub feature_subscribed_boards: bool,
+    pub jobs_completed_retention_days: i32,
+    pub jobs_dead_retention_days: i32,
+    pub notifications_read_retention_days: i32,
+    pub recycle_bin_retention_days: i32,
 }
 
 impl Default for SiteSettings {
@@ -151,6 +175,33 @@ impl Default for SiteSettings {
             feature_mentions: true,
             feature_webhooks: true,
             feature_wasm_plugins: true,
+            maintenance_mode: false,
+            maintenance_message: "We are performing scheduled maintenance. Please check back shortly."
+                .to_string(),
+            upload_max_mb: 10,
+            upload_max_per_post: 10,
+            upload_allowed_extensions:
+                "jpg,jpeg,png,webp,gif,pdf,txt,zip,mp4,webm,mp3,ogg,wav,m4a,flac,aac".to_string(),
+            upload_avatar_max_kb: 2048,
+            upload_video_enabled: true,
+            upload_audio_enabled: true,
+            upload_video_max_mb: 25,
+            upload_audio_max_mb: 15,
+            blocked_email_domains: String::new(),
+            embeds_mode: "cached_thumbnails".to_string(),
+            embeds_thumbnail_budget_mb: 256,
+            embeds_allowed_providers:
+                "youtube,vimeo,twitch,streamable,peertube,odysee,rumble,dailymotion,soundcloud,spotify,bandcamp,bluesky,reddit,mastodon,x,opengraph"
+                    .to_string(),
+            embeds_allow_social_iframes: false,
+            seo_robots_txt: String::new(),
+            feature_custom_pages: true,
+            feature_oidc_login: false,
+            feature_subscribed_boards: false,
+            jobs_completed_retention_days: 14,
+            jobs_dead_retention_days: 30,
+            notifications_read_retention_days: 90,
+            recycle_bin_retention_days: 90,
         }
     }
 }
@@ -307,6 +358,80 @@ impl SettingsRepo {
         }
         if let Some(v) = get_bool(&map, "feature.wasm_plugins") {
             s.feature_wasm_plugins = v;
+        }
+        if let Some(v) = get_bool(&map, "site.maintenance_mode") {
+            s.maintenance_mode = v;
+        }
+        if let Some(v) = get_string(&map, "site.maintenance_message")
+            && !v.trim().is_empty()
+        {
+            s.maintenance_message = v;
+        }
+        if let Some(v) = get_i64(&map, "uploads.max_mb") {
+            s.upload_max_mb = i32::try_from(v).unwrap_or(10).clamp(1, 250);
+        }
+        if let Some(v) = get_i64(&map, "uploads.max_per_post") {
+            s.upload_max_per_post = i32::try_from(v).unwrap_or(10).clamp(1, 50);
+        }
+        if let Some(v) = get_string(&map, "uploads.allowed_extensions") {
+            s.upload_allowed_extensions = v;
+        }
+        if let Some(v) = get_i64(&map, "uploads.avatar_max_kb") {
+            s.upload_avatar_max_kb = i32::try_from(v).unwrap_or(2048).clamp(64, 16_384);
+        }
+        if let Some(v) = get_bool(&map, "uploads.video_enabled") {
+            s.upload_video_enabled = v;
+        }
+        if let Some(v) = get_bool(&map, "uploads.audio_enabled") {
+            s.upload_audio_enabled = v;
+        }
+        if let Some(v) = get_i64(&map, "uploads.video_max_mb") {
+            s.upload_video_max_mb = i32::try_from(v).unwrap_or(25).clamp(1, 500);
+        }
+        if let Some(v) = get_i64(&map, "uploads.audio_max_mb") {
+            s.upload_audio_max_mb = i32::try_from(v).unwrap_or(15).clamp(1, 200);
+        }
+        if let Some(v) = get_string(&map, "registration.blocked_email_domains") {
+            s.blocked_email_domains = v;
+        }
+        if let Some(v) = get_string(&map, "plugin.embeds.mode") {
+            let norm = v.trim().to_ascii_lowercase();
+            if matches!(norm.as_str(), "cached_thumbnails" | "text_only" | "offline") {
+                s.embeds_mode = norm;
+            }
+        }
+        if let Some(v) = get_i64(&map, "plugin.embeds.thumbnail_budget_mb") {
+            s.embeds_thumbnail_budget_mb = v.clamp(16, 10_240);
+        }
+        if let Some(v) = get_string(&map, "plugin.embeds.allowed_providers") {
+            s.embeds_allowed_providers = v;
+        }
+        if let Some(v) = get_bool(&map, "plugin.embeds.allow_social_iframes") {
+            s.embeds_allow_social_iframes = v;
+        }
+        if let Some(v) = get_string(&map, "seo.robots_txt") {
+            s.seo_robots_txt = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.custom_pages") {
+            s.feature_custom_pages = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.oidc_login") {
+            s.feature_oidc_login = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.subscribed_boards") {
+            s.feature_subscribed_boards = v;
+        }
+        if let Some(v) = get_i64(&map, "maintenance.jobs_completed_retention_days") {
+            s.jobs_completed_retention_days = i32::try_from(v).unwrap_or(14).clamp(1, 365);
+        }
+        if let Some(v) = get_i64(&map, "maintenance.jobs_dead_retention_days") {
+            s.jobs_dead_retention_days = i32::try_from(v).unwrap_or(30).clamp(1, 365);
+        }
+        if let Some(v) = get_i64(&map, "maintenance.notifications_read_retention_days") {
+            s.notifications_read_retention_days = i32::try_from(v).unwrap_or(90).clamp(7, 3650);
+        }
+        if let Some(v) = get_i64(&map, "maintenance.recycle_bin_retention_days") {
+            s.recycle_bin_retention_days = i32::try_from(v).unwrap_or(90).clamp(7, 3650);
         }
 
         Ok(s)

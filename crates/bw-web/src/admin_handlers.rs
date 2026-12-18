@@ -122,6 +122,43 @@ pub struct AdminSettingsForm {
     #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub mirror_storage_budget_mb: Option<i64>,
     pub mirror_blocked_domains: Option<String>,
+    // v1.5.9 settings sections (BP-047 / BP-050 / BP-052 / BP-053 / BP-055)
+    pub maintenance_settings_present: Option<String>,
+    pub maintenance_mode: Option<String>,
+    pub maintenance_message: Option<String>,
+    pub upload_settings_present: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub upload_max_mb: Option<i32>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub upload_max_per_post: Option<i32>,
+    pub upload_allowed_extensions: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub upload_avatar_max_kb: Option<i32>,
+    pub upload_video_enabled: Option<String>,
+    pub upload_audio_enabled: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub upload_video_max_mb: Option<i32>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub upload_audio_max_mb: Option<i32>,
+    pub antispam_settings_present: Option<String>,
+    pub blocked_email_domains: Option<String>,
+    pub embeds_settings_present: Option<String>,
+    pub embeds_mode: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub embeds_thumbnail_budget_mb: Option<i64>,
+    pub embeds_allowed_providers: Option<String>,
+    pub embeds_allow_social_iframes: Option<String>,
+    pub seo_settings_present: Option<String>,
+    pub seo_robots_txt: Option<String>,
+    pub retention_settings_present: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub jobs_completed_retention_days: Option<i32>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub jobs_dead_retention_days: Option<i32>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub notifications_read_retention_days: Option<i32>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub recycle_bin_retention_days: Option<i32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,11 +180,15 @@ pub struct CreateBoardForm {
     #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub sort_order: Option<i32>,
     pub count_posts: Option<String>,
+    pub redirect_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct UpdateBoardForm {
     pub _csrf: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub category_id: Option<i64>,
+    pub parent_board_id: Option<String>,
     pub name: String,
     pub description: Option<String>,
     pub permission_profile_id: i64,
@@ -204,6 +245,10 @@ pub struct BoardPermForm {
 #[derive(Debug, Deserialize)]
 pub struct AdminUserQuery {
     pub q: Option<String>,
+    pub filter: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub page: Option<i64>,
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -364,10 +409,37 @@ pub async fn admin_dashboard_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
-    let (counts, themes_count) = (
-        AdminRepo::dashboard_counts(&state.pool).await?,
-        state.themes.load().list_themes().len(),
-    );
+    let (counts, action_needed, db_health, recent_audit) = tokio::try_join!(
+        AdminRepo::dashboard_counts(&state.pool),
+        bw_db::v159_admin::AdminControlRepo::load_action_needed(&state.pool),
+        bw_db::v159_admin::AdminControlRepo::load_db_health(&state.pool),
+        bw_db::v159_admin::AdminControlRepo::list_recent_audit_entries(&state.pool, 10),
+    )?;
+    let themes_count = state.themes.load().list_themes().len();
+    let storage_backend = if state
+        .config
+        .storage
+        .s3
+        .as_ref()
+        .is_some_and(|s| !s.bucket.trim().is_empty())
+    {
+        "S3 / R2"
+    } else {
+        "Local Disk"
+    };
+    let audit_vm: Vec<serde_json::Value> = recent_audit
+        .into_iter()
+        .map(|a| {
+            serde_json::json!({
+                "id": a.id,
+                "actor": a.actor_name_snapshot,
+                "action": a.action,
+                "target_type": a.target_type,
+                "target_id": a.target_id,
+                "created_label": fmt_time(a.created_at).1,
+            })
+        })
+        .collect();
     let tid = theme.id.clone();
     let html = state.themes.load().render(
         &tid,
@@ -392,6 +464,23 @@ pub async fn admin_dashboard_get(
                 "themes": themes_count,
                 "plugins": state.plugins.plugins().len(),
             },
+            "action_needed": {
+                "pending_users": action_needed.pending_users,
+                "open_reports": action_needed.open_reports,
+                "unapproved_items": action_needed.unapproved_items,
+                "dead_jobs": action_needed.dead_jobs,
+                "quarantined_plugins": action_needed.quarantined_plugins,
+            },
+            "system_health": {
+                "version": env!("CARGO_PKG_VERSION"),
+                "pg_version": db_health.pg_version,
+                "db_size_label": crate::forum_handlers::human_size(db_health.total_bytes),
+                "storage_backend": storage_backend,
+                "smtp_enabled": state.config.smtp.enabled,
+                "sse_active": state.sse_active_subscribers.load(Ordering::Relaxed),
+                "maintenance_mode": ctx.settings.maintenance_mode,
+            },
+            "recent_audit": audit_vm,
         }),
     )?;
     Ok(Html(html).into_response())
@@ -420,6 +509,20 @@ pub async fn admin_settings_get(
     let federation_moderate_remote = FederationRepo::moderate_remote_replies(&state.pool).await?;
     let federation_followers = FederationRepo::count_followers(&state.pool, None).await?;
     let federation_blocks = FederationRepo::list_domain_blocks(&state.pool).await?;
+    let qa_challenges = bw_db::v159_admin::AdminControlRepo::list_qa_challenges(&state.pool)
+        .await
+        .unwrap_or_default();
+    let qa_vm: Vec<serde_json::Value> = qa_challenges
+        .into_iter()
+        .map(|q| {
+            serde_json::json!({
+                "id": q.id,
+                "question": q.question,
+                "accepted_answers": q.accepted_answers,
+                "is_active": q.is_active,
+            })
+        })
+        .collect();
     let (gif_provider, gif_api_key) = crate::v15_handlers::load_external_gif_config(&state).await;
     let tid = theme.id.clone();
     let html = state.themes.load().render(
@@ -436,6 +539,7 @@ pub async fn admin_settings_get(
             "viewer_is_staff": true,
             "unread_badge": ctx.unread_badge,
             "settings": ctx.settings,
+            "qa_challenges": qa_vm,
             "gif_picker": {
                 "provider": gif_provider,
                 "has_api_key": !gif_api_key.is_empty(),
@@ -717,6 +821,200 @@ pub async fn admin_settings_post(
             .await?;
         }
     }
+    if form.maintenance_settings_present.is_some() {
+        SettingsRepo::set_raw(
+            &state.pool,
+            "site.maintenance_mode",
+            serde_json::json!(form.maintenance_mode.is_some()),
+            uid,
+        )
+        .await?;
+        if let Some(ref msg) = form.maintenance_message {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "site.maintenance_message",
+                serde_json::json!(msg.trim()),
+                uid,
+            )
+            .await?;
+        }
+    }
+    if form.upload_settings_present.is_some() {
+        if let Some(v) = form.upload_max_mb {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "uploads.max_mb",
+                serde_json::json!(v.clamp(1, 250)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(v) = form.upload_max_per_post {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "uploads.max_per_post",
+                serde_json::json!(v.clamp(1, 50)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(ref exts) = form.upload_allowed_extensions {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "uploads.allowed_extensions",
+                serde_json::json!(exts.trim().to_ascii_lowercase()),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(v) = form.upload_avatar_max_kb {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "uploads.avatar_max_kb",
+                serde_json::json!(v.clamp(64, 16_384)),
+                uid,
+            )
+            .await?;
+        }
+        SettingsRepo::set_raw(
+            &state.pool,
+            "uploads.video_enabled",
+            serde_json::json!(form.upload_video_enabled.is_some()),
+            uid,
+        )
+        .await?;
+        SettingsRepo::set_raw(
+            &state.pool,
+            "uploads.audio_enabled",
+            serde_json::json!(form.upload_audio_enabled.is_some()),
+            uid,
+        )
+        .await?;
+        if let Some(v) = form.upload_video_max_mb {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "uploads.video_max_mb",
+                serde_json::json!(v.clamp(1, 500)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(v) = form.upload_audio_max_mb {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "uploads.audio_max_mb",
+                serde_json::json!(v.clamp(1, 200)),
+                uid,
+            )
+            .await?;
+        }
+    }
+    if form.antispam_settings_present.is_some()
+        && let Some(ref domains) = form.blocked_email_domains
+    {
+        SettingsRepo::set_raw(
+            &state.pool,
+            "registration.blocked_email_domains",
+            serde_json::json!(domains.trim()),
+            uid,
+        )
+        .await?;
+    }
+    if form.embeds_settings_present.is_some() {
+        let mode = match form
+            .embeds_mode
+            .as_deref()
+            .unwrap_or("cached_thumbnails")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "text_only" => "text_only",
+            "offline" => "offline",
+            _ => "cached_thumbnails",
+        };
+        SettingsRepo::set_raw(
+            &state.pool,
+            "plugin.embeds.mode",
+            serde_json::json!(mode),
+            uid,
+        )
+        .await?;
+        if let Some(v) = form.embeds_thumbnail_budget_mb {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "plugin.embeds.thumbnail_budget_mb",
+                serde_json::json!(v.clamp(16, 10_240)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(ref provs) = form.embeds_allowed_providers {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "plugin.embeds.allowed_providers",
+                serde_json::json!(provs.trim().to_ascii_lowercase()),
+                uid,
+            )
+            .await?;
+        }
+        SettingsRepo::set_raw(
+            &state.pool,
+            "plugin.embeds.allow_social_iframes",
+            serde_json::json!(form.embeds_allow_social_iframes.is_some()),
+            uid,
+        )
+        .await?;
+    }
+    if form.seo_settings_present.is_some()
+        && let Some(ref robots) = form.seo_robots_txt
+    {
+        SettingsRepo::set_raw(
+            &state.pool,
+            "seo.robots_txt",
+            serde_json::json!(robots.trim()),
+            uid,
+        )
+        .await?;
+    }
+    if form.retention_settings_present.is_some() {
+        if let Some(v) = form.jobs_completed_retention_days {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "maintenance.jobs_completed_retention_days",
+                serde_json::json!(v.clamp(1, 365)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(v) = form.jobs_dead_retention_days {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "maintenance.jobs_dead_retention_days",
+                serde_json::json!(v.clamp(1, 365)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(v) = form.notifications_read_retention_days {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "maintenance.notifications_read_retention_days",
+                serde_json::json!(v.clamp(7, 3650)),
+                uid,
+            )
+            .await?;
+        }
+        if let Some(v) = form.recycle_bin_retention_days {
+            SettingsRepo::set_raw(
+                &state.pool,
+                "maintenance.recycle_bin_retention_days",
+                serde_json::json!(v.clamp(7, 3650)),
+                uid,
+            )
+            .await?;
+        }
+    }
 
     state
         .allow_guest_access
@@ -755,11 +1053,12 @@ pub async fn admin_boards_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
-    let ((cats, boards), profiles, board_mods, all_prefixes) = tokio::try_join!(
+    let ((cats, boards), profiles, board_mods, all_prefixes, board_prefix_map) = tokio::try_join!(
         ForumRepo::list_categories_and_boards(&state.pool),
         AdminRepo::list_permission_profiles(&state.pool),
         AdminRepo::list_board_moderators(&state.pool),
         PrefixRepo::list_all_prefixes(&state.pool),
+        bw_db::v159_admin::AdminControlRepo::list_board_prefix_map(&state.pool),
     )?;
 
     let cats_vm: Vec<serde_json::Value> = cats
@@ -778,10 +1077,23 @@ pub async fn admin_boards_get(
         .into_iter()
         .map(|(id, _, _, t)| (id, t))
         .collect();
+    let mut mods_by_board: HashMap<i64, Vec<serde_json::Value>> = HashMap::new();
+    for m in &board_mods {
+        mods_by_board
+            .entry(m.board_id)
+            .or_default()
+            .push(serde_json::json!({
+                "user_id": m.user_id,
+                "username": m.username,
+                "display_name": m.display_name,
+            }));
+    }
 
     let boards_vm: Vec<serde_json::Value> = boards
         .into_iter()
         .map(|b| {
+            let assigned_prefixes = board_prefix_map.get(&b.id).cloned().unwrap_or_default();
+            let b_mods = mods_by_board.remove(&b.id).unwrap_or_default();
             serde_json::json!({
                 "id": b.id,
                 "category_id": b.category_id,
@@ -793,10 +1105,12 @@ pub async fn admin_boards_get(
                 "count_posts": b.count_posts,
                 "require_prefix": b.require_prefix,
                 "is_recycle_bin": b.is_recycle_bin,
-                "redirect_url": b.redirect_url,
+                "redirect_url": b.redirect_url.unwrap_or_default(),
                 "enable_solutions": sol_map.get(&b.id).copied().unwrap_or(false),
                 "enable_topic_ratings": rate_map.get(&b.id).copied().unwrap_or(false),
                 "topic_template": tpl_map.get(&b.id).cloned().unwrap_or_default(),
+                "assigned_prefix_ids": assigned_prefixes,
+                "moderators": b_mods,
             })
         })
         .collect();
@@ -896,8 +1210,9 @@ pub async fn admin_create_board_post(
         .parent_board_id
         .as_deref()
         .and_then(|s| s.trim().parse::<i64>().ok())
+        .filter(|&v| v > 0)
         .map(BoardId);
-    let board = ForumRepo::create_board(
+    let board_id = bw_db::v159_admin::AdminControlRepo::create_board_full(
         &state.pool,
         CategoryId(form.category_id),
         parent_bid,
@@ -907,6 +1222,7 @@ pub async fn admin_create_board_post(
         form.description.as_deref().unwrap_or(""),
         form.sort_order.unwrap_or(0),
         form.count_posts.is_some(),
+        form.redirect_url.as_deref(),
     )
     .await?;
     state.invalidate_metadata_cache();
@@ -916,9 +1232,9 @@ pub async fn admin_create_board_post(
         &sess.user.display_name,
         "admin.board.create",
         "board",
-        Some(board.id),
+        Some(board_id),
         Some(IpNetwork::from(client_ip)),
-        serde_json::json!({ "name": board.name }),
+        serde_json::json!({ "name": name }),
     )
     .await?;
     Ok(Redirect::to(&state.urls.url_for("/admin/boards")).into_response())
@@ -934,12 +1250,27 @@ pub async fn admin_update_board_post(
 ) -> Result<Response, WebError> {
     let sess = require_admin_post(&auth)?;
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
-    AdminRepo::update_board(
+    let existing = ForumRepo::get_board(&state.pool, BoardId(board_id))
+        .await?
+        .ok_or_else(|| WebError::NotFound("Board not found.".to_string()))?;
+    let cat_id = form.category_id.unwrap_or(existing.category_id);
+    let parent_bid = match form.parent_board_id.as_deref() {
+        Some(raw) => raw
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .filter(|&v| v > 0)
+            .map(BoardId),
+        None => existing.parent_board_id.map(BoardId),
+    };
+    bw_db::v159_admin::AdminControlRepo::update_board_full(
         &state.pool,
         BoardId(board_id),
+        CategoryId(cat_id),
+        parent_bid,
+        form.permission_profile_id,
         &form.name,
         form.description.as_deref().unwrap_or(""),
-        form.permission_profile_id,
         form.sort_order,
         form.count_posts.is_some(),
         form.require_prefix.is_some(),
@@ -1094,12 +1425,59 @@ pub async fn admin_permissions_get(
         None
     };
 
+    let matrix_profile_id = params
+        .get("matrix_profile_id")
+        .and_then(|s| s.parse::<i64>().ok())
+        .or_else(|| profiles.first().map(|p| p.id))
+        .unwrap_or(1);
+    let (global_map, board_map) = tokio::try_join!(
+        bw_db::v159_admin::AdminControlRepo::list_global_permission_map(&state.pool),
+        bw_db::v159_admin::AdminControlRepo::list_board_permission_map(
+            &state.pool,
+            matrix_profile_id
+        ),
+    )?;
+    let global_matrix: Vec<serde_json::Value> = global_keys
+        .iter()
+        .map(|k| {
+            let cells: Vec<serde_json::Value> = groups
+                .iter()
+                .map(|g| {
+                    let eff = global_map
+                        .get(&(g.id, k.clone()))
+                        .map_or("inherit", String::as_str);
+                    serde_json::json!({ "group_id": g.id, "effect": eff })
+                })
+                .collect();
+            serde_json::json!({ "key": k, "cells": cells })
+        })
+        .collect();
+    let board_matrix: Vec<serde_json::Value> = board_keys
+        .iter()
+        .map(|k| {
+            let cells: Vec<serde_json::Value> = groups
+                .iter()
+                .map(|g| {
+                    let eff = board_map
+                        .get(&(g.id, k.clone()))
+                        .map_or("inherit", String::as_str);
+                    serde_json::json!({ "group_id": g.id, "effect": eff })
+                })
+                .collect();
+            serde_json::json!({ "key": k, "cells": cells })
+        })
+        .collect();
+
     let groups_vm: Vec<serde_json::Value> = groups
         .into_iter()
         .map(|g| {
             serde_json::json!({
                 "id": g.id,
                 "name": g.name,
+                "description": g.description,
+                "badge_color": g.badge_color.unwrap_or_default(),
+                "min_posts": g.min_posts,
+                "sort_order": g.sort_order,
                 "is_system": g.is_system,
                 "is_staff": g.is_staff,
                 "is_admin": g.is_admin,
@@ -1109,7 +1487,7 @@ pub async fn admin_permissions_get(
         .collect();
     let prof_vm: Vec<serde_json::Value> = profiles
         .into_iter()
-        .map(|p| serde_json::json!({ "id": p.id, "name": p.name }))
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name, "is_system": p.is_system }))
         .collect();
     let boards_vm: Vec<serde_json::Value> = boards
         .into_iter()
@@ -1135,6 +1513,10 @@ pub async fn admin_permissions_get(
             "boards": boards_vm,
             "global_keys": global_keys,
             "board_keys": board_keys,
+            "matrix_profile_id": matrix_profile_id,
+            "global_matrix": global_matrix,
+            "board_matrix": board_matrix,
+            "notice": params.get("notice").cloned(),
             "test_group_id": test_group_id,
             "test_board_id": test_board_id,
             "preview_results": preview_results,
@@ -1260,20 +1642,43 @@ pub async fn admin_users_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
-    let (users, groups, invites) = tokio::try_join!(
-        AdminRepo::list_users_admin(&state.pool, q.q.as_deref(), 100),
+    let filter = q
+        .filter
+        .as_deref()
+        .unwrap_or("all")
+        .trim()
+        .to_ascii_lowercase();
+    let page = q.page.unwrap_or(1).max(1);
+    let per_page = 50i64;
+    let offset = (page - 1) * per_page;
+
+    let ((users, total_users), groups, invites) = tokio::try_join!(
+        bw_db::v159_admin::AdminControlRepo::list_users_filtered(
+            &state.pool,
+            q.q.as_deref(),
+            &filter,
+            per_page,
+            offset
+        ),
         AdminRepo::list_groups(&state.pool),
         AdminRepo::list_invite_codes(&state.pool),
     )?;
+    let total_pages = ((total_users + per_page - 1) / per_page).max(1);
 
     let user_ids: Vec<i64> = users.iter().map(|u| u.id).collect();
-    let ip_allow_counts =
-        bw_db::v15::IpAllowlistRepo::count_by_user_ids(&state.pool, &user_ids).await?;
+    let (ip_allow_counts, secondary_map) = tokio::try_join!(
+        bw_db::v15::IpAllowlistRepo::count_by_user_ids(&state.pool, &user_ids),
+        bw_db::v159_admin::AdminControlRepo::list_secondary_groups_for_users(
+            &state.pool,
+            &user_ids
+        ),
+    )?;
 
     let users_vm: Vec<serde_json::Value> = users
         .into_iter()
         .map(|u| {
             let ip_lock_count = ip_allow_counts.get(&u.id).copied().unwrap_or(0);
+            let sec_groups = secondary_map.get(&u.id).cloned().unwrap_or_default();
             serde_json::json!({
                 "id": u.id,
                 "username": u.username,
@@ -1282,7 +1687,11 @@ pub async fn admin_users_get(
                 "status": u.status,
                 "primary_group_id": u.primary_group_id,
                 "primary_group_name": u.primary_group_name,
+                "secondary_group_ids": sec_groups,
                 "is_bot": u.is_bot,
+                "totp_enabled": u.totp_enabled,
+                "passkey_count": u.passkey_count,
+                "last_active_label": u.last_active_at.map(|ts| fmt_time(ts).1).unwrap_or_else(|| "Never".to_string()),
                 "allowed_ip_count": ip_lock_count,
                 "post_count": u.post_count,
                 "created_label": fmt_time(u.created_at).1,
@@ -1325,6 +1734,11 @@ pub async fn admin_users_get(
             "viewer_is_staff": true,
             "unread_badge": ctx.unread_badge,
             "search_query": q.q.unwrap_or_default(),
+            "active_filter": filter,
+            "page": page,
+            "total_pages": total_pages,
+            "total_users": total_users,
+            "notice": q.notice,
             "users": users_vm,
             "groups": groups_vm,
             "invites": invites_vm,
@@ -1783,8 +2197,20 @@ pub async fn admin_themes_get(
     };
 
     let reg = state.themes.load();
-    let themes_vm: Vec<serde_json::Value> = reg
-        .list_themes()
+    let all_themes = reg.list_themes();
+    let mut available_schemes: Vec<String> = all_themes
+        .iter()
+        .find(|t| t.manifest.id == ctx.settings.theme_default_id)
+        .map(|t| t.manifest.color_schemes.clone())
+        .unwrap_or_default();
+    for t in &all_themes {
+        for sc in &t.manifest.color_schemes {
+            if !available_schemes.contains(sc) {
+                available_schemes.push(sc.clone());
+            }
+        }
+    }
+    let themes_vm: Vec<serde_json::Value> = all_themes
         .into_iter()
         .map(|t| {
             serde_json::json!({
@@ -1826,6 +2252,7 @@ pub async fn admin_themes_get(
             "viewer_is_staff": true,
             "unread_badge": ctx.unread_badge,
             "installed_themes": themes_vm,
+            "available_schemes": available_schemes,
             "boards": boards_vm,
             "site_default_id": ctx.settings.theme_default_id,
             "site_default_scheme": ctx.settings.theme_default_color_scheme,
@@ -1844,22 +2271,40 @@ pub async fn admin_themes_settings_post(
     let sess = require_admin_post(&auth)?;
     verify_csrf(&state, &headers, sess, form._csrf.as_deref())?;
     let uid = Some(sess.user.user_id());
-    if !state.themes.load().has_theme(form.theme_default_id.trim()) {
+    let selected_id = form.theme_default_id.trim();
+    let selected_scheme = form.theme_default_color_scheme.trim();
+    let reg = state.themes.load();
+    let Some(installed) = reg
+        .list_themes()
+        .into_iter()
+        .find(|t| t.manifest.id == selected_id)
+    else {
         return Err(WebError::BadRequest(
             "Selected theme is not installed.".to_string(),
         ));
+    };
+    if !installed
+        .manifest
+        .color_schemes
+        .iter()
+        .any(|s| s == selected_scheme)
+    {
+        return Err(WebError::BadRequest(format!(
+            "Color scheme '{selected_scheme}' is not valid for theme '{selected_id}' (valid: {}).",
+            installed.manifest.color_schemes.join(", ")
+        )));
     }
     SettingsRepo::set_raw(
         &state.pool,
         "theme.default_id",
-        serde_json::json!(form.theme_default_id.trim()),
+        serde_json::json!(selected_id),
         uid,
     )
     .await?;
     SettingsRepo::set_raw(
         &state.pool,
         "theme.default_color_scheme",
-        serde_json::json!(form.theme_default_color_scheme.trim()),
+        serde_json::json!(selected_scheme),
         uid,
     )
     .await?;
@@ -2374,13 +2819,91 @@ pub async fn admin_maintenance_get(
         AdminGate::Redirect(r) => return Ok(r),
     };
 
-    let (counts, recent_jobs, sampler_health, mirror_summary, recent_mirrors) = tokio::try_join!(
+    let (
+        counts,
+        recent_jobs,
+        sampler_health,
+        mirror_summary,
+        recent_mirrors,
+        storage_breakdown,
+        db_health,
+        scheduled_tasks,
+    ) = tokio::try_join!(
         JobsRepo::queue_counts(&state.pool),
         JobsRepo::list_recent(&state.pool, 25),
         ActivityRepo::load_sampler_health(&state.pool),
         bw_db::v156::ExternalImageCacheRepo::cache_summary(&state.pool),
         bw_db::v156::ExternalImageCacheRepo::list_recent(&state.pool, 15),
+        bw_db::v159_admin::AdminControlRepo::load_storage_breakdown(&state.pool),
+        bw_db::v159_admin::AdminControlRepo::load_db_health(&state.pool),
+        bw_db::v159_admin::AdminControlRepo::list_scheduled_tasks(&state.pool),
     )?;
+    let presence_rows: i64 = sqlx::query_scalar("SELECT COUNT(*)::bigint FROM online_presence")
+        .fetch_one(&state.pool)
+        .await
+        .unwrap_or(0);
+    let embed_counts: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT provider, COUNT(*)::bigint FROM plg_embeds_cache WHERE status = 'ok' GROUP BY provider ORDER BY COUNT(*) DESC LIMIT 12",
+    )
+    .fetch_all(&state.pool)
+    .await
+    .unwrap_or_default();
+    let embed_failed: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM plg_embeds_cache WHERE status IN ('failed', 'blocked')",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0);
+    let federation_enabled = FederationRepo::is_enabled(&state.pool)
+        .await
+        .unwrap_or(false);
+    let federation_followers = FederationRepo::count_followers(&state.pool, None)
+        .await
+        .unwrap_or(0);
+    let ap_dead_jobs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*)::bigint FROM jobs WHERE kind = 'ap.deliver' AND status = 'dead'",
+    )
+    .fetch_one(&state.pool)
+    .await
+    .unwrap_or(0);
+    let subscribed_boards_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*)::bigint FROM ap_board_subscriptions")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap_or(0);
+
+    let scheduled_vm: Vec<serde_json::Value> = scheduled_tasks
+        .into_iter()
+        .map(|t| {
+            serde_json::json!({
+                "task_key": t.task_key,
+                "display_name": t.display_name,
+                "description": t.description,
+                "enabled": t.enabled,
+                "interval_seconds": t.interval_seconds,
+                "last_run_label": t.last_run_at.map(|ts| fmt_time(ts).1).unwrap_or_else(|| "Never".to_string()),
+                "last_duration_ms": t.last_duration_ms,
+                "last_status": t.last_status,
+                "last_error": t.last_error,
+                "next_run_label": fmt_time(t.next_run_at).1,
+            })
+        })
+        .collect();
+    let tables_vm: Vec<serde_json::Value> = db_health
+        .tables
+        .into_iter()
+        .map(|t| {
+            serde_json::json!({
+                "table_name": t.table_name,
+                "total_label": crate::forum_handlers::human_size(t.total_bytes),
+                "index_label": crate::forum_handlers::human_size(t.index_bytes),
+                "live_tuples": t.live_tuples,
+                "dead_tuples": t.dead_tuples,
+                "last_autovacuum": t.last_autovacuum.map(|ts| fmt_time(ts).1).unwrap_or_else(|| "—".to_string()),
+                "last_autoanalyze": t.last_autoanalyze.map(|ts| fmt_time(ts).1).unwrap_or_else(|| "—".to_string()),
+            })
+        })
+        .collect();
     let recent_mirrors_vm: Vec<serde_json::Value> = recent_mirrors
         .into_iter()
         .map(|m| {
@@ -2413,7 +2936,7 @@ pub async fn admin_maintenance_get(
         serde_json::json!({
             "site": SiteChrome { name: ctx.settings.site_name, tagline: "Maintenance".to_string() },
             "theme": theme,
-            "page_title": "Maintenance & Diagnostics",
+            "page_title": "Maintenance & Control Tower",
             "csp_nonce": nonce.0,
             "csrf_token": sess.csrf_token,
             "viewer_authenticated": true,
@@ -2426,6 +2949,52 @@ pub async fn admin_maintenance_get(
             "plugin_count": state.plugins.plugins().len(),
             "storage_backend": storage_backend,
             "smtp_enabled": state.config.smtp.enabled,
+            "storage_breakdown": {
+                "attachments_count": storage_breakdown.attachments_count,
+                "attachments_label": crate::forum_handlers::human_size(storage_breakdown.attachments_bytes),
+                "avatars_count": storage_breakdown.avatars_count,
+                "mirrored_count": storage_breakdown.mirrored_images_count,
+                "mirrored_label": crate::forum_handlers::human_size(storage_breakdown.mirrored_images_bytes),
+                "embed_thumbs_count": storage_breakdown.embed_thumbnails_count,
+                "embed_thumbs_label": crate::forum_handlers::human_size(storage_breakdown.embed_thumbnails_bytes),
+                "exports_count": storage_breakdown.exports_count,
+                "exports_label": crate::forum_handlers::human_size(storage_breakdown.exports_bytes),
+                "smileys_count": storage_breakdown.smileys_count,
+                "gifs_count": storage_breakdown.gifs_count,
+            },
+            "embed_cache_stats": {
+                "mode": ctx.settings.embeds_mode,
+                "budget_mb": ctx.settings.embeds_thumbnail_budget_mb,
+                "thumb_bytes_label": crate::forum_handlers::human_size(storage_breakdown.embed_thumbnails_bytes),
+                "failed_count": embed_failed,
+                "providers": embed_counts.into_iter().map(|(p, c)| serde_json::json!({"provider": p, "count": c})).collect::<Vec<_>>(),
+            },
+            "sse_stats": {
+                "enabled": ctx.settings.live_updates_enabled,
+                "auto_load": ctx.settings.live_updates_auto_load,
+                "active_subscribers": state.sse_active_subscribers.load(Ordering::Relaxed),
+                "lagged_events": state.sse_lagged_events.load(Ordering::Relaxed),
+                "presence_rows": presence_rows,
+            },
+            "federation_health": {
+                "enabled": federation_enabled,
+                "followers": federation_followers,
+                "subscribed_boards": subscribed_boards_count,
+                "ap_dead_jobs": ap_dead_jobs,
+            },
+            "search_health": {
+                "backend": state.config.search.backend,
+                "meili_configured": !state.config.search.meilisearch_url.trim().is_empty(),
+            },
+            "db_health": {
+                "pg_version": db_health.pg_version,
+                "total_size_label": crate::forum_handlers::human_size(db_health.total_bytes),
+                "pool_size": db_health.pool_size,
+                "pool_idle": db_health.pool_idle,
+                "pool_max": state.config.database.max_connections,
+                "tables": tables_vm,
+            },
+            "scheduled_tasks": scheduled_vm,
             "sampler_health": {
                 "last_sampled_label": sampler_health.last_sampled_at.map(|ts| fmt_time(ts).1),
                 "total_samples": sampler_health.total_samples,

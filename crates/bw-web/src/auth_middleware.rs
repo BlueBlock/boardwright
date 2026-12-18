@@ -355,6 +355,28 @@ pub async fn session_and_guard_middleware(
         && !is_partial_or_popover
         && is_presence_trackable_path(rel_path);
 
+    // 0. Admin Maintenance Mode Gate (`BP-047`): returns 503 + Retry-After to non-admins
+    // while keeping login, health probes, assets, and full admin access available.
+    if !auth_session.as_ref().is_some_and(|s| s.identity.is_admin)
+        && !dev_switch_allowed
+        && !is_maintenance_allowlisted(rel_path)
+        && let Ok((site_settings, _)) = state.load_site_metadata().await
+        && site_settings.maintenance_mode
+    {
+        let escaped_title = escape_html_inline(&site_settings.site_name);
+        let escaped_msg = escape_html_inline(&site_settings.maintenance_message);
+        let login_href = escape_html_inline(&state.urls.url_for("/login"));
+        let body = format!(
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{escaped_title} — Maintenance</title><style>body{{font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;}}main{{max-width:520px;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:28px;box-shadow:0 8px 24px rgba(0,0,0,.35);}}h1{{margin:0 0 12px;font-size:1.35rem;}}p{{margin:0 0 16px;line-height:1.5;color:#cbd5e1;}}a{{color:#60a5fa;text-decoration:none;}}a:hover{{text-decoration:underline;}}</style></head><body><main><h1>{escaped_title} — Scheduled Maintenance</h1><p>{escaped_msg}</p><p><small>Administrators may <a href=\"{login_href}\">sign in here</a>.</small></p></main></body></html>"
+        );
+        let mut res = (StatusCode::SERVICE_UNAVAILABLE, axum::response::Html(body)).into_response();
+        res.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("300"));
+        res.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return res;
+    }
+
     // 1. Restricted 2FA-enrollment-only session gate
     if let Some(ref sess) = auth_session
         && sess.is_2fa_enrollment_only
@@ -620,17 +642,43 @@ fn is_2fa_enrollment_allowlisted(rel: &str) -> bool {
         || (rel.starts_with("/themes/") && rel.contains("/assets/"))
 }
 
+fn is_maintenance_allowlisted(rel: &str) -> bool {
+    rel == "/login"
+        || rel == "/logout"
+        || rel == "/2fa"
+        || rel == "/auth/passkeys/login/start"
+        || rel == "/auth/passkeys/login/finish"
+        || rel.starts_with("/auth/oidc/")
+        || rel == "/healthz"
+        || rel == "/readyz"
+        || rel == "/robots.txt"
+        || rel == "/favicon.ico"
+        || rel.starts_with("/assets/")
+        || (rel.starts_with("/themes/") && rel.contains("/assets/"))
+}
+
+fn escape_html_inline(raw: &str) -> String {
+    raw.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#x27;")
+}
+
 fn is_private_guest_allowlisted(rel: &str) -> bool {
     rel == "/login"
         || rel == "/2fa"
         || rel == "/auth/passkeys/login/start"
         || rel == "/auth/passkeys/login/finish"
+        || rel.starts_with("/auth/oidc/")
         || rel == "/register"
         || rel == "/verify-email"
         || rel == "/password-reset"
         || rel == "/password-reset/confirm"
         || rel == "/healthz"
         || rel == "/readyz"
+        || rel == "/robots.txt"
+        || rel == "/sitemap.xml"
         || is_feed_path(rel)
         || rel.starts_with("/assets/")
         || (rel.starts_with("/themes/") && rel.contains("/assets/"))

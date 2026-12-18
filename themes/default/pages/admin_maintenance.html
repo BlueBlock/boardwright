@@ -4,67 +4,189 @@
 <nav class="bw-breadcrumbs" aria-label="Breadcrumb">
   <a href="{{ url_for('/admin') }}">Admin</a>
   <span aria-hidden="true">›</span>
-  <span>Maintenance &amp; Diagnostics</span>
+  <span>Maintenance &amp; Control Tower</span>
 </nav>
 
-<div class="bw-toolbar" style="margin-bottom: 12px;">
-  <div class="bw-toolbar-group">
-    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
-    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
-    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
-    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
-    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
-    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
-    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
-    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
-    <a class="bw-btn" href="{{ url_for('/admin/webhooks') }}">Webhooks</a>
-    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/maintenance') }}">Maintenance</a>
-  </div>
-</div>
+{% set admin_tab = "maintenance" %}
+{% include "partials/admin_nav.html" %}
 
 {% if notice -%}
 <div class="bw-flash-item bw-flash-item--info" style="margin-bottom: 12px;">{{ notice }}</div>
 {% endif -%}
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
-  <h1 style="margin-top: 0; font-size: 1.1rem;">System Diagnostics &amp; Jobs Queue</h1>
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Admin Control Tower &mdash; Subsystem Health</h1>
   <div class="bw-info-grid">
     <div class="bw-info-box">
-      <h3>Queue Status</h3>
-      <div>Pending: <strong>{{ jobs.pending }}</strong></div>
-      <div>Running: <strong>{{ jobs.running }}</strong></div>
-      <div>Completed: <strong>{{ jobs.completed }}</strong></div>
-      <div>Dead / Failed: <strong>{{ jobs.dead }}</strong></div>
-    </div>
-    <div class="bw-info-box">
-      <h3>Runtime Info</h3>
-      <div>Loaded Themes: <strong>{{ theme_count }}</strong></div>
-      <div>Registered Plugins: <strong>{{ plugin_count }}</strong></div>
-      <div>Storage Backend: <strong>{{ storage_backend }}</strong></div>
+      <h3>Jobs &amp; SMTP Queue</h3>
+      <div>Pending: <strong>{{ jobs.pending }}</strong> &middot; Running: <strong>{{ jobs.running }}</strong></div>
+      <div>Completed: <strong>{{ jobs.completed }}</strong> &middot; Dead: <strong>{{ jobs.dead }}</strong></div>
       <div>SMTP Mailer: <strong>{% if smtp_enabled %}Enabled{% else %}Disabled{% endif %}</strong></div>
+      <div style="margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap;">
+        <form method="post" action="{{ url_for('/admin/maintenance/jobs/retry-dead') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Retry Dead Jobs</button>
+        </form>
+        <form method="post" action="{{ url_for('/admin/maintenance/jobs/prune') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Prune History</button>
+        </form>
+        <form method="post" action="{{ url_for('/admin/maintenance/test-smtp') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Send Test Email</button>
+        </form>
+      </div>
     </div>
+
+    <div class="bw-info-box">
+      <h3>Storage &amp; Media Breakdown ({{ storage_backend }})</h3>
+      <div>Attachments: <strong>{{ storage_breakdown.attachments_count }}</strong> ({{ storage_breakdown.attachments_label }})</div>
+      <div>Avatars: <strong>{{ storage_breakdown.avatars_count }}</strong> &middot; Smileys/GIFs: <strong>{{ storage_breakdown.smileys_count }}/{{ storage_breakdown.gifs_count }}</strong></div>
+      <div>Mirrored Images: <strong>{{ storage_breakdown.mirrored_count }}</strong> ({{ storage_breakdown.mirrored_label }})</div>
+      <div>Embed Thumbs: <strong>{{ storage_breakdown.embed_thumbs_count }}</strong> ({{ storage_breakdown.embed_thumbs_label }}) &middot; Exports: <strong>{{ storage_breakdown.exports_count }}</strong> ({{ storage_breakdown.exports_label }})</div>
+      <div style="margin-top: 8px; display: flex; gap: 6px; flex-wrap: wrap;">
+        <form method="post" action="{{ url_for('/admin/maintenance/test-storage') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Test Storage Connection</button>
+        </form>
+        <form method="post" action="{{ url_for('/admin/maintenance/prune-orphan-blobs') }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="bw-btn bw-btn--sm" type="submit">Prune Orphan Blobs</button>
+        </form>
+      </div>
+    </div>
+
+    <div class="bw-info-box">
+      <h3>Live SSE &amp; Presence</h3>
+      <div>Live Updates: <strong>{% if sse_stats.enabled %}Enabled{% else %}Disabled{% endif %}</strong> (Auto-load: {% if sse_stats.auto_load %}On{% else %}Off{% endif %})</div>
+      <div>Active SSE Subscribers: <strong>{{ sse_stats.active_subscribers }}</strong></div>
+      <div>Lagged / Dropped Events: <strong>{{ sse_stats.lagged_events }}</strong></div>
+      <div>Active Presence Rows: <strong>{{ sse_stats.presence_rows }}</strong></div>
+    </div>
+
+    <div class="bw-info-box">
+      <h3>Embed &amp; Thumbnail Cache</h3>
+      <div>Mode: <strong>{{ embed_cache_stats.mode }}</strong></div>
+      <div>Thumbnails: <strong>{{ embed_cache_stats.thumb_bytes_label }} / {{ embed_cache_stats.budget_mb }} MB</strong></div>
+      <div>Failed / Blocked: <strong>{{ embed_cache_stats.failed_count }}</strong></div>
+      {% if embed_cache_stats.providers | length > 0 -%}
+      <div style="font-size: 0.82rem; margin-top: 4px;">
+        {% for p in embed_cache_stats.providers -%}<span class="bw-badge">{{ p.provider }}: {{ p.count }}</span> {% endfor -%}
+      </div>
+      {% endif -%}
+      <form method="post" action="{{ url_for('/admin/maintenance/purge-embed') }}" style="margin-top: 8px; display: flex; gap: 4px;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="text" name="target" required placeholder="Embed URL or hash..." style="padding: 4px; flex: 1;">
+        <button class="bw-btn bw-btn--sm" type="submit">Purge</button>
+      </form>
+    </div>
+
+    <div class="bw-info-box">
+      <h3>Search &amp; Federation Health</h3>
+      <div>Search Backend: <strong>{{ search_health.backend }}</strong>{% if search_health.meili_configured %} (Meilisearch URL set){% endif %}</div>
+      <div>ActivityPub Federation: <strong>{% if federation_health.enabled %}Enabled{% else %}Disabled{% endif %}</strong></div>
+      <div>Followers: <strong>{{ federation_health.followers }}</strong> &middot; Subscribed Boards: <strong>{{ federation_health.subscribed_boards }}</strong></div>
+      <div>Dead <code>ap.deliver</code> Jobs: <strong>{{ federation_health.ap_dead_jobs }}</strong></div>
+    </div>
+
     {% if sampler_health -%}
     <div class="bw-info-box">
-      <h3>Activity Sampler Health</h3>
+      <h3>Activity Sampler &amp; Runtime</h3>
+      <div>Themes: <strong>{{ theme_count }}</strong> &middot; Plugins: <strong>{{ plugin_count }}</strong></div>
       <div>Last 5-Min Sample: <strong>{{ sampler_health.last_sampled_label | default("Not yet recorded", true) }}</strong></div>
-      <div>Total Samples: <strong>{{ sampler_health.total_samples }}</strong></div>
-      <div>History Months: <strong>{{ sampler_health.months_indexed }}</strong></div>
-      <div>Board-Month Rows: <strong>{{ sampler_health.board_months_indexed }}</strong></div>
-    </div>
-    {% endif -%}
-    {% if mirror_stats -%}
-    <div class="bw-info-box">
-      <h3>External Image Mirror</h3>
-      <div>Mode: <strong>{{ mirror_stats.mode }}</strong></div>
-      <div>Cached Images: <strong>{{ mirror_stats.ok_count }}</strong> ({{ mirror_stats.total_bytes_label }} / {{ mirror_stats.budget_mb }} MB)</div>
-      <div>Failed / Backoff: <strong>{{ mirror_stats.failed_count }}</strong></div>
+      <div>Samples: <strong>{{ sampler_health.total_samples }}</strong> &middot; Months: <strong>{{ sampler_health.months_indexed }}</strong></div>
     </div>
     {% endif -%}
   </div>
 </section>
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
-  <h2 style="margin-top: 0; font-size: 1.05rem;">Maintenance Tasks</h2>
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Configurable Scheduled Maintenance Jobs</h2>
+  <div style="overflow-x: auto;">
+    <table class="bw-table">
+      <thead>
+        <tr>
+          <th>Task</th>
+          <th>Cadence &amp; Enabled</th>
+          <th>Last Run</th>
+          <th>Status</th>
+          <th>Next Run</th>
+          <th>Run Now</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for t in scheduled_tasks -%}
+        <tr>
+          <td>
+            <strong>{{ t.display_name }}</strong>
+            <div class="bw-text-muted" style="font-size: 0.8rem;"><code>{{ t.task_key }}</code> &mdash; {{ t.description }}</div>
+          </td>
+          <td>
+            <form method="post" action="{{ url_for('/admin/maintenance/schedule/' ~ t.task_key) }}" style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <label><input type="checkbox" name="enabled" value="1"{% if t.enabled %} checked{% endif %}> On</label>
+              <select name="interval_seconds" style="padding: 3px;">
+                <option value="60"{% if t.interval_seconds == 60 %} selected{% endif %}>1 min</option>
+                <option value="300"{% if t.interval_seconds == 300 %} selected{% endif %}>5 min</option>
+                <option value="900"{% if t.interval_seconds == 900 %} selected{% endif %}>15 min</option>
+                <option value="3600"{% if t.interval_seconds == 3600 %} selected{% endif %}>Hourly</option>
+                <option value="21600"{% if t.interval_seconds == 21600 %} selected{% endif %}>6 hours</option>
+                <option value="86400"{% if t.interval_seconds == 86400 %} selected{% endif %}>Daily</option>
+                <option value="604800"{% if t.interval_seconds == 604800 %} selected{% endif %}>Weekly</option>
+              </select>
+              <button class="bw-btn bw-btn--sm" type="submit">Save</button>
+            </form>
+          </td>
+          <td>{{ t.last_run_label }}{% if t.last_duration_ms is not none %} ({{ t.last_duration_ms }}ms){% endif %}</td>
+          <td>
+            <span class="bw-badge">{{ t.last_status }}</span>
+            {% if t.last_error %}<div style="font-size: 0.78rem; color: var(--bw-danger);">{{ t.last_error }}</div>{% endif %}
+          </td>
+          <td>{{ t.next_run_label }}</td>
+          <td>
+            <form method="post" action="{{ url_for('/admin/maintenance/schedule/' ~ t.task_key ~ '/run') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Run Now</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor -%}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <div class="bw-toolbar" style="margin-bottom: 10px;">
+    <h2 style="margin: 0; font-size: 1.05rem;">PostgreSQL Database Health ({{ db_health.pg_version }})</h2>
+    <form method="post" action="{{ url_for('/admin/maintenance/db-analyze') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Run Non-Blocking ANALYZE</button>
+    </form>
+  </div>
+  <p style="margin-top: 0; font-size: 0.88rem;">Total DB Size: <strong>{{ db_health.total_size_label }}</strong> &middot; Connection Pool: <strong>{{ db_health.pool_size }}</strong> active / <strong>{{ db_health.pool_idle }}</strong> idle (max {{ db_health.pool_max }}). <em>Boardwright strictly avoids blocking <code>VACUUM FULL</code> operations.</em></p>
+  <div style="overflow-x: auto;">
+    <table class="bw-table">
+      <thead><tr><th>Table</th><th>Total Size</th><th>Indexes</th><th>Live Tuples</th><th>Dead Tuples</th><th>Last Autovacuum</th><th>Last Autoanalyze</th></tr></thead>
+      <tbody>
+        {% for tbl in db_health.tables -%}
+        <tr>
+          <td><code>{{ tbl.table_name }}</code></td>
+          <td>{{ tbl.total_label }}</td>
+          <td>{{ tbl.index_label }}</td>
+          <td>{{ tbl.live_tuples }}</td>
+          <td>{{ tbl.dead_tuples }}</td>
+          <td>{{ tbl.last_autovacuum }}</td>
+          <td>{{ tbl.last_autoanalyze }}</td>
+        </tr>
+        {% endfor -%}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">One-Off Maintenance Actions</h2>
   <div style="display: flex; gap: 10px; flex-wrap: wrap;">
     <form method="post" action="{{ url_for('/admin/maintenance/run') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -119,21 +241,18 @@
   </form>
   {% if mirror_stats.recent and mirror_stats.recent | length > 0 -%}
   <table class="bw-table">
-    <thead><tr><th>Hash</th><th>Source URL</th><th>Status</th><th>Size</th><th>Updated</th></tr></thead>
+    <thead><tr><th>Status</th><th>Size</th><th>Source URL</th><th>Note</th></tr></thead>
     <tbody>
       {% for m in mirror_stats.recent -%}
       <tr>
-        <td><code>{{ m.url_hash[:12] }}&hellip;</code></td>
-        <td style="word-break: break-all;">{{ m.source_url }}</td>
-        <td>{{ m.status }}{% if m.failure_reason %} <small>({{ m.failure_reason }})</small>{% endif %}</td>
+        <td>{{ m.status }}</td>
         <td>{{ m.size_label }}</td>
-        <td>{{ m.fetched_label }}</td>
+        <td style="max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><code>{{ m.source_url }}</code></td>
+        <td>{{ m.failure_reason | default("OK", true) }}</td>
       </tr>
       {% endfor -%}
     </tbody>
   </table>
-  {% else -%}
-  <p style="margin: 0; font-size: 0.85rem; opacity: 0.78;">No external images cached yet. Enable mirroring in <a href="{{ url_for('/admin/settings') }}">Site Settings</a> to archive external post images locally.</p>
   {% endif -%}
 </section>
 {% endif -%}
@@ -141,22 +260,20 @@
 <section class="bw-panel" style="padding: 16px;">
   <h2 style="margin-top: 0; font-size: 1.05rem;">Recent Background Jobs</h2>
   <table class="bw-table">
-    <thead><tr><th>ID</th><th>Kind</th><th>Status</th><th>Attempts</th><th>Locked By</th><th>Error</th></tr></thead>
+    <thead><tr><th>ID</th><th>Kind</th><th>Status</th><th>Attempts</th><th>Last Error</th></tr></thead>
     <tbody>
       {% for j in recent_jobs -%}
       <tr>
         <td>#{{ j.id }}</td>
         <td><code>{{ j.kind }}</code></td>
         <td>{{ j.status }}</td>
-        <td>{{ j.attempts }}/{{ j.max_attempts }}</td>
-        <td>{{ j.locked_by | default("-", true) }}</td>
-        <td>{{ j.last_error | default("-", true) }}</td>
+        <td>{{ j.attempts }} / {{ j.max_attempts }}</td>
+        <td>{{ j.last_error | default("—", true) }}</td>
       </tr>
       {% else -%}
-      <tr><td colspan="6" class="bw-text-muted">No background jobs queued yet.</td></tr>
+      <tr><td colspan="5" class="bw-text-muted">No background jobs queued yet.</td></tr>
       {% endfor -%}
     </tbody>
   </table>
 </section>
 {% endblock %}
-

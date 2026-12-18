@@ -137,6 +137,8 @@ struct RegisterCtx {
     viewer_is_admin: bool,
     invite_required: bool,
     issued_at_sig: String,
+    qa_id: Option<i64>,
+    qa_question: Option<String>,
     error: Option<String>,
     notice: Option<String>,
 }
@@ -148,6 +150,9 @@ pub struct RegisterForm {
     email: String,
     password: String,
     invite_code: Option<String>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    qa_id: Option<i64>,
+    qa_answer: Option<String>,
     website_hp: Option<String>,
     issued_at_sig: Option<String>,
 }
@@ -938,12 +943,24 @@ pub async fn register_get(
         ));
     }
     let sig = sign_form_timestamp(&state.form_hmac_key, unix_now_secs());
-    let html = render_register(
+    let qa = bw_db::v159_admin::AdminControlRepo::list_active_qa_challenges(&state.pool)
+        .await
+        .ok()
+        .and_then(|mut v| {
+            if v.is_empty() {
+                None
+            } else {
+                Some(v.remove(0))
+            }
+        });
+    let html = render_register_with_qa(
         &state,
         &settings.site_name,
         nonce.0,
         settings.registration_mode == RegistrationMode::InviteOnly,
         sig,
+        qa.as_ref().map(|c| c.id),
+        qa.as_ref().map(|c| c.question.clone()),
         None,
         None,
     )?;
@@ -1036,6 +1053,46 @@ pub async fn register_post(
             None,
         )?;
         return Ok((StatusCode::BAD_REQUEST, Html(html)).into_response());
+    }
+    if bw_db::v159_admin::is_email_domain_blocked(&email, &settings.blocked_email_domains) {
+        let html = render_register(
+            &state,
+            &settings.site_name,
+            nonce.0,
+            invite_required,
+            new_sig,
+            Some("Registrations from that email domain are not permitted.".to_string()),
+            None,
+        )?;
+        return Ok((StatusCode::BAD_REQUEST, Html(html)).into_response());
+    }
+    // Anti-Spam Q&A challenge check (BP-047)
+    let active_qas = bw_db::v159_admin::AdminControlRepo::list_active_qa_challenges(&state.pool)
+        .await
+        .unwrap_or_default();
+    if !active_qas.is_empty() {
+        let qa_ok = if let (Some(qid), Some(ans)) = (form.qa_id, form.qa_answer.as_deref()) {
+            bw_db::v159_admin::AdminControlRepo::verify_qa_answer(&state.pool, qid, ans)
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        if !qa_ok {
+            let first = &active_qas[0];
+            let html = render_register_with_qa(
+                &state,
+                &settings.site_name,
+                nonce.0,
+                invite_required,
+                new_sig,
+                Some(first.id),
+                Some(first.question.clone()),
+                Some("Verification question answer was incorrect. Please try again.".to_string()),
+                None,
+            )?;
+            return Ok((StatusCode::BAD_REQUEST, Html(html)).into_response());
+        }
     }
     let password = Zeroizing::new(form.password);
     if let Err(e) = validate_password_policy(&password) {
@@ -1562,6 +1619,31 @@ fn render_register(
     error: Option<String>,
     notice: Option<String>,
 ) -> Result<String, WebError> {
+    render_register_with_qa(
+        state,
+        site_name,
+        csp_nonce,
+        invite_required,
+        issued_at_sig,
+        None,
+        None,
+        error,
+        notice,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_register_with_qa(
+    state: &AppState,
+    site_name: &str,
+    csp_nonce: String,
+    invite_required: bool,
+    issued_at_sig: String,
+    qa_id: Option<i64>,
+    qa_question: Option<String>,
+    error: Option<String>,
+    notice: Option<String>,
+) -> Result<String, WebError> {
     let theme = default_theme_meta(state);
     let tid = theme.id.clone();
     Ok(state.themes.load().render(
@@ -1580,6 +1662,8 @@ fn render_register(
             viewer_is_admin: false,
             invite_required,
             issued_at_sig,
+            qa_id,
+            qa_question,
             error,
             notice,
         },

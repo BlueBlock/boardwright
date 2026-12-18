@@ -10,20 +10,83 @@
 {% set admin_tab = "overview" %}
 {% include "partials/admin_nav.html" %}
 
-<section class="bw-panel" style="padding: 16px;">
-  <h1 style="margin-top: 0;">Boardwright Administration</h1>
-  <p>Admin routes isolate strictly to the built-in <code>default</code> theme.</p>
-  <ul>
-    <li>Users: <strong>{{ counts.users }}</strong></li>
-    <li>Categories / Boards: <strong>{{ counts.categories }}</strong> / <strong>{{ counts.boards }}</strong></li>
-    <li>Topics / Posts: <strong>{{ counts.topics }}</strong> / <strong>{{ counts.posts }}</strong></li>
-    <li>Open Reports: <strong>{{ counts.open_reports }}</strong></li>
-    <li>Installed Themes: <strong>{{ counts.themes }}</strong></li>
-    <li>Built-in Plugins: <strong>{{ counts.plugins }}</strong></li>
-  </ul>
-  <div style="margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
-    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/features') }}">Configure Feature Packs &amp; Catalog</a>
-    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Site Settings</a>
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Action Needed</h1>
+  <div class="bw-info-grid">
+    <a class="bw-info-box" href="{{ url_for('/admin/users?filter=pending') }}" style="text-decoration: none; color: inherit;">
+      <h3>Pending User Approvals</h3>
+      <div style="font-size: 1.3rem; font-weight: 700;">{{ action_needed.pending_users }}</div>
+    </a>
+    <a class="bw-info-box" href="{{ url_for('/mod/reports') }}" style="text-decoration: none; color: inherit;">
+      <h3>Open Reports</h3>
+      <div style="font-size: 1.3rem; font-weight: 700;">{{ action_needed.open_reports }}</div>
+    </a>
+    <a class="bw-info-box" href="{{ url_for('/mod/approval') }}" style="text-decoration: none; color: inherit;">
+      <h3>Mod Approval Queue</h3>
+      <div style="font-size: 1.3rem; font-weight: 700;">{{ action_needed.unapproved_items }}</div>
+    </a>
+    <a class="bw-info-box" href="{{ url_for('/admin/maintenance') }}" style="text-decoration: none; color: inherit;">
+      <h3>Dead Background Jobs</h3>
+      <div style="font-size: 1.3rem; font-weight: 700;">{{ action_needed.dead_jobs }}</div>
+    </a>
+    <a class="bw-info-box" href="{{ url_for('/admin/plugins') }}" style="text-decoration: none; color: inherit;">
+      <h3>Quarantined WASM Plugins</h3>
+      <div style="font-size: 1.3rem; font-weight: 700;">{{ action_needed.quarantined_plugins }}</div>
+    </a>
   </div>
+</section>
+
+<div class="bw-info-grid" style="margin-bottom: 16px;">
+  <section class="bw-panel" style="padding: 16px;">
+    <h2 style="margin-top: 0; font-size: 1.05rem;">Forum Summary</h2>
+    <ul style="margin: 0; padding-left: 18px; display: grid; gap: 4px;">
+      <li>Users: <strong>{{ counts.users }}</strong></li>
+      <li>Categories / Boards: <strong>{{ counts.categories }}</strong> / <strong>{{ counts.boards }}</strong></li>
+      <li>Topics / Posts: <strong>{{ counts.topics }}</strong> / <strong>{{ counts.posts }}</strong></li>
+      <li>Open Reports: <strong>{{ counts.open_reports }}</strong></li>
+      <li>Installed Themes: <strong>{{ counts.themes }}</strong></li>
+      <li>Registered Plugins: <strong>{{ counts.plugins }}</strong></li>
+    </ul>
+    <div style="margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap;">
+      <a class="bw-btn bw-btn--primary bw-btn--sm" href="{{ url_for('/admin/features') }}">Feature Packs</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/admin/settings') }}">Site Settings</a>
+      <a class="bw-btn bw-btn--sm" href="{{ url_for('/admin/maintenance') }}">Control Tower</a>
+    </div>
+  </section>
+
+  <section class="bw-panel" style="padding: 16px;">
+    <h2 style="margin-top: 0; font-size: 1.05rem;">System Health</h2>
+    <ul style="margin: 0; padding-left: 18px; display: grid; gap: 4px;">
+      <li>Boardwright Version: <strong>v{{ system_health.version }}</strong></li>
+      <li>PostgreSQL: <strong>{{ system_health.pg_version }}</strong> ({{ system_health.db_size_label }})</li>
+      <li>Storage Backend: <strong>{{ system_health.storage_backend }}</strong></li>
+      <li>SMTP Mailer: <strong>{% if system_health.smtp_enabled %}Enabled{% else %}Disabled{% endif %}</strong></li>
+      <li>Active SSE Connections: <strong>{{ system_health.sse_active }}</strong></li>
+      <li>Maintenance Mode: <strong>{% if system_health.maintenance_mode %}ACTIVE (503){% else %}Off{% endif %}</strong></li>
+    </ul>
+    <p style="margin: 10px 0 0; font-size: 0.84rem; opacity: 0.8;">Admin routes isolate strictly to the built-in <code>default</code> theme.</p>
+  </section>
+</div>
+
+<section class="bw-panel" style="padding: 16px;">
+  <div class="bw-toolbar" style="margin-bottom: 8px;">
+    <h2 style="margin: 0; font-size: 1.05rem;">Recent Admin &amp; Staff Audit Log</h2>
+    <a class="bw-btn bw-btn--sm" href="{{ url_for('/mod/audit') }}">Full Audit Log &rarr;</a>
+  </div>
+  <table class="bw-table">
+    <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Target</th></tr></thead>
+    <tbody>
+      {% for a in recent_audit -%}
+      <tr>
+        <td>{{ a.created_label }}</td>
+        <td>{{ a.actor }}</td>
+        <td><code>{{ a.action }}</code></td>
+        <td>{{ a.target_type }}{% if a.target_id %} #{{ a.target_id }}{% endif %}</td>
+      </tr>
+      {% else -%}
+      <tr><td colspan="4" class="bw-text-muted">No audit events recorded yet.</td></tr>
+      {% endfor -%}
+    </tbody>
+  </table>
 </section>
 {% endblock %}

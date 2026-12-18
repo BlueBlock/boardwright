@@ -45,7 +45,25 @@
       <strong>{{ a.title }}</strong> <span class="bw-badge">{{ a.variant }}</span> <small>({{ a.scope }}{% if not a.is_active %} &middot; Inactive{% endif %}{% if a.ends_label %} &middot; Ends {{ a.ends_label }}{% endif %})</small>
       <div style="font-size: 0.88rem;">{{ a.body_html | safe }}</div>
     </div>
-    <div style="display: flex; gap: 6px;">
+    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+      <details>
+        <summary class="bw-btn bw-btn--sm" style="cursor: pointer;">Edit</summary>
+        <form method="post" action="{{ url_for('/admin/announcements/' ~ a.id ~ '/update') }}" style="display: grid; gap: 6px; margin-top: 6px; min-width: 320px;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="text" name="title" value="{{ a.title }}" required style="padding: 4px;">
+          <select name="board_id" style="padding: 4px;">
+            <option value="0">Global (All Boards)</option>
+            {% for b in boards -%}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor -%}
+          </select>
+          <select name="variant" style="padding: 4px;">
+            <option value="info"{% if a.variant == 'info' %} selected{% endif %}>Info</option>
+            <option value="warning"{% if a.variant == 'warning' %} selected{% endif %}>Warning</option>
+            <option value="success"{% if a.variant == 'success' %} selected{% endif %}>Success</option>
+          </select>
+          <textarea name="body_md" rows="2" required placeholder="Updated Markdown body..." style="padding: 4px;">{{ a.body_html }}</textarea>
+          <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Announcement</button>
+        </form>
+      </details>
       <form method="post" action="{{ url_for('/admin/announcements/' ~ a.id ~ '/toggle') }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button class="bw-btn bw-btn--sm" type="submit">{% if a.is_active %}Pause{% else %}Activate{% endif %}</button>

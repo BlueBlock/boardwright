@@ -41,8 +41,15 @@
     <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Prefix</button>
   </form>
   {% for p in prefixes -%}
-  <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
-    <span><strong>[{{ p.name }}]</strong> (slug: <code>{{ p.slug }}</code>)</span>
+  <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px solid var(--bw-border-subtle);">
+    <span class="bw-prefix"{% if p.badge_color %} style="background: {{ p.badge_color }}; color: #fff; padding: 2px 6px; border-radius: 3px;"{% endif %}>{{ p.name }}</span>
+    <form method="post" action="{{ url_for('/admin/prefixes/' ~ p.id ~ '/update') }}" style="display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="text" name="name" value="{{ p.name }}" required style="padding: 4px; width: 130px;">
+      <input type="text" name="badge_color" value="{{ p.badge_color | default('', true) }}" placeholder="#hex" style="padding: 4px; width: 85px;">
+      <input type="number" name="sort_order" value="{{ p.sort_order | default(0) }}" style="padding: 4px; width: 60px;">
+      <button class="bw-btn bw-btn--sm" type="submit">Update</button>
+    </form>
     <form method="post" action="{{ url_for('/admin/prefixes/' ~ p.id ~ '/delete') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
@@ -67,6 +74,7 @@
   </form>
   {% for s in smileys -%}
   <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
+    <img src="{{ url_for('/assets/smileys/' ~ s.filename) }}" alt="{{ s.code }}" style="width: 22px; height: 22px; object-fit: contain;">
     <span><code>{{ s.code }}</code> &rarr; {{ s.filename }}</span>
     <form method="post" action="{{ url_for('/admin/smileys/' ~ s.id ~ '/delete') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -88,8 +96,17 @@
     <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Reaction</button>
   </form>
   {% for rx in reaction_types -%}
-  <div style="display: flex; gap: 10px; align-items: center; padding: 4px 0;">
+  <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px solid var(--bw-border-subtle);">
     <span>{{ rx.emoji }} <strong>{{ rx.label }}</strong> (<code>{{ rx.reaction_key }}</code>, order {{ rx.sort_order }}, {% if rx.is_enabled %}enabled{% else %}disabled{% endif %})</span>
+    <form method="post" action="{{ url_for('/admin/reactions/' ~ rx.reaction_key ~ '/toggle') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="is_enabled" value="{% if rx.is_enabled %}0{% else %}1{% endif %}">
+      <button class="bw-btn bw-btn--sm" type="submit">{% if rx.is_enabled %}Disable{% else %}Enable{% endif %}</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/reactions/' ~ rx.reaction_key ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
   </div>
   {% endfor -%}
 </section>

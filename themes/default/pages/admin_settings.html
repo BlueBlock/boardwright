@@ -10,48 +10,76 @@
 {% set admin_tab = "settings" %}
 {% include "partials/admin_nav.html" %}
 
+<nav class="bw-toolbar" aria-label="Settings Sections" style="margin-bottom: 12px;">
+  <div class="bw-toolbar-group" style="flex-wrap: wrap;">
+    <a class="bw-btn bw-btn--sm" href="#section-general">General</a>
+    <a class="bw-btn bw-btn--sm" href="#section-posting">Posting &amp; Uploads</a>
+    <a class="bw-btn bw-btn--sm" href="#section-presence">Presence &amp; Stats</a>
+    <a class="bw-btn bw-btn--sm" href="#section-security">Security &amp; Maintenance</a>
+    <a class="bw-btn bw-btn--sm" href="#section-media">Media &amp; Embeds</a>
+    <a class="bw-btn bw-btn--sm" href="#section-seo">SEO &amp; Retention</a>
+    <a class="bw-btn bw-btn--sm" href="#section-federation">Federation</a>
+    <a class="bw-btn bw-btn--sm" href="#section-antispam">Anti-Spam Q&amp;A</a>
+  </div>
+</nav>
+
 <section class="bw-panel" style="padding: 16px;">
-  <h1 style="margin-top: 0; font-size: 1.1rem;">Site Settings</h1>
-  <form method="post" action="{{ url_for('/admin/settings') }}" style="display: grid; gap: 10px; max-width: 540px;">
+  <h1 style="margin-top: 0; font-size: 1.15rem;">Site Settings</h1>
+  <form method="post" action="{{ url_for('/admin/settings') }}" style="display: grid; gap: 14px; max-width: 720px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <label>Site Name <input type="text" name="site_name" value="{{ settings.site_name }}" required style="width: 100%; padding: 6px;"></label>
-    <label><input type="checkbox" name="allow_guest_access" value="1"{% if settings.allow_guest_access %} checked{% endif %}> Allow guest browsing (uncheck for Private Forum Mode)</label>
-    <label><input type="checkbox" name="hide_stats_from_guests" value="1"{% if settings.hide_stats_from_guests %} checked{% endif %}> Hide stats from guests</label>
-    <label>
-      Registration Mode
-      <select name="registration_mode" style="padding: 6px;">
-        <option value="open"{% if settings.registration_mode == 'open' %} selected{% endif %}>Open</option>
-        <option value="approval"{% if settings.registration_mode == 'approval' %} selected{% endif %}>Approval Required</option>
-        <option value="invite_only"{% if settings.registration_mode == 'invite_only' %} selected{% endif %}>Invite Only</option>
-        <option value="closed"{% if settings.registration_mode == 'closed' %} selected{% endif %}>Closed</option>
-      </select>
-    </label>
-    <label>
-      Default Post Format
-      <select name="default_post_format" style="padding: 6px;">
-        <option value="markdown"{% if settings.default_post_format == 'markdown' %} selected{% endif %}>Markdown</option>
-        <option value="smf_bbcode"{% if settings.default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
-      </select>
-    </label>
-    <label><input type="checkbox" name="allow_format_choice" value="1"{% if settings.allow_format_choice %} checked{% endif %}> Allow format choice in composer</label>
-    <label>Edit Grace Window (seconds) <input type="number" name="edit_grace_seconds" value="{{ settings.edit_grace_seconds }}" min="0" style="padding: 6px;"></label>
-    <label>Topics per page <input type="number" name="topics_per_page" value="{{ settings.topics_per_page }}" min="5" max="100" style="padding: 6px;"></label>
-    <label>Posts per page <input type="number" name="posts_per_page" value="{{ settings.posts_per_page }}" min="5" max="100" style="padding: 6px;"></label>
-    <label>
-      Deletion Mode
-      <select name="deletion_mode" style="padding: 6px;">
-        <option value="soft_delete"{% if settings.deletion_mode == 'soft_delete' %} selected{% endif %}>Soft Delete in Place</option>
-        <option value="recycle_bin"{% if settings.deletion_mode == 'recycle_bin' %} selected{% endif %}>Move to Recycle Bin</option>
-      </select>
-    </label>
-    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
-      <legend style="font-weight: 600;">New-Member Probation (Anti-Spam)</legend>
-      <label>Probation Post Threshold (0 = off; members graduate automatically once post count reaches threshold)
-        <input type="number" name="probation_post_threshold" value="{{ probation.post_threshold | default(0) }}" min="0" max="100" style="padding: 6px; width: 90px;">
+
+    <fieldset id="section-general" style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 12px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">General &amp; Access</legend>
+      <label>Site Name <input type="text" name="site_name" value="{{ settings.site_name }}" required style="width: 100%; padding: 6px;"></label>
+      <label><input type="checkbox" name="allow_guest_access" value="1"{% if settings.allow_guest_access %} checked{% endif %}> Allow guest browsing (uncheck for Private Forum Mode)</label>
+      <label><input type="checkbox" name="hide_stats_from_guests" value="1"{% if settings.hide_stats_from_guests %} checked{% endif %}> Hide stats &amp; online presence from guests (default on)</label>
+      <label>
+        Registration Mode
+        <select name="registration_mode" style="padding: 6px;">
+          <option value="open"{% if settings.registration_mode == 'open' %} selected{% endif %}>Open</option>
+          <option value="approval"{% if settings.registration_mode == 'approval' %} selected{% endif %}>Approval Required</option>
+          <option value="invite_only"{% if settings.registration_mode == 'invite_only' %} selected{% endif %}>Invite Only</option>
+          <option value="closed"{% if settings.registration_mode == 'closed' %} selected{% endif %}>Closed</option>
+        </select>
       </label>
-      <label><input type="checkbox" name="probation_block_links" value="1"{% if probation.links_only %} checked{% endif %}> Hold only posts containing external links during probation (uncheck to hold all posts)</label>
+      <label>Topics per page <input type="number" name="topics_per_page" value="{{ settings.topics_per_page }}" min="5" max="100" style="padding: 6px; width: 90px;"></label>
+      <label>Posts per page <input type="number" name="posts_per_page" value="{{ settings.posts_per_page }}" min="5" max="100" style="padding: 6px; width: 90px;"></label>
+      <label>
+        Deletion Mode
+        <select name="deletion_mode" style="padding: 6px;">
+          <option value="soft_delete"{% if settings.deletion_mode == 'soft_delete' %} selected{% endif %}>Soft Delete in Place</option>
+          <option value="recycle_bin"{% if settings.deletion_mode == 'recycle_bin' %} selected{% endif %}>Move to Recycle Bin</option>
+        </select>
+      </label>
     </fieldset>
-    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
+
+    <fieldset id="section-posting" style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 12px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">Posting &amp; Upload Policies</legend>
+      <input type="hidden" name="upload_settings_present" value="1">
+      <label>
+        Default Post Format
+        <select name="default_post_format" style="padding: 6px;">
+          <option value="markdown"{% if settings.default_post_format == 'markdown' %} selected{% endif %}>Markdown</option>
+          <option value="smf_bbcode"{% if settings.default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
+        </select>
+      </label>
+      <label><input type="checkbox" name="allow_format_choice" value="1"{% if settings.allow_format_choice %} checked{% endif %}> Allow format choice in composer</label>
+      <label>Edit Grace Window (seconds) <input type="number" name="edit_grace_seconds" value="{{ settings.edit_grace_seconds }}" min="0" style="padding: 6px; width: 100px;"></label>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px;">
+        <label>Max Image/File Size (MB) <input type="number" name="upload_max_mb" value="{{ settings.upload_max_mb | default(10) }}" min="1" max="250" style="padding: 6px; width: 90px;"></label>
+        <label>Max Attachments / Post <input type="number" name="upload_max_per_post" value="{{ settings.upload_max_per_post | default(10) }}" min="1" max="50" style="padding: 6px; width: 90px;"></label>
+        <label>Max Avatar Size (KB) <input type="number" name="upload_avatar_max_kb" value="{{ settings.upload_avatar_max_kb | default(2048) }}" min="64" max="16384" style="padding: 6px; width: 100px;"></label>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px;">
+        <label><input type="checkbox" name="upload_video_enabled" value="1"{% if settings.upload_video_enabled %} checked{% endif %}> Allow Video Uploads (Max MB: <input type="number" name="upload_video_max_mb" value="{{ settings.upload_video_max_mb | default(25) }}" min="1" max="500" style="padding: 4px; width: 70px;">)</label>
+        <label><input type="checkbox" name="upload_audio_enabled" value="1"{% if settings.upload_audio_enabled %} checked{% endif %}> Allow Audio Uploads (Max MB: <input type="number" name="upload_audio_max_mb" value="{{ settings.upload_audio_max_mb | default(15) }}" min="1" max="200" style="padding: 4px; width: 70px;">)</label>
+      </div>
+      <label>Allowed Extensions (comma-separated)
+        <input type="text" name="upload_allowed_extensions" value="{{ settings.upload_allowed_extensions | default('', true) }}" style="width: 100%; padding: 6px;">
+      </label>
+    </fieldset>
+
+    <fieldset id="section-presence" style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 12px; display: grid; gap: 8px;">
       <legend style="font-weight: 600;">Online Presence, Guest Display &amp; Activity Stats</legend>
       <input type="hidden" name="presence_settings_present" value="1">
       <label>
@@ -70,9 +98,45 @@
       <label><input type="checkbox" name="activity_track_guests" value="1"{% if settings.activity_track_guests %} checked{% endif %}> Record guest &amp; spider counts in 5-minute activity samples</label>
       <label><input type="checkbox" name="activity_show_registers" value="1"{% if settings.activity_show_registers %} checked{% endif %}> Display new-member registration counts in Activity Statistics &amp; CSV exports</label>
     </fieldset>
-    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
-      <legend style="font-weight: 600;">Composer GIF &amp; Sticker Picker (Opt-In)</legend>
+
+    <fieldset id="section-security" style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 12px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">Maintenance Mode, Probation &amp; Anti-Spam</legend>
+      <input type="hidden" name="maintenance_settings_present" value="1">
+      <input type="hidden" name="antispam_settings_present" value="1">
+      <label><input type="checkbox" name="maintenance_mode" value="1"{% if settings.maintenance_mode %} checked{% endif %}> <strong>Enable Maintenance Mode</strong> (returns HTTP 503 + Retry-After to guests &amp; non-admins while admins remain online)</label>
+      <label>Maintenance Notice Message
+        <input type="text" name="maintenance_message" value="{{ settings.maintenance_message | default('', true) }}" style="width: 100%; padding: 6px;">
+      </label>
+      <label>Probation Post Threshold (0 = off; members graduate automatically once post count reaches threshold)
+        <input type="number" name="probation_post_threshold" value="{{ probation.post_threshold | default(0) }}" min="0" max="100" style="padding: 6px; width: 90px;">
+      </label>
+      <label><input type="checkbox" name="probation_block_links" value="1"{% if probation.links_only %} checked{% endif %}> Hold only posts containing external links during probation (uncheck to hold all posts)</label>
+      <label>Blocked / Disposable Email Domains (comma or newline separated, e.g. <code>mailinator.com, tempmail.org</code>)
+        <textarea name="blocked_email_domains" rows="2" style="width: 100%; padding: 6px;">{{ settings.blocked_email_domains | default('', true) }}</textarea>
+      </label>
+    </fieldset>
+
+    <fieldset id="section-media" style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 12px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">Media, Rich Embeds v3 &amp; External Image Mirroring</legend>
+      <input type="hidden" name="embeds_settings_present" value="1">
       <input type="hidden" name="gif_settings_present" value="1">
+      <input type="hidden" name="mirror_settings_present" value="1">
+      <label>
+        Rich Embeds Privacy Mode (strict zero third-party requests on page load)
+        <select name="embeds_mode" style="padding: 6px;">
+          <option value="cached_thumbnails"{% if settings.embeds_mode == 'cached_thumbnails' %} selected{% endif %}>Cached Local Thumbnails (Default — SSRF-safe local /media/embeds/* with LRU budget)</option>
+          <option value="text_only"{% if settings.embeds_mode == 'text_only' %} selected{% endif %}>Text Only (Metadata cached, zero thumbnail blobs stored)</option>
+          <option value="offline"{% if settings.embeds_mode == 'offline' %} selected{% endif %}>Offline (CSS-only click-to-load facades, zero outbound server HTTP)</option>
+        </select>
+      </label>
+      <label>Embed Thumbnail Cache Budget (MB, 16–10240)
+        <input type="number" name="embeds_thumbnail_budget_mb" value="{{ settings.embeds_thumbnail_budget_mb | default(256) }}" min="16" max="10240" style="padding: 6px; width: 110px;">
+      </label>
+      <label>Allowed Embed Providers (comma-separated)
+        <input type="text" name="embeds_allowed_providers" value="{{ settings.embeds_allowed_providers | default('', true) }}" style="width: 100%; padding: 6px;">
+      </label>
+      <label><input type="checkbox" name="embeds_allow_social_iframes" value="1"{% if settings.embeds_allow_social_iframes %} checked{% endif %}> Allow opt-in click-to-load iframes for scraper-hostile social platforms (Instagram/TikTok/Threads/Facebook)</label>
+      <hr style="border: 0; border-top: 1px solid var(--bw-border-subtle); margin: 4px 0;">
       <label>
         External GIF Search Provider (server-proxied; disabled by default)
         <select name="gif_provider" style="padding: 6px;">
@@ -85,45 +149,80 @@
         External Provider API Key{% if gif_picker and gif_picker.has_api_key %} <small>(configured &mdash; leave blank to keep existing key)</small>{% endif %}
         <input type="password" name="gif_api_key" autocomplete="off" placeholder="{% if gif_picker and gif_picker.has_api_key %}••••••••{% else %}Optional API key{% endif %}" style="width: 100%; padding: 6px;">
       </label>
-      <small style="opacity: 0.8;">To offer zero-external-call GIFs/stickers, upload self-hosted packs under <a href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>. The composer GIF button stays hidden unless at least one local pack or external provider is configured.</small>
-    </fieldset>
-    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
-      <legend style="font-weight: 600;">External Image Mirroring (Opt-In, Anti-Link-Rot)</legend>
-      <input type="hidden" name="mirror_settings_present" value="1">
+      <hr style="border: 0; border-top: 1px solid var(--bw-border-subtle); margin: 4px 0;">
       <label>
-        Mirroring Mode
+        External Image Mirroring Mode (Opt-In, Anti-Link-Rot)
         <select name="mirror_external_images" style="padding: 6px;">
           <option value="off"{% if not mirror_media or mirror_media.mode == 'off' %} selected{% endif %}>Off (Never fetch external post images)</option>
-          <option value="mirror_new"{% if mirror_media and mirror_media.mode == 'mirror_new' %} selected{% endif %}>Mirror New &amp; Edited Posts (Background archive)</option>
-          <option value="mirror_all"{% if mirror_media and mirror_media.mode == 'mirror_all' %} selected{% endif %}>Mirror All (New posts + manual/CLI historical backfill)</option>
+          <option value="mirror_new"{% if mirror_media and mirror_media.mode == 'mirror_new' %} selected{% endif %}>Mirror New &amp; Edited Posts</option>
+          <option value="mirror_all"{% if mirror_media and mirror_media.mode == 'mirror_all' %} selected{% endif %}>Mirror All (New + manual/CLI historical backfill)</option>
         </select>
       </label>
-      <label>Max Image Size (MB, 1–25)
-        <input type="number" name="mirror_max_mb" value="{{ mirror_media.max_mb | default(10) }}" min="1" max="25" style="padding: 6px; width: 90px;">
-      </label>
-      <label>Total Mirror Storage Budget (MB, 64–102400)
-        <input type="number" name="mirror_storage_budget_mb" value="{{ mirror_media.storage_budget_mb | default(1024) }}" min="64" max="102400" style="padding: 6px; width: 120px;">
-      </label>
-      <label>Blocked Source Domains (comma-separated, e.g. <code>tracker.example, badcdn.org</code>)
-        <input type="text" name="mirror_blocked_domains" value="{{ mirror_media.blocked_domains | default('', true) }}" placeholder="Optional comma-separated domains" style="width: 100%; padding: 6px;">
-      </label>
-      <small style="opacity: 0.8;">SSRF-hardened: blocks loopback/RFC1918/link-local/CGNAT IPs, strips EXIF/GPS metadata while preserving animated GIFs, never mutates raw post source, and enforces Private Forum Mode authentication on <code>/media/external/*</code>.</small>
+      <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+        <label>Max Mirrored Image (MB) <input type="number" name="mirror_max_mb" value="{{ mirror_media.max_mb | default(8) }}" min="1" max="50" style="padding: 6px; width: 80px;"></label>
+        <label>Mirror Storage Budget (MB) <input type="number" name="mirror_storage_budget_mb" value="{{ mirror_media.storage_budget_mb | default(512) }}" min="16" max="102400" style="padding: 6px; width: 110px;"></label>
+      </div>
+      <label>Blocked Mirror Domains <input type="text" name="mirror_blocked_domains" value="{{ mirror_media.blocked_domains | default('', true) }}" placeholder="Optional comma-separated domains" style="width: 100%; padding: 6px;"></label>
     </fieldset>
-    <fieldset style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 10px; display: grid; gap: 8px;">
-      <legend style="font-weight: 600;">ActivityPub Federation Bridge (Opt-In)</legend>
+
+    <fieldset id="section-seo" style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 12px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">SEO &amp; Retention Hygiene</legend>
+      <input type="hidden" name="seo_settings_present" value="1">
+      <input type="hidden" name="retention_settings_present" value="1">
+      <label>Custom <code>/robots.txt</code> Rules (blank = safe automatic defaults; Private Forum Mode always emits <code>Disallow: /</code>)
+        <textarea name="seo_robots_txt" rows="3" style="width: 100%; padding: 6px;">{{ settings.seo_robots_txt | default('', true) }}</textarea>
+      </label>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px;">
+        <label>Completed Jobs Retention (days) <input type="number" name="jobs_completed_retention_days" value="{{ settings.jobs_completed_retention_days | default(14) }}" min="1" max="365" style="padding: 6px; width: 80px;"></label>
+        <label>Dead Jobs Retention (days) <input type="number" name="jobs_dead_retention_days" value="{{ settings.jobs_dead_retention_days | default(30) }}" min="1" max="365" style="padding: 6px; width: 80px;"></label>
+        <label>Read Notifications Retention (days) <input type="number" name="notifications_read_retention_days" value="{{ settings.notifications_read_retention_days | default(90) }}" min="7" max="3650" style="padding: 6px; width: 80px;"></label>
+        <label>Recycle Bin Retention (days) <input type="number" name="recycle_bin_retention_days" value="{{ settings.recycle_bin_retention_days | default(90) }}" min="7" max="3650" style="padding: 6px; width: 80px;"></label>
+      </div>
+    </fieldset>
+
+    <fieldset id="section-federation" style="border: 1px solid var(--bw-border-subtle); border-radius: 4px; padding: 12px; display: grid; gap: 8px;">
+      <legend style="font-weight: 600;">ActivityPub &amp; Threadiverse Federation Bridge (Opt-In)</legend>
       <input type="hidden" name="federation_settings_present" value="1">
-      <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub federation for guest-readable public boards (automatically blocked in Private Forum Mode)</label>
-      <label><input type="checkbox" name="federation_allow_remote_replies" value="1"{% if federation and federation.allow_remote_replies %} checked{% endif %}> Allow federated remote replies (`Create(Note)` with `inReplyTo`) on unlocked public topics</label>
+      <label><input type="checkbox" name="federation_enabled" value="1"{% if federation and federation.enabled %} checked{% endif %}> Enable ActivityPub / FEP-1b12 / FEP-7888 federation for public boards (automatically blocked in Private Forum Mode)</label>
+      <label><input type="checkbox" name="federation_allow_remote_replies" value="1"{% if federation and federation.allow_remote_replies %} checked{% endif %}> Allow federated remote replies on unlocked public topics</label>
       <label><input type="checkbox" name="federation_moderate_remote_replies" value="1"{% if federation and federation.moderate_remote_replies %} checked{% endif %}> Hold federated remote replies in the approval queue before publishing (recommended)</label>
       <small style="opacity: 0.8;">Active remote followers: {{ federation.followers | default(0) }} &middot; Discovery: <code>/.well-known/webfinger</code> &amp; <code>/.well-known/nodeinfo</code></small>
     </fieldset>
+
     <div><button class="bw-btn bw-btn--primary" type="submit">Save Settings</button></div>
   </form>
 </section>
 
+<section id="section-antispam" class="bw-panel" style="padding: 16px; margin-top: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Zero-CAPTCHA Registration Anti-Spam Q&amp;A Challenges</h2>
+  <p style="margin-top: 0; font-size: 0.88rem; opacity: 0.85;">When at least one Q&amp;A challenge is active, new registrants must answer it (case-insensitive) to register &mdash; zero external CAPTCHA services required.</p>
+  <form method="post" action="{{ url_for('/admin/qa/create') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px;">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="text" name="question" required placeholder="Question (e.g. What color is a clear daytime sky?)" style="padding: 6px; min-width: 260px;">
+    <input type="text" name="accepted_answers" required placeholder="Accepted answers (comma-separated, e.g. blue, light blue)" style="padding: 6px; min-width: 240px;">
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Q&amp;A</button>
+  </form>
+  {% for qa in qa_challenges -%}
+  <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px solid var(--bw-border-subtle);">
+    <form method="post" action="{{ url_for('/admin/qa/' ~ qa.id ~ '/update') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="text" name="question" value="{{ qa.question }}" required style="padding: 4px; min-width: 220px;">
+      <input type="text" name="accepted_answers" value="{{ qa.accepted_answers }}" required style="padding: 4px; min-width: 180px;">
+      <label><input type="checkbox" name="is_active" value="1"{% if qa.is_active %} checked{% endif %}> Active</label>
+      <button class="bw-btn bw-btn--sm" type="submit">Save</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/qa/' ~ qa.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
+  </div>
+  {% else -%}
+  <p style="margin: 0; font-size: 0.85rem; opacity: 0.75;">No Q&amp;A challenges configured.</p>
+  {% endfor -%}
+</section>
+
 <section class="bw-panel" style="padding: 16px; margin-top: 16px;">
   <h2 style="margin-top: 0; font-size: 1.05rem;">Federation Defederation / Domain Blocklist</h2>
-  <p style="margin-top: 0; font-size: 0.88rem; opacity: 0.85;"><strong>Suspend</strong> blocks all inbound/outbound federation with a domain (and its subdomains) and immediately purges existing followers from that domain. <strong>Silence</strong> forces remote replies from that domain into the approval queue.</p>
   <form method="post" action="{{ url_for('/admin/federation/block') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="text" name="domain" required placeholder="spam.example" style="padding: 6px;">

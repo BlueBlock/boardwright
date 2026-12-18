@@ -11,19 +11,43 @@
 {% include "partials/admin_nav.html" %}
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
-  <h1 style="margin-top: 0; font-size: 1.1rem;">Create Category &amp; Board</h1>
-  <form method="post" action="{{ url_for('/admin/categories') }}" style="display: flex; gap: 8px; margin-bottom: 14px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Categories</h1>
+  <form method="post" action="{{ url_for('/admin/categories') }}" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <input type="text" name="name" placeholder="Category name" required style="padding: 6px;">
+    <input type="text" name="name" placeholder="New category name" required style="padding: 6px;">
     <input type="number" name="sort_order" value="0" style="width: 70px; padding: 6px;">
     <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Add Category</button>
   </form>
+  {% for c in categories -%}
+  <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px solid var(--bw-border-subtle);">
+    <form method="post" action="{{ url_for('/admin/categories/' ~ c.id ~ '/update') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <strong>#{{ c.id }}</strong>
+      <input type="text" name="name" value="{{ c.name }}" required style="padding: 4px;">
+      <input type="number" name="sort_order" value="{{ c.sort_order }}" style="width: 65px; padding: 4px;">
+      <button class="bw-btn bw-btn--sm" type="submit">Save Category</button>
+    </form>
+    <form method="post" action="{{ url_for('/admin/categories/' ~ c.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
+  </div>
+  {% endfor -%}
+</section>
 
-  <form method="post" action="{{ url_for('/admin/boards/create') }}" style="display: grid; gap: 8px; max-width: 540px;">
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Create Board / Sub-Board / Redirect Board</h2>
+  <form method="post" action="{{ url_for('/admin/boards/create') }}" style="display: grid; gap: 8px; max-width: 580px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>Category
       <select name="category_id">
         {% for c in categories -%}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor -%}
+      </select>
+    </label>
+    <label>Parent Board (optional, for sub-boards)
+      <select name="parent_board_id">
+        <option value="">(Top-level board)</option>
+        {% for pb in boards -%}<option value="{{ pb.id }}">#{{ pb.id }} {{ pb.name }}</option>{% endfor -%}
       </select>
     </label>
     <label>Permission Profile
@@ -33,6 +57,7 @@
     </label>
     <label>Name <input type="text" name="name" required style="width: 100%; padding: 6px;"></label>
     <label>Description <input type="text" name="description" style="width: 100%; padding: 6px;"></label>
+    <label>Redirect URL (optional, makes this a link/redirect board) <input type="text" name="redirect_url" placeholder="https://example.org or /pages/rules" style="width: 100%; padding: 6px;"></label>
     <label><input type="checkbox" name="count_posts" value="1" checked> Count user posts</label>
     <div><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Board</button></div>
   </form>
@@ -41,31 +66,52 @@
 <section class="bw-panel" style="padding: 16px;">
   <h2 style="margin-top: 0; font-size: 1.05rem;">Existing Boards</h2>
   {% for b in boards -%}
-  <div style="border-bottom: 1px solid var(--bw-border-subtle); padding: 10px 0;">
+  <div style="border-bottom: 1px solid var(--bw-border-subtle); padding: 12px 0;">
     <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/update') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <strong>#{{ b.id }}</strong>
       <input type="text" name="name" value="{{ b.name }}" required style="padding: 4px;">
-      <input type="text" name="description" value="{{ b.description }}" style="padding: 4px;">
-      <select name="permission_profile_id">
+      <input type="text" name="description" value="{{ b.description }}" placeholder="Description" style="padding: 4px;">
+      <select name="category_id" aria-label="Category">
+        {% for c in categories -%}<option value="{{ c.id }}"{% if c.id == b.category_id %} selected{% endif %}>{{ c.name }}</option>{% endfor -%}
+      </select>
+      <select name="parent_board_id" aria-label="Parent Board">
+        <option value="">(Top-level)</option>
+        {% for pb in boards -%}{% if pb.id != b.id %}<option value="{{ pb.id }}"{% if b.parent_board_id == pb.id %} selected{% endif %}>Sub of #{{ pb.id }} {{ pb.name }}</option>{% endif %}{% endfor -%}
+      </select>
+      <select name="permission_profile_id" aria-label="Permission Profile">
         {% for p in profiles -%}<option value="{{ p.id }}"{% if p.id == b.permission_profile_id %} selected{% endif %}>{{ p.name }}</option>{% endfor -%}
       </select>
+      <input type="text" name="redirect_url" value="{{ b.redirect_url | default('', true) }}" placeholder="Redirect URL" style="padding: 4px; width: 160px;">
       <input type="number" name="sort_order" value="{{ b.sort_order }}" style="width: 60px; padding: 4px;">
       <label><input type="checkbox" name="count_posts" value="1"{% if b.count_posts %} checked{% endif %}> Count</label>
       <label><input type="checkbox" name="require_prefix" value="1"{% if b.require_prefix %} checked{% endif %}> ReqPrefix</label>
       <label><input type="checkbox" name="is_recycle_bin" value="1"{% if b.is_recycle_bin %} checked{% endif %}> RecycleBin</label>
       <button class="bw-btn bw-btn--sm" type="submit">Update</button>
     </form>
-    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/solutions') }}" style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <label><input type="checkbox" name="enable_solutions" value="1"{% if b.enable_solutions %} checked{% endif %}> Enable Q&amp;A Accepted Solutions</label>
-      <button class="bw-btn bw-btn--sm" type="submit">Save Q&amp;A Mode</button>
-    </form>
-    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/ratings') }}" style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <label><input type="checkbox" name="enable_topic_ratings" value="1"{% if b.enable_topic_ratings %} checked{% endif %}> Enable 1&ndash;5 Star Topic Ratings</label>
-      <button class="bw-btn bw-btn--sm" type="submit">Save Ratings</button>
-    </form>
+    <div style="margin-top: 6px; display: flex; gap: 12px; flex-wrap: wrap; align-items: center;">
+      <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/solutions') }}" style="display: flex; gap: 6px; align-items: center;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <label><input type="checkbox" name="enable_solutions" value="1"{% if b.enable_solutions %} checked{% endif %}> Q&amp;A Solutions</label>
+        <button class="bw-btn bw-btn--sm" type="submit">Save Q&amp;A</button>
+      </form>
+      <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/ratings') }}" style="display: flex; gap: 6px; align-items: center;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <label><input type="checkbox" name="enable_topic_ratings" value="1"{% if b.enable_topic_ratings %} checked{% endif %}> 1&ndash;5 Star Ratings</label>
+        <button class="bw-btn bw-btn--sm" type="submit">Save Ratings</button>
+      </form>
+      <details>
+        <summary class="bw-btn bw-btn--sm" style="cursor: pointer;">Delete Board</summary>
+        <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/delete') }}" style="display: flex; gap: 6px; align-items: center; margin-top: 4px; flex-wrap: wrap;">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <select name="move_topics_to">
+            <option value="">Delete only if empty</option>
+            {% for dest in boards -%}{% if dest.id != b.id %}<option value="{{ dest.id }}">Move topics to #{{ dest.id }} {{ dest.name }}</option>{% endif %}{% endfor -%}
+          </select>
+          <button class="bw-btn bw-btn--sm" type="submit">Confirm Delete</button>
+        </form>
+      </details>
+    </div>
     <details style="margin-top: 6px;">
       <summary style="cursor: pointer; font-size: 0.84rem;">Starter Topic Template{% if b.topic_template %} (Configured){% endif %}</summary>
       <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/template') }}" style="margin-top: 6px; display: grid; gap: 6px; max-width: 600px;">
@@ -74,17 +120,30 @@
         <div><button class="bw-btn bw-btn--sm" type="submit">Save Template</button></div>
       </form>
     </details>
-    <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/moderators') }}" style="margin-top: 6px; display: flex; gap: 6px; align-items: center;">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <input type="text" name="username" placeholder="Assign board mod username" style="padding: 4px;">
-      <button class="bw-btn bw-btn--sm" type="submit">Add Mod</button>
-    </form>
+    <div style="margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+      <small>Moderators:</small>
+      {% for bm in b.moderators -%}
+      <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/moderators/remove') }}" style="display: inline-flex; gap: 4px; align-items: center;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="hidden" name="user_id" value="{{ bm.user_id }}">
+        <span class="bw-badge">{{ bm.display_name }} (@{{ bm.username }})</span>
+        <button class="bw-btn bw-btn--sm" type="submit" title="Remove board moderator">&times;</button>
+      </form>
+      {% else -%}
+      <small class="bw-text-muted">None</small>
+      {% endfor -%}
+      <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/moderators') }}" style="display: inline-flex; gap: 4px; align-items: center;">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input type="text" name="username" placeholder="Add mod username" style="padding: 4px; width: 140px;">
+        <button class="bw-btn bw-btn--sm" type="submit">Add Mod</button>
+      </form>
+    </div>
     {% if prefixes | length > 0 -%}
     <form method="post" action="{{ url_for('/admin/boards/' ~ b.id ~ '/prefixes') }}" style="margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <small>Prefixes:</small>
       {% for pf in prefixes -%}
-      <label><input type="checkbox" name="prefix_id" value="{{ pf.id }}"> {{ pf.name }}</label>
+      <label><input type="checkbox" name="prefix_id" value="{{ pf.id }}"{% if pf.id in b.assigned_prefix_ids %} checked{% endif %}> {{ pf.name }}</label>
       {% endfor -%}
       <button class="bw-btn bw-btn--sm" type="submit">Save Prefixes</button>
     </form>

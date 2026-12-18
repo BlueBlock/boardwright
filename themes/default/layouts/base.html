@@ -102,6 +102,12 @@
 
   <main class="bw-main">
     <div class="bw-wrap">
+      {% if theme.live.maintenance_mode and viewer_is_admin -%}
+      <div class="bw-flash-item bw-flash-item--warning" role="status" style="margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <span><strong>Maintenance Mode Active</strong> — guests and non-admin members currently receive HTTP 503.</span>
+        <a class="bw-btn bw-btn--sm" href="{{ url_for('/admin/settings#section-security') }}">Manage Maintenance Mode</a>
+      </div>
+      {% endif -%}
       <div id="bw-flash" class="bw-flash">
         {% block flash %}{% endblock %}
       </div>

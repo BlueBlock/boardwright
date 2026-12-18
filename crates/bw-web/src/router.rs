@@ -110,6 +110,18 @@ use crate::v156_handlers::{
     admin_purge_external_image_post, external_image_get, mod_board_bulk_topics_post,
     post_edit_data_get,
 };
+use crate::v159_admin_handlers::{
+    admin_create_qa_post, admin_db_analyze_post, admin_delete_board_post,
+    admin_delete_category_post, admin_delete_group_post, admin_delete_profile_post,
+    admin_delete_qa_post, admin_delete_reaction_post, admin_permissions_matrix_board_post,
+    admin_permissions_matrix_global_post, admin_prune_jobs_post, admin_prune_orphan_blobs_post,
+    admin_purge_embed_post, admin_remove_board_moderator_post, admin_retry_dead_jobs_post,
+    admin_schedule_run_now_post, admin_schedule_update_post, admin_test_smtp_post,
+    admin_test_storage_post, admin_toggle_reaction_post, admin_update_announcement_post,
+    admin_update_category_post, admin_update_group_post, admin_update_prefix_post,
+    admin_update_profile_post, admin_update_qa_post, admin_user_force_logout_post,
+    admin_user_reset_password_post, admin_user_secondary_groups_post,
+};
 use crate::wave2_handlers::{
     account_export_download_get, account_export_request_post, admin_reaction_upsert_post,
     admin_smiley_pack_upload_post, command_palette_api_get, mod_staff_note_create_post,
@@ -343,11 +355,24 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/admin/boards", get(admin_boards_get))
         .route("/admin/categories", post(admin_create_category_post))
+        .route(
+            "/admin/categories/{id}/update",
+            post(admin_update_category_post),
+        )
+        .route(
+            "/admin/categories/{id}/delete",
+            post(admin_delete_category_post),
+        )
         .route("/admin/boards/create", post(admin_create_board_post))
         .route("/admin/boards/{id}/update", post(admin_update_board_post))
+        .route("/admin/boards/{id}/delete", post(admin_delete_board_post))
         .route(
             "/admin/boards/{id}/moderators",
             post(admin_board_moderators_post),
+        )
+        .route(
+            "/admin/boards/{id}/moderators/remove",
+            post(admin_remove_board_moderator_post),
         )
         .route(
             "/admin/boards/{id}/prefixes",
@@ -355,7 +380,17 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/admin/permissions", get(admin_permissions_get))
         .route("/admin/groups", post(admin_create_group_post))
+        .route("/admin/groups/{id}/update", post(admin_update_group_post))
+        .route("/admin/groups/{id}/delete", post(admin_delete_group_post))
         .route("/admin/profiles", post(admin_create_profile_post))
+        .route(
+            "/admin/profiles/{id}/update",
+            post(admin_update_profile_post),
+        )
+        .route(
+            "/admin/profiles/{id}/delete",
+            post(admin_delete_profile_post),
+        )
         .route(
             "/admin/permissions/global",
             post(admin_global_permission_post),
@@ -364,9 +399,29 @@ pub fn build_router(state: AppState) -> Router {
             "/admin/permissions/board",
             post(admin_board_permission_post),
         )
+        .route(
+            "/admin/permissions/matrix/global",
+            post(admin_permissions_matrix_global_post),
+        )
+        .route(
+            "/admin/permissions/matrix/board",
+            post(admin_permissions_matrix_board_post),
+        )
         .route("/admin/users", get(admin_users_get))
         .route("/admin/users/create", post(admin_create_user_post))
         .route("/admin/users/{id}/update", post(admin_update_user_post))
+        .route(
+            "/admin/users/{id}/secondary-groups",
+            post(admin_user_secondary_groups_post),
+        )
+        .route(
+            "/admin/users/{id}/force-logout",
+            post(admin_user_force_logout_post),
+        )
+        .route(
+            "/admin/users/{id}/reset-password",
+            post(admin_user_reset_password_post),
+        )
         .route(
             "/admin/users/{id}/reset-2fa",
             post(admin_reset_user_2fa_post),
@@ -382,8 +437,54 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin/fields/{id}/delete", post(admin_delete_field_post))
         .route("/admin/prefixes", post(admin_create_prefix_post))
         .route(
+            "/admin/prefixes/{id}/update",
+            post(admin_update_prefix_post),
+        )
+        .route(
             "/admin/prefixes/{id}/delete",
             post(admin_delete_prefix_post),
+        )
+        .route(
+            "/admin/reactions/{key}/toggle",
+            post(admin_toggle_reaction_post),
+        )
+        .route(
+            "/admin/reactions/{key}/delete",
+            post(admin_delete_reaction_post),
+        )
+        .route(
+            "/admin/announcements/{id}/update",
+            post(admin_update_announcement_post),
+        )
+        .route("/admin/qa/create", post(admin_create_qa_post))
+        .route("/admin/qa/{id}/update", post(admin_update_qa_post))
+        .route("/admin/qa/{id}/delete", post(admin_delete_qa_post))
+        .route(
+            "/admin/maintenance/schedule/{task_key}",
+            post(admin_schedule_update_post),
+        )
+        .route(
+            "/admin/maintenance/schedule/{task_key}/run",
+            post(admin_schedule_run_now_post),
+        )
+        .route(
+            "/admin/maintenance/test-storage",
+            post(admin_test_storage_post),
+        )
+        .route("/admin/maintenance/test-smtp", post(admin_test_smtp_post))
+        .route(
+            "/admin/maintenance/jobs/retry-dead",
+            post(admin_retry_dead_jobs_post),
+        )
+        .route("/admin/maintenance/jobs/prune", post(admin_prune_jobs_post))
+        .route("/admin/maintenance/db-analyze", post(admin_db_analyze_post))
+        .route(
+            "/admin/maintenance/purge-embed",
+            post(admin_purge_embed_post),
+        )
+        .route(
+            "/admin/maintenance/prune-orphan-blobs",
+            post(admin_prune_orphan_blobs_post),
         )
         .route("/admin/smileys", post(admin_create_smiley_post))
         .route("/admin/smileys/pack", post(admin_smiley_pack_upload_post))

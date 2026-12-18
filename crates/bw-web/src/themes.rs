@@ -90,6 +90,7 @@ pub struct LiveChromeMeta {
     pub unread_notifs_badge: String,
     pub visual_composer_enabled: bool,
     pub mentions_enabled: bool,
+    pub maintenance_mode: bool,
 }
 
 impl Default for LiveChromeMeta {
@@ -109,6 +110,7 @@ impl Default for LiveChromeMeta {
             unread_notifs_badge: "0".to_string(),
             visual_composer_enabled: true,
             mentions_enabled: true,
+            maintenance_mode: false,
         }
     }
 }

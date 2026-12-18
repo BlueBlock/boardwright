@@ -326,6 +326,12 @@ pub async fn new_topic_post(
     .await?;
 
     let attach_ids = parse_id_list(form.attachment_ids.as_deref());
+    let max_per_post = usize::try_from(ctx.settings.upload_max_per_post.max(1)).unwrap_or(10);
+    if attach_ids.len() > max_per_post {
+        return Err(WebError::BadRequest(format!(
+            "A post may include at most {max_per_post} attachments."
+        )));
+    }
     if !attach_ids.is_empty() && eval.can_board(Some(&sess.identity), "attachment.upload", bid) {
         MediaRepo::attach_drafts_to_post(
             &state.pool,
@@ -654,6 +660,12 @@ pub async fn reply_post(
     .await?;
 
     let attach_ids = parse_id_list(form.attachment_ids.as_deref());
+    let max_per_post = usize::try_from(ctx.settings.upload_max_per_post.max(1)).unwrap_or(10);
+    if attach_ids.len() > max_per_post {
+        return Err(WebError::BadRequest(format!(
+            "A post may include at most {max_per_post} attachments."
+        )));
+    }
     if !attach_ids.is_empty() && eval.can_board(Some(&sess.identity), "attachment.upload", bid) {
         MediaRepo::attach_drafts_to_post(
             &state.pool,
@@ -910,6 +922,7 @@ pub async fn edit_post_post(
     }
 
     let attach_ids = parse_id_list(form.attachment_ids.as_deref());
+    let max_per_post = usize::try_from(ctx.settings.upload_max_per_post.max(1)).unwrap_or(10);
     if !attach_ids.is_empty()
         && eval.can_board(
             Some(&sess.identity),
@@ -917,6 +930,17 @@ pub async fn edit_post_post(
             BoardId(post.board_id),
         )
     {
+        let existing_count =
+            MediaRepo::list_attachments_for_posts(&state.pool, &[PostId(updated.id)])
+                .await
+                .ok()
+                .and_then(|m| m.get(&PostId(updated.id)).map(Vec::len))
+                .unwrap_or(0);
+        if existing_count + attach_ids.len() > max_per_post {
+            return Err(WebError::BadRequest(format!(
+                "A post may include at most {max_per_post} attachments."
+            )));
+        }
         MediaRepo::attach_drafts_to_post(
             &state.pool,
             PostId(updated.id),
@@ -1379,6 +1403,50 @@ pub async fn attachment_upload_post(
     };
 
     let detected_mime = detect_mime_from_magic(&filename, &bytes);
+    // Enforce admin upload policy (`BP-047` / `BP-052`): allowed extensions + per-type size limits.
+    let ext = filename
+        .rsplit('.')
+        .next()
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let allowed_exts: Vec<String> = ctx
+        .settings
+        .upload_allowed_extensions
+        .split([',', ' ', ';'])
+        .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !allowed_exts.is_empty() && !ext.is_empty() && !allowed_exts.iter().any(|e| e == &ext) {
+        return Err(WebError::BadRequest(format!(
+            "File extension '.{ext}' is not permitted by site upload policy."
+        )));
+    }
+    let is_video = detected_mime.starts_with("video/");
+    let is_audio = detected_mime.starts_with("audio/");
+    if is_video && !ctx.settings.upload_video_enabled {
+        return Err(WebError::Forbidden(
+            "Video uploads are currently disabled by administrator policy.".to_string(),
+        ));
+    }
+    if is_audio && !ctx.settings.upload_audio_enabled {
+        return Err(WebError::Forbidden(
+            "Audio uploads are currently disabled by administrator policy.".to_string(),
+        ));
+    }
+    let max_mb = if is_video {
+        ctx.settings.upload_video_max_mb
+    } else if is_audio {
+        ctx.settings.upload_audio_max_mb
+    } else {
+        ctx.settings.upload_max_mb
+    };
+    let max_bytes = usize::try_from(max_mb.max(1)).unwrap_or(10) * 1024 * 1024;
+    if bytes.len() > max_bytes {
+        return Err(WebError::BadRequest(format!(
+            "Attachment exceeds the {max_mb} MB upload limit."
+        )));
+    }
+
     // Strip EXIF, GPS, XMP, and text metadata losslessly from JPEG/PNG/WebP uploads.
     let bytes = bytes::Bytes::from(strip_image_metadata(&detected_mime, &bytes));
     let mut sha = Sha256::new();

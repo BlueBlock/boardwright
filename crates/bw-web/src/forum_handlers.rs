@@ -329,6 +329,7 @@ pub fn build_live_chrome_meta(
         unread_notifs_badge: ctx.unread_notifs_badge.clone(),
         visual_composer_enabled: ctx.settings.feature_visual_composer,
         mentions_enabled: ctx.settings.feature_mentions,
+        maintenance_mode: ctx.settings.maintenance_mode,
     }
 }
 

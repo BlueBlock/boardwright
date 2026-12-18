@@ -36,6 +36,13 @@
         <input type="text" name="invite_code" required style="width: 100%; padding: 8px;">
       </label>
       {% endif %}
+      {% if qa_question %}
+      <input type="hidden" name="qa_id" value="{{ qa_id }}">
+      <label>
+        <span>Verification Question: <strong>{{ qa_question }}</strong></span><br>
+        <input type="text" name="qa_answer" required autocomplete="off" style="width: 100%; padding: 8px;">
+      </label>
+      {% endif %}
       <button class="bw-btn bw-btn--primary" type="submit">Register</button>
     </form>
   </div>

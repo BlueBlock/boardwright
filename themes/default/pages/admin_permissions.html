@@ -7,55 +7,154 @@
   <span>Groups &amp; Permissions</span>
 </nav>
 
-<div class="bw-toolbar" style="margin-bottom: 12px;">
-  <div class="bw-toolbar-group">
-    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
-    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
-    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
-    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/permissions') }}">Permissions</a>
-    <a class="bw-btn" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
-    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
-    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
-    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
-  </div>
-</div>
+{% set admin_tab = "permissions" %}
+{% include "partials/admin_nav.html" %}
+
+{% if notice -%}
+<div class="bw-flash-item bw-flash-item--info" style="margin-bottom: 12px;">{{ notice }}</div>
+{% endif -%}
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
-  <h1 style="margin-top: 0; font-size: 1.1rem;">Groups &amp; Profiles</h1>
-  <form method="post" action="{{ url_for('/admin/groups') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+  <h1 style="margin-top: 0; font-size: 1.1rem;">Groups</h1>
+  <form method="post" action="{{ url_for('/admin/groups') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="text" name="name" placeholder="New group name" required style="padding: 6px;">
+    <input type="text" name="badge_color" placeholder="Badge #hex" style="padding: 6px; width: 100px;">
     <label><input type="checkbox" name="is_staff" value="1"> Staff</label>
     <label><input type="checkbox" name="is_admin" value="1"> Admin</label>
     <label><input type="checkbox" name="require_2fa" value="1"> Require 2FA</label>
     <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Group</button>
   </form>
-  <form method="post" action="{{ url_for('/admin/profiles') }}" style="display: flex; gap: 6px;">
+
+  {% for g in groups -%}
+  <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 6px 0; border-top: 1px solid var(--bw-border-subtle);">
+    <form method="post" action="{{ url_for('/admin/groups/' ~ g.id ~ '/update') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <strong>#{{ g.id }}</strong>
+      <input type="text" name="name" value="{{ g.name }}" required style="padding: 4px; width: 150px;">
+      <input type="text" name="badge_color" value="{{ g.badge_color | default('', true) }}" placeholder="#hex" style="padding: 4px; width: 85px;">
+      <input type="number" name="min_posts" value="{{ g.min_posts | default('', true) }}" placeholder="Min posts" style="padding: 4px; width: 85px;">
+      <input type="number" name="sort_order" value="{{ g.sort_order }}" style="padding: 4px; width: 60px;">
+      <label><input type="checkbox" name="is_staff" value="1"{% if g.is_staff %} checked{% endif %}{% if g.is_system %} disabled{% endif %}> Staff</label>
+      <label><input type="checkbox" name="is_admin" value="1"{% if g.is_admin %} checked{% endif %}{% if g.is_system %} disabled{% endif %}> Admin</label>
+      <label><input type="checkbox" name="require_2fa" value="1"{% if g.require_2fa %} checked{% endif %}> Req 2FA</label>
+      <button class="bw-btn bw-btn--sm" type="submit">Save</button>
+    </form>
+    {% if not g.is_system -%}
+    <form method="post" action="{{ url_for('/admin/groups/' ~ g.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
+    {% else -%}
+    <small class="bw-text-muted">(System)</small>
+    {% endif -%}
+  </div>
+  {% endfor -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Permission Profiles</h2>
+  <form method="post" action="{{ url_for('/admin/profiles') }}" style="display: flex; gap: 6px; margin-bottom: 10px;">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="text" name="name" placeholder="New permission profile name" required style="padding: 6px;">
-    <button class="bw-btn bw-btn--sm" type="submit">Create Profile</button>
+    <button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Create Profile</button>
+  </form>
+  {% for p in profiles -%}
+  <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 5px 0; border-top: 1px solid var(--bw-border-subtle);">
+    <form method="post" action="{{ url_for('/admin/profiles/' ~ p.id ~ '/update') }}" style="display: flex; gap: 6px; align-items: center;">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <strong>#{{ p.id }}</strong>
+      <input type="text" name="name" value="{{ p.name }}" required style="padding: 4px;">
+      <button class="bw-btn bw-btn--sm" type="submit">Rename</button>
+    </form>
+    {% if not p.is_system -%}
+    <form method="post" action="{{ url_for('/admin/profiles/' ~ p.id ~ '/delete') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="bw-btn bw-btn--sm" type="submit">Delete</button>
+    </form>
+    {% else -%}
+    <small class="bw-text-muted">(System)</small>
+    {% endif -%}
+  </div>
+  {% endfor -%}
+</section>
+
+<section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
+  <h2 style="margin-top: 0; font-size: 1.05rem;">Visual Global Permissions Matrix</h2>
+  <form method="post" action="{{ url_for('/admin/permissions/matrix/global') }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div style="overflow-x: auto;">
+      <table class="bw-table">
+        <thead>
+          <tr>
+            <th>Permission Key</th>
+            {% for g in groups -%}<th>{{ g.name }}</th>{% endfor -%}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in global_matrix -%}
+          <tr>
+            <td><code>{{ row.key }}</code></td>
+            {% for cell in row.cells -%}
+            <td>
+              <select name="perm_{{ cell.group_id }}__{{ row.key }}" style="padding: 3px; font-size: 0.82rem;">
+                <option value="inherit"{% if cell.effect == 'inherit' %} selected{% endif %}>Inherit</option>
+                <option value="allow"{% if cell.effect == 'allow' %} selected{% endif %}>Allow</option>
+                <option value="deny"{% if cell.effect == 'deny' %} selected{% endif %}>Deny</option>
+              </select>
+            </td>
+            {% endfor -%}
+          </tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+    <div style="margin-top: 10px;"><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Global Matrix</button></div>
   </form>
 </section>
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
-  <h2 style="margin-top: 0; font-size: 1.05rem;">Edit Permissions</h2>
-  <form method="post" action="{{ url_for('/admin/permissions/global') }}" style="display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px;">
+  <div class="bw-toolbar" style="margin-bottom: 10px;">
+    <h2 style="margin: 0; font-size: 1.05rem;">Visual Board Permissions Matrix</h2>
+    <form method="get" action="{{ url_for('/admin/permissions') }}" style="display: flex; gap: 6px; align-items: center;">
+      <label>Profile:
+        <select name="matrix_profile_id">
+          {% for p in profiles -%}<option value="{{ p.id }}"{% if p.id == matrix_profile_id %} selected{% endif %}>{{ p.name }}</option>{% endfor -%}
+        </select>
+      </label>
+      <button class="bw-btn bw-btn--sm" type="submit">Load Profile</button>
+    </form>
+  </div>
+  <form method="post" action="{{ url_for('/admin/permissions/matrix/board') }}">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <span>Global:</span>
-    <select name="group_id">{% for g in groups -%}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor -%}</select>
-    <select name="permission_key">{% for k in global_keys -%}<option value="{{ k }}">{{ k }}</option>{% endfor -%}</select>
-    <select name="effect"><option value="allow">Allow</option><option value="deny">Deny</option><option value="inherit">Inherit</option></select>
-    <button class="bw-btn bw-btn--sm" type="submit">Save Global</button>
-  </form>
-
-  <form method="post" action="{{ url_for('/admin/permissions/board') }}" style="display: flex; gap: 6px; flex-wrap: wrap;">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <span>Board:</span>
-    <select name="profile_id">{% for p in profiles -%}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor -%}</select>
-    <select name="group_id">{% for g in groups -%}<option value="{{ g.id }}">{{ g.name }}</option>{% endfor -%}</select>
-    <select name="permission_key">{% for k in board_keys -%}<option value="{{ k }}">{{ k }}</option>{% endfor -%}</select>
-    <select name="effect"><option value="allow">Allow</option><option value="deny">Deny</option><option value="inherit">Inherit</option></select>
-    <button class="bw-btn bw-btn--sm" type="submit">Save Board</button>
+    <input type="hidden" name="profile_id" value="{{ matrix_profile_id }}">
+    <div style="overflow-x: auto;">
+      <table class="bw-table">
+        <thead>
+          <tr>
+            <th>Board Permission Key</th>
+            {% for g in groups -%}<th>{{ g.name }}</th>{% endfor -%}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in board_matrix -%}
+          <tr>
+            <td><code>{{ row.key }}</code></td>
+            {% for cell in row.cells -%}
+            <td>
+              <select name="perm_{{ cell.group_id }}__{{ row.key }}" style="padding: 3px; font-size: 0.82rem;">
+                <option value="inherit"{% if cell.effect == 'inherit' %} selected{% endif %}>Inherit</option>
+                <option value="allow"{% if cell.effect == 'allow' %} selected{% endif %}>Allow</option>
+                <option value="deny"{% if cell.effect == 'deny' %} selected{% endif %}>Deny</option>
+              </select>
+            </td>
+            {% endfor -%}
+          </tr>
+          {% endfor -%}
+        </tbody>
+      </table>
+    </div>
+    <div style="margin-top: 10px;"><button class="bw-btn bw-btn--primary bw-btn--sm" type="submit">Save Board Matrix</button></div>
   </form>
 </section>
 

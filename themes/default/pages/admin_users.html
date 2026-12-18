@@ -7,18 +7,12 @@
   <span>Users &amp; Invites</span>
 </nav>
 
-<div class="bw-toolbar" style="margin-bottom: 12px;">
-  <div class="bw-toolbar-group">
-    <a class="bw-btn" href="{{ url_for('/admin') }}">Overview</a>
-    <a class="bw-btn" href="{{ url_for('/admin/settings') }}">Settings</a>
-    <a class="bw-btn" href="{{ url_for('/admin/boards') }}">Boards</a>
-    <a class="bw-btn" href="{{ url_for('/admin/permissions') }}">Permissions</a>
-    <a class="bw-btn bw-btn--primary" href="{{ url_for('/admin/users') }}">Users &amp; Invites</a>
-    <a class="bw-btn" href="{{ url_for('/admin/fields') }}">Fields, Prefixes &amp; Smileys</a>
-    <a class="bw-btn" href="{{ url_for('/admin/themes') }}">Themes</a>
-    <a class="bw-btn" href="{{ url_for('/admin/plugins') }}">Plugins</a>
-  </div>
-</div>
+{% set admin_tab = "users" %}
+{% include "partials/admin_nav.html" %}
+
+{% if notice -%}
+<div class="bw-flash-item bw-flash-item--info" style="margin-bottom: 12px;">{{ notice }}</div>
+{% endif -%}
 
 <section class="bw-panel" style="padding: 16px; margin-bottom: 16px;">
   <h1 style="margin-top: 0; font-size: 1.1rem;">Create User</h1>
@@ -70,26 +64,43 @@
 </section>
 
 <section class="bw-panel" style="padding: 16px;">
-  <h2 style="margin-top: 0; font-size: 1.05rem;">Users</h2>
+  <div class="bw-toolbar" style="margin-bottom: 10px;">
+    <h2 style="margin: 0; font-size: 1.05rem;">Users ({{ total_users }})</h2>
+    <div class="bw-toolbar-group" style="flex-wrap: wrap;">
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'all' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/users?filter=all') }}">All</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'pending' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/users?filter=pending') }}">Pending Approval</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'staff' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/users?filter=staff') }}">Staff</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'bots' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/users?filter=bots') }}">Bots</a>
+      <a class="bw-btn bw-btn--sm{% if active_filter == 'deactivated' %} bw-btn--primary{% endif %}" href="{{ url_for('/admin/users?filter=deactivated') }}">Deactivated</a>
+    </div>
+  </div>
   <form method="get" action="{{ url_for('/admin/users') }}" style="display: flex; gap: 6px; margin-bottom: 10px;">
-    <input type="text" name="q" value="{{ search_query }}" placeholder="Search username/email..." style="padding: 6px;">
+    <input type="hidden" name="filter" value="{{ active_filter }}">
+    <input type="text" name="q" value="{{ search_query }}" placeholder="Search username/display name/email..." style="padding: 6px; min-width: 240px;">
     <button class="bw-btn bw-btn--sm" type="submit">Search</button>
   </form>
   <table class="bw-table">
-    <thead><tr><th>User</th><th>Email</th><th>Status &amp; Group</th><th>Security</th></tr></thead>
+    <thead><tr><th>User &amp; Auth</th><th>Email &amp; Last Active</th><th>Status &amp; Groups</th><th>Security Actions</th></tr></thead>
     <tbody>
       {% for u in users -%}
       <tr>
         <td>
-          {{ u.display_name }} (@{{ u.username }})
-          {% if u.allowed_ip_count and u.allowed_ip_count > 0 -%}<span class="bw-badge" title="Login restricted to {{ u.allowed_ip_count }} IP/CIDR entry(s)">IP Lock ({{ u.allowed_ip_count }})</span>{% endif -%}
+          <strong>{{ u.display_name }}</strong> (@{{ u.username }})
+          <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px;">
+            {% if u.totp_enabled -%}<span class="bw-badge">2FA</span>{% endif -%}
+            {% if u.passkey_count > 0 -%}<span class="bw-badge">Passkeys: {{ u.passkey_count }}</span>{% endif -%}
+            {% if u.allowed_ip_count and u.allowed_ip_count > 0 -%}<span class="bw-badge">IP Lock ({{ u.allowed_ip_count }})</span>{% endif -%}
+          </div>
         </td>
-        <td>{{ u.email }}</td>
+        <td>
+          <div>{{ u.email }}</div>
+          <small class="bw-text-muted">Last active: {{ u.last_active_label }}</small>
+        </td>
         <td>
           <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/update') }}" style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input type="hidden" name="is_bot_present" value="1">
-            <input type="text" name="display_name" value="{{ u.display_name }}" aria-label="Display Name" style="padding: 4px; width: 150px;">
+            <input type="text" name="display_name" value="{{ u.display_name }}" aria-label="Display Name" style="padding: 4px; width: 140px;">
             <select name="status">
               <option value="active"{% if u.status == 'active' %} selected{% endif %}>active</option>
               <option value="pending_approval"{% if u.status == 'pending_approval' %} selected{% endif %}>pending_approval</option>
@@ -102,9 +113,27 @@
             <label style="display: inline-flex; align-items: center; gap: 3px; font-size: 0.82rem;"><input type="checkbox" name="is_bot" value="1"{% if u.is_bot %} checked{% endif %}> Bot</label>
             <button class="bw-btn bw-btn--sm" type="submit">Save</button>
           </form>
+          <details style="margin-top: 4px;">
+            <summary style="cursor: pointer; font-size: 0.8rem;">Secondary Groups ({{ u.secondary_group_ids | length }})</summary>
+            <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/secondary-groups') }}" style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 4px;">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              {% for g in groups -%}
+              <label style="font-size: 0.8rem;"><input type="checkbox" name="group_id" value="{{ g.id }}"{% if g.id in u.secondary_group_ids %} checked{% endif %}> {{ g.name }}</label>
+              {% endfor -%}
+              <button class="bw-btn bw-btn--sm" type="submit">Save Groups</button>
+            </form>
+          </details>
         </td>
         <td>
           <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+            <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/force-logout') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Force Logout</button>
+            </form>
+            <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/reset-password') }}">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="bw-btn bw-btn--sm" type="submit">Reset Password</button>
+            </form>
             <details>
               <summary class="bw-btn bw-btn--sm" style="cursor: pointer;">Reset 2FA</summary>
               <form method="post" action="{{ url_for('/admin/users/' ~ u.id ~ '/reset-2fa') }}" style="display: flex; gap: 4px; align-items: center; margin-top: 4px; flex-wrap: wrap;">
@@ -125,5 +154,14 @@
       {% endfor -%}
     </tbody>
   </table>
+  {% if total_pages > 1 -%}
+  <div class="bw-toolbar" style="margin-top: 10px;">
+    <span>Page {{ page }} of {{ total_pages }}</span>
+    <div class="bw-toolbar-group">
+      {% if page > 1 -%}<a class="bw-btn bw-btn--sm" href="{{ url_for('/admin/users?filter=' ~ active_filter ~ '&q=' ~ search_query ~ '&page=' ~ (page - 1)) }}">&larr; Prev</a>{% endif -%}
+      {% if page < total_pages -%}<a class="bw-btn bw-btn--sm" href="{{ url_for('/admin/users?filter=' ~ active_filter ~ '&q=' ~ search_query ~ '&page=' ~ (page + 1)) }}">Next &rarr;</a>{% endif -%}
+    </div>
+  </div>
+  {% endif -%}
 </section>
 {% endblock %}

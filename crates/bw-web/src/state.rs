@@ -137,6 +137,8 @@ pub struct AppState {
     pub dev_switcher_users: Arc<ArcSwap<Vec<DevSwitcherUser>>>,
     pub metrics: Arc<RuntimeMetrics>,
     pub live_tx: broadcast::Sender<LiveEvent>,
+    pub sse_active_subscribers: Arc<std::sync::atomic::AtomicUsize>,
+    pub sse_lagged_events: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AppState {
@@ -241,6 +243,8 @@ impl AppState {
             dev_switcher_users: Arc::new(ArcSwap::from_pointee(Vec::new())),
             metrics: Arc::new(RuntimeMetrics::default()),
             live_tx,
+            sse_active_subscribers: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            sse_lagged_events: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         })
     }
 
