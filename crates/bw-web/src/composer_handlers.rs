@@ -388,6 +388,12 @@ pub async fn new_topic_post(
     }
 
     if is_approved {
+        let _ = state.live_tx.send(LiveEvent::BoardActivity {
+            board_id: bid.0,
+            topic_id: topic.id,
+            post_id: first_post.id,
+            author_id: Some(sess.user.id),
+        });
         dispatch_post_notifications(
             &state,
             &ctx,
@@ -661,7 +667,14 @@ pub async fn reply_post(
             topic_id: tid.0,
             board_id: bid.0,
             post_id: post.id,
+            author_id: Some(sess.user.id),
             author_name: sess.user.display_name.clone(),
+        });
+        let _ = state.live_tx.send(LiveEvent::BoardActivity {
+            board_id: bid.0,
+            topic_id: tid.0,
+            post_id: post.id,
+            author_id: Some(sess.user.id),
         });
         dispatch_post_notifications(
             &state,
@@ -1769,6 +1782,9 @@ async fn dispatch_post_notifications(
         .await;
         let _ = state.live_tx.send(LiveEvent::UserAlert {
             user_id: target_id.0,
+            kind: "mention".to_string(),
+            title: format!("{actor_name} mentioned you"),
+            url: state.urls.url_for(&format!("/posts/{}", post_id.0)),
         });
     }
 
@@ -1797,7 +1813,12 @@ async fn dispatch_post_notifications(
                     serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
                 )
                 .await;
-                let _ = state.live_tx.send(LiveEvent::UserAlert { user_id: uid.0 });
+                let _ = state.live_tx.send(LiveEvent::UserAlert {
+                    user_id: uid.0,
+                    kind: "alert".to_string(),
+                    title: format!("{actor_name} started a new topic"),
+                    url: state.urls.url_for(&format!("/posts/{}", post_id.0)),
+                });
             }
         }
     } else if let Ok(subs) =
@@ -1823,7 +1844,12 @@ async fn dispatch_post_notifications(
                 serde_json::json!({ "actor_name": actor_name, "topic_id": topic_id.0 }),
             )
             .await;
-            let _ = state.live_tx.send(LiveEvent::UserAlert { user_id: uid.0 });
+            let _ = state.live_tx.send(LiveEvent::UserAlert {
+                user_id: uid.0,
+                kind: "alert".to_string(),
+                title: format!("{actor_name} replied to a watched topic"),
+                url: state.urls.url_for(&format!("/posts/{}", post_id.0)),
+            });
         }
     }
 }

@@ -23,7 +23,7 @@ use bw_db::jobs::JobsRepo;
 use bw_db::moderation::AuditRepo;
 use bw_db::wave2::{DataExportRepo, StaffNoteRepo};
 use bw_plugins::reactions::ReactionsRepo;
-use futures_util::stream::{self, Stream};
+use futures_util::stream;
 use serde::Deserialize;
 use sqlx::types::ipnetwork::IpNetwork;
 use zip::write::SimpleFileOptions;
@@ -39,6 +39,11 @@ use crate::state::{AppState, LiveEvent};
 pub struct SseQuery {
     #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
     pub topic_id: Option<i64>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub board_id: Option<i64>,
+    #[serde(default, deserialize_with = "crate::serde_form::empty_string_as_none")]
+    pub pm_id: Option<i64>,
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -74,16 +79,31 @@ pub struct CsrfNextForm {
     pub next: Option<String>,
 }
 
-/// Optional RBAC-checked Server-Sent Events stream for non-intrusive live reply banners
-/// and unread notification/PM badge updates.
+/// Optional RBAC-checked Server-Sent Events stream for non-intrusive live reply banners,
+/// unread notification/PM/mod badge updates, open-thread awareness, and board/PM activity.
 pub async fn sse_events_get(
     State(state): State<AppState>,
     Extension(auth): Extension<AuthContext>,
     Query(q): Query<SseQuery>,
-) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, WebError> {
+) -> Result<Response, WebError> {
     let ctx = load_viewer_context(&state, &auth).await?;
+    if !ctx.settings.live_updates_enabled {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+    if let Some(ref sess) = auth.session
+        && sess.user.live_updates_mode == "off"
+    {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    }
+
     let eval = ctx.evaluator();
     let viewer = auth.session.as_ref().map(|s| &s.identity);
+    let viewer_user_id = auth.session.as_ref().map(|s| s.user.id);
+    let viewer_is_staff = auth
+        .session
+        .as_ref()
+        .is_some_and(|s| s.identity.is_staff || s.identity.is_admin);
+    let mod_badge_enabled = ctx.settings.live_updates_mod_badge;
 
     let subscribed_topic = if let Some(tid) = q.topic_id.filter(|&id| id > 0) {
         let Some(topic) = ForumRepo::get_topic(&state.pool, TopicId(tid)).await? else {
@@ -97,46 +117,289 @@ pub async fn sse_events_get(
         None
     };
 
-    let viewer_user_id = auth.session.as_ref().map(|s| s.user.id);
+    let subscribed_board = if let Some(bid) = q.board_id.filter(|&id| id > 0) {
+        if !eval.can_board(viewer, "board.view", BoardId(bid)) {
+            return Err(WebError::NotFound("Board not found".to_string()));
+        }
+        Some(bid)
+    } else {
+        None
+    };
+
+    let subscribed_pm = if let Some(cid) = q.pm_id.filter(|&id| id > 0) {
+        let Some(ref sess) = auth.session else {
+            return Err(WebError::Unauthorized(
+                "Authentication required".to_string(),
+            ));
+        };
+        if bw_db::pm::PmRepo::get_conversation_for_user(&state.pool, cid, sess.user.user_id())
+            .await?
+            .is_none()
+        {
+            return Err(WebError::NotFound("Conversation not found".to_string()));
+        }
+        Some(cid)
+    } else {
+        None
+    };
+
+    let allowed_board_ids: std::collections::HashSet<i64> =
+        ctx.allowed_boards.iter().map(|b| b.0).collect();
+    let subscribe_activity_bar = matches!(
+        q.scope.as_deref(),
+        Some("index" | "board" | "unread" | "recent")
+    ) || subscribed_board.is_some();
+
     let rx = state.live_tx.subscribe();
 
-    let event_stream = stream::unfold(rx, move |mut rx| async move {
-        loop {
-            match rx.recv().await {
-                Ok(LiveEvent::TopicReply {
-                    topic_id,
-                    board_id,
-                    post_id,
-                    author_name,
-                }) => {
-                    if subscribed_topic == Some((topic_id, board_id)) {
-                        let payload = serde_json::json!({
-                            "topic_id": topic_id,
-                            "post_id": post_id,
-                            "author_name": author_name,
-                        })
-                        .to_string();
-                        let ev = Event::default().event("topic_reply").data(payload);
-                        return Some((Ok(ev), rx));
+    let event_stream = stream::unfold(rx, move |mut rx| {
+        let allowed_boards = allowed_board_ids.clone();
+        async move {
+            loop {
+                match rx.recv().await {
+                    Ok(LiveEvent::TopicReply {
+                        topic_id,
+                        board_id,
+                        post_id,
+                        author_id,
+                        author_name,
+                    }) => {
+                        if viewer_user_id.is_some() && viewer_user_id == author_id {
+                            continue;
+                        }
+                        if subscribed_topic == Some((topic_id, board_id)) {
+                            let payload = serde_json::json!({
+                                "topic_id": topic_id,
+                                "post_id": post_id,
+                                "author_name": author_name,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("topic_reply").data(payload);
+                            return Some((Ok::<Event, Infallible>(ev), rx));
+                        }
                     }
-                }
-                Ok(LiveEvent::UserAlert { user_id }) => {
-                    if viewer_user_id == Some(user_id) {
-                        let ev = Event::default().event("alert_update").data("1");
-                        return Some((Ok(ev), rx));
+                    Ok(LiveEvent::UserAlert {
+                        user_id,
+                        kind,
+                        title,
+                        url,
+                    }) => {
+                        if viewer_user_id == Some(user_id) {
+                            let payload = serde_json::json!({
+                                "kind": kind,
+                                "title": title,
+                                "url": url,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("user_alert").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
                     }
+                    Ok(LiveEvent::BoardActivity {
+                        board_id,
+                        topic_id,
+                        post_id,
+                        author_id,
+                    }) => {
+                        if viewer_user_id.is_some() && viewer_user_id == author_id {
+                            continue;
+                        }
+                        if !allowed_boards.contains(&board_id) {
+                            continue;
+                        }
+                        let matches_board = subscribed_board.is_none_or(|bid| bid == board_id);
+                        if subscribe_activity_bar && matches_board {
+                            let payload = serde_json::json!({
+                                "board_id": board_id,
+                                "topic_id": topic_id,
+                                "post_id": post_id,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("board_activity").data(payload);
+                            return Some((Ok(ev), rx));
+                        } else if viewer_user_id.is_some() {
+                            let payload = serde_json::json!({
+                                "board_id": board_id,
+                                "topic_id": topic_id,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("unread_bump").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Ok(LiveEvent::TopicLockChanged {
+                        topic_id,
+                        board_id,
+                        is_locked,
+                        actor_id,
+                    }) => {
+                        if viewer_user_id.is_some() && viewer_user_id == actor_id {
+                            continue;
+                        }
+                        if subscribed_topic == Some((topic_id, board_id)) {
+                            let payload = serde_json::json!({
+                                "topic_id": topic_id,
+                                "is_locked": is_locked,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("topic_lock").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Ok(LiveEvent::PostEdited {
+                        topic_id,
+                        board_id,
+                        post_id,
+                        editor_id,
+                        editor_name,
+                    }) => {
+                        if viewer_user_id.is_some() && viewer_user_id == editor_id {
+                            continue;
+                        }
+                        if subscribed_topic == Some((topic_id, board_id)) {
+                            let payload = serde_json::json!({
+                                "topic_id": topic_id,
+                                "post_id": post_id,
+                                "editor_name": editor_name,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("post_edited").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Ok(LiveEvent::PostDeleted {
+                        topic_id,
+                        board_id,
+                        post_id,
+                        actor_id,
+                        is_deleted,
+                    }) => {
+                        if viewer_user_id.is_some() && viewer_user_id == actor_id {
+                            continue;
+                        }
+                        if subscribed_topic == Some((topic_id, board_id)) {
+                            let payload = serde_json::json!({
+                                "topic_id": topic_id,
+                                "post_id": post_id,
+                                "is_deleted": is_deleted,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("post_deleted").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Ok(LiveEvent::PmMessage {
+                        conversation_id,
+                        message_id,
+                        sender_id,
+                        sender_name,
+                        recipient_ids,
+                    }) => {
+                        if viewer_user_id == Some(sender_id) {
+                            continue;
+                        }
+                        if subscribed_pm == Some(conversation_id)
+                            && viewer_user_id.is_some_and(|uid| recipient_ids.contains(&uid))
+                        {
+                            let payload = serde_json::json!({
+                                "conversation_id": conversation_id,
+                                "message_id": message_id,
+                                "sender_name": sender_name,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("pm_message").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Ok(LiveEvent::ReactionUpdate {
+                        topic_id,
+                        board_id,
+                        post_id,
+                        reaction_key,
+                        count,
+                        actor_id,
+                    }) => {
+                        if viewer_user_id.is_some() && viewer_user_id == actor_id {
+                            continue;
+                        }
+                        if subscribed_topic == Some((topic_id, board_id)) {
+                            let payload = serde_json::json!({
+                                "post_id": post_id,
+                                "reaction_key": reaction_key,
+                                "count": count,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("reaction_update").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Ok(LiveEvent::PollUpdate {
+                        topic_id,
+                        board_id,
+                        poll_id,
+                        total_voters,
+                        choices,
+                        actor_id,
+                    }) => {
+                        if viewer_user_id.is_some() && viewer_user_id == actor_id {
+                            continue;
+                        }
+                        if subscribed_topic == Some((topic_id, board_id)) {
+                            let choices_json = choices.map(|list| {
+                                list.into_iter()
+                                    .map(|(id, votes, pct)| {
+                                        serde_json::json!({
+                                            "id": id,
+                                            "vote_count": votes,
+                                            "pct": pct,
+                                        })
+                                    })
+                                    .collect::<Vec<_>>()
+                            });
+                            let payload = serde_json::json!({
+                                "poll_id": poll_id,
+                                "total_voters": total_voters,
+                                "choices": choices_json,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("poll_update").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Ok(LiveEvent::ModQueueUpdate { delta, kind }) => {
+                        if viewer_is_staff && mod_badge_enabled {
+                            let payload = serde_json::json!({
+                                "delta": delta,
+                                "kind": kind,
+                            })
+                            .to_string();
+                            let ev = Event::default().event("mod_queue").data(payload);
+                            return Some((Ok(ev), rx));
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
             }
         }
     });
 
-    Ok(Sse::new(event_stream).keep_alive(
-        KeepAlive::new()
-            .interval(Duration::from_secs(25))
-            .text("ping"),
-    ))
+    let mut resp = Sse::new(event_stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(25))
+                .text("ping"),
+        )
+        .into_response();
+    resp.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
+    resp.headers_mut().insert(
+        header::HeaderName::from_static("x-accel-buffering"),
+        HeaderValue::from_static("no"),
+    );
+    Ok(resp)
 }
 
 /// Returns RBAC-filtered board list and navigation shortcuts for the `Ctrl+K` / `/` Command Palette.

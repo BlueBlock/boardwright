@@ -501,6 +501,7 @@ async fn command_palette_rbac_and_sse_live_events(pool: PgPool) {
         topic_id: pub_topic.id,
         board_id: pub_board.id,
         post_id: 999,
+        author_id: None,
         author_name: "Tester".to_string(),
     });
     let chunk = tokio::time::timeout(std::time::Duration::from_secs(3), stream.next())

@@ -3338,3 +3338,94 @@ html[data-color-scheme="midnight"] .bw-topic-row.is-unread {
     text-align: center;
   }
 }
+
+/* ==========================================================================
+   v1.5.8 Phase 2: Sticky Live Reply Pill, Collision Warning & Live Toggle
+   ========================================================================== */
+.bw-live-pill {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 880;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  max-width: calc(100vw - 24px);
+  padding: 8px 14px;
+  background: var(--bw-bg-elevated, var(--bw-bg-surface));
+  color: var(--bw-text-primary);
+  border: 1px var(--bw-border-style) var(--bw-accent);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  font-size: 0.86rem;
+}
+
+.bw-live-pill[hidden] {
+  display: none;
+}
+
+.bw-live-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bw-success, #22c55e);
+  flex-shrink: 0;
+}
+
+.bw-live-toggle {
+  font-variant-numeric: tabular-nums;
+}
+
+.bw-live-toggle.is-paused {
+  opacity: 0.78;
+  border-style: dashed;
+}
+
+.bw-live-conn-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--bw-radius-sm);
+  background: var(--bw-warning-soft);
+  color: var(--bw-warning);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.bw-collision-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bw-collision-warning[hidden] {
+  display: none;
+}
+
+.bw-post.is-live-removed {
+  opacity: 0.6;
+}
+
+.bw-live-refresh-chip {
+  margin-left: 6px;
+}
+
+.bw-pref-notif-box {
+  padding: 10px 12px;
+  border: 1px solid var(--bw-border-subtle);
+  border-radius: var(--bw-radius-sm);
+  background: var(--bw-bg-subtle);
+}
+
+@media (max-width: 720px) {
+  .bw-live-pill {
+    border-radius: var(--bw-radius-md);
+    bottom: 10px;
+    padding: 8px 10px;
+    justify-content: center;
+  }
+}

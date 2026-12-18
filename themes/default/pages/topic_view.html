@@ -73,6 +73,10 @@
       {% if topic.author_id -%}
       <a class="bw-btn bw-btn--sm{% if author_filter == topic.author_id %} bw-btn--primary{% endif %}" href="{{ topic.base_url }}?author={{ topic.author_id }}">OP Only</a>
       {% endif -%}
+      {% if theme.live.enabled -%}
+      <button type="button" class="bw-btn bw-btn--sm bw-live-toggle" data-bw-live-toggle aria-pressed="false" title="Pause or resume live updates">Live &#9679;</button>
+      <span id="bw-live-conn-status" class="bw-live-conn-status" hidden>Reconnecting&hellip;</span>
+      {% endif -%}
     </div>
     <details class="bw-more-tools"{% if reader_mode or gallery_mode or topic_search_q %} open{% endif %}>
       <summary class="bw-btn bw-btn--sm">Thread Tools</summary>
@@ -282,9 +286,12 @@
 </details>
 {% endif -%}
 
-<div id="bw-live-reply-banner" class="bw-alert bw-alert--info bw-live-banner" data-bw-sse-topic="{{ topic.id }}" hidden>
+<div id="bw-live-reply-pill" class="bw-live-pill" data-bw-sse-topic="{{ topic.id }}" role="status" aria-live="polite" hidden>
+  <span class="bw-live-pill-dot" aria-hidden="true"></span>
   <span data-bw-live-reply-text>New replies posted</span>
-  <a class="bw-btn bw-btn--sm bw-btn--primary" href="{{ topic.base_url }}">Click to reload</a>
+  <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" data-bw-live-load>Load</button>
+  <a class="bw-btn bw-btn--sm bw-btn--primary" data-bw-live-next-page href="{{ url_for('/topics/' ~ topic.id ~ '/unread') }}" hidden>Next Page &rarr;</a>
+  <button type="button" class="bw-btn bw-btn--sm bw-live-toggle" data-bw-live-toggle aria-pressed="false" title="Pause or resume live updates">Live &#9679;</button>
 </div>
 
 <div class="bw-toolbar">
@@ -423,6 +430,13 @@
         <div class="bw-dropzone-overlay" aria-hidden="true">Drop files to attach</div>
       </div>
       <div class="bw-attach-tray" data-bw-attach-tray hidden></div>
+    </div>
+    <div id="bw-live-lock-notice" class="bw-alert bw-alert--warn" role="alert" hidden>
+      This topic was just locked. Your unsaved draft is preserved above so you can copy it safely.
+    </div>
+    <div id="bw-reply-collision-warning" class="bw-alert bw-alert--info bw-collision-warning" role="status" hidden>
+      <span data-bw-collision-text>New replies were posted while you were typing.</span>
+      <button type="button" class="bw-btn bw-btn--sm bw-btn--primary" data-bw-live-load>Load to review</button>
     </div>
     <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
       <button class="bw-btn bw-btn--primary" type="submit">Post Reply</button>

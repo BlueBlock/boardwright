@@ -692,6 +692,7 @@
 
       function canUseVisual() {
         return Boolean(
+          document.body.getAttribute("data-bw-visual-enabled") !== "0" &&
           visualPane &&
           window.BoardwrightVisualEditor &&
           typeof window.BoardwrightVisualEditor.create === "function" &&
@@ -1255,38 +1256,663 @@
   }
 
   function initLiveSseUpdates() {
-    if (typeof window.EventSource !== "function") return;
-    const baseUrl = document.body.getAttribute("data-bw-sse-url");
-    if (!baseUrl) return;
-    const banner = document.getElementById("bw-live-reply-banner");
-    const bannerText = banner ? banner.querySelector("[data-bw-live-reply-text]") : null;
-    const topicId = banner ? banner.getAttribute("data-bw-sse-topic") : null;
-    const notifBadge = document.getElementById("bw-nav-notifs");
-    if (!topicId && !notifBadge) return;
+    const baseUrl = document.body.getAttribute("data-bw-sse-url") || "";
+    const catchupUrl = document.body.getAttribute("data-bw-catchup-url") || "";
+    const liveMode = (document.body.getAttribute("data-bw-live-mode") || "banner").toLowerCase();
+    const isAuth = document.body.getAttribute("data-bw-authenticated") === "1";
 
-    const url = topicId ? `${baseUrl}?topic_id=${encodeURIComponent(topicId)}` : baseUrl;
-    let newReplies = 0;
+    // Explicit opt-in Browser Notification permission button inside /settings/preferences only
+    // (never auto-prompts on page load per NON_GOALS.md #8).
+    const permBtn = document.querySelector("[data-bw-request-notif-perm]");
+    const permStatus = document.querySelector("[data-bw-notif-perm-status]");
+    if (permBtn) {
+      const updatePermLabel = () => {
+        if (!permStatus) return;
+        if (typeof window.Notification === "undefined") {
+          permStatus.textContent = "Browser notifications are not supported in this browser.";
+          permBtn.disabled = true;
+        } else if (Notification.permission === "granted") {
+          permStatus.textContent = "Browser permission granted.";
+        } else if (Notification.permission === "denied") {
+          permStatus.textContent = "Browser notifications are blocked in browser site settings.";
+        } else {
+          permStatus.textContent = "Permission not requested yet.";
+        }
+      };
+      updatePermLabel();
+      permBtn.addEventListener("click", async () => {
+        if (typeof window.Notification === "undefined") return;
+        try {
+          await Notification.requestPermission();
+        } catch (_) {}
+        updatePermLabel();
+      });
+    }
+
+    if (liveMode === "off" || !baseUrl) return;
+    if (typeof window.EventSource !== "function") return;
+
+    const pill = document.getElementById("bw-live-reply-pill");
+    const pillText = pill ? pill.querySelector("[data-bw-live-reply-text]") : null;
+    const loadButtons = Array.from(document.querySelectorAll("[data-bw-live-load]"));
+    const nextPageLink = pill ? pill.querySelector("[data-bw-live-next-page]") : null;
+    const collisionBanner = document.getElementById("bw-reply-collision-warning");
+    const collisionText = collisionBanner ? collisionBanner.querySelector("[data-bw-collision-text]") : null;
+    const lockNotice = document.getElementById("bw-live-lock-notice");
+    const postList = document.getElementById("bw-post-list");
+    const connStatus = document.getElementById("bw-live-conn-status");
+    const activityBar = document.getElementById("bw-live-activity-bar");
+    const activityText = activityBar ? activityBar.querySelector("[data-bw-activity-text]") : null;
+    const pmList = document.getElementById("bw-pm-list");
+    const pmPill = document.getElementById("bw-live-pm-pill");
+    const pmPillText = pmPill ? pmPill.querySelector("[data-bw-live-pm-text]") : null;
+
+    const topicId = (pill && pill.getAttribute("data-bw-sse-topic")) || (postList && postList.getAttribute("data-topic-id")) || "";
+    const boardId = (activityBar && activityBar.getAttribute("data-bw-sse-board")) || "";
+    const scope = (activityBar && activityBar.getAttribute("data-bw-sse-scope")) || "";
+    const pmId = (pmList && pmList.getAttribute("data-pm-id")) || "";
+
+    const notifBadge = document.getElementById("bw-nav-notifs");
+    const pmBadge = document.getElementById("bw-nav-pms");
+    const unreadBadge = document.getElementById("bw-nav-unread");
+    const modBadge = document.getElementById("bw-nav-mod");
+
+    if (!topicId && !boardId && !scope && !pmId && !notifBadge && !pmBadge && !unreadBadge) return;
+
+    const PAUSE_KEY = "bw:live:paused";
+    let paused = false;
     try {
-      const es = new EventSource(url);
+      paused = sessionStorage.getItem(PAUSE_KEY) === "1";
+    } catch (_) {}
+
+    const baseTitle = document.title;
+    let pendingReplies = 0;
+    let latestReplyAuthor = "";
+    let pendingBoardUpdates = 0;
+    let pendingPms = 0;
+    let loadingPosts = false;
+    let es = null;
+    let hideCloseTimer = null;
+    let reconnectTimer = null;
+    let reconnectIndicatorTimer = null;
+    let reconnectAttempts = 0;
+    let hasConnectedOnce = false;
+
+    function parseBadgeCount(el) {
+      if (!el) return 0;
+      const raw = (el.getAttribute("data-count") || el.textContent || "0").trim();
+      if (raw === "99+") return 100;
+      const n = parseInt(raw, 10);
+      return Number.isFinite(n) ? n : 0;
+    }
+
+    function setBadge(el, val) {
+      if (!el) return;
+      const str = typeof val === "string" ? val : (val >= 100 ? "99+" : String(Math.max(0, val)));
+      el.textContent = str;
+      el.setAttribute("data-count", str);
+      updateTabTitle();
+    }
+
+    function bumpBadge(el, delta) {
+      if (!el) return;
+      const cur = parseBadgeCount(el);
+      const next = Math.max(0, cur + delta);
+      setBadge(el, next);
+    }
+
+    function updateTabTitle() {
+      const total = parseBadgeCount(notifBadge) + parseBadgeCount(pmBadge) + pendingReplies;
+      document.title = total > 0 ? `(${total > 99 ? "99+" : total}) ${baseTitle}` : baseTitle;
+    }
+
+    window._bwSetBadges = function (info) {
+      if (!info) return;
+      if (info.unread_badge !== undefined) setBadge(unreadBadge, info.unread_badge);
+      if (info.unread_pms_badge !== undefined) setBadge(pmBadge, info.unread_pms_badge);
+      if (info.unread_notifs_badge !== undefined) setBadge(notifBadge, info.unread_notifs_badge);
+      if (info.mod_queue_badge !== undefined) setBadge(modBadge, info.mod_queue_badge);
+    };
+
+    function isPaused() {
+      return paused;
+    }
+    window._bwIsLivePaused = isPaused;
+
+    function syncToggleButtons() {
+      document.querySelectorAll("[data-bw-live-toggle]").forEach((btn) => {
+        btn.setAttribute("aria-pressed", paused ? "true" : "false");
+        btn.classList.toggle("is-paused", paused);
+        btn.textContent = paused ? "Paused \u23F8" : "Live \u25CF";
+      });
+    }
+
+    function hasUnsavedQuickReply() {
+      const ta = document.querySelector("#quick-reply textarea[name='body_raw']");
+      if (ta && ta.value.trim().length > 0) return true;
+      const prose = document.querySelector("#quick-reply .bw-visual-prose");
+      if (prose && (prose.innerText || "").trim().length > 0) return true;
+      return false;
+    }
+
+    function isOnLastUnfilteredPage() {
+      if (!postList) return false;
+      const page = Number(postList.getAttribute("data-page") || "1");
+      const totalPages = Number(postList.getAttribute("data-total-pages") || "1");
+      const filtered = postList.getAttribute("data-filtered") === "1";
+      return !filtered && page >= totalPages;
+    }
+
+    function hasPageCapacity() {
+      if (!postList) return false;
+      const rendered = Number(postList.getAttribute("data-rendered-count") || "0");
+      const perPage = Number(postList.getAttribute("data-posts-per-page") || "20");
+      return rendered < perPage;
+    }
+
+    function isNearBottomForAutoLoad() {
+      const dist = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+      return dist <= 260;
+    }
+
+    function isQuickEditing() {
+      return Boolean(document.querySelector(".bw-quickedit-form"));
+    }
+
+    function renderReplyBanner(nextPageUrlOverride) {
+      if (!pill || !pillText) return;
+      if (pendingReplies <= 0 && !nextPageUrlOverride) {
+        pill.hidden = true;
+        if (collisionBanner) collisionBanner.hidden = true;
+        updateTabTitle();
+        return;
+      }
+      const authorPart = latestReplyAuthor ? ` (latest by ${latestReplyAuthor})` : "";
+      const label = pendingReplies > 0
+        ? `${pendingReplies} new ${pendingReplies === 1 ? "reply" : "replies"}${authorPart}`
+        : "New replies on next page";
+      pillText.textContent = label;
+
+      const canAppendInPlace = !nextPageUrlOverride && isOnLastUnfilteredPage() && hasPageCapacity();
+      loadButtons.forEach((b) => {
+        if (b.closest("#bw-live-reply-pill")) {
+          b.hidden = !canAppendInPlace;
+        }
+      });
+      if (nextPageLink) {
+        if (nextPageUrlOverride) {
+          nextPageLink.href = nextPageUrlOverride;
+          const nextNum = Number(postList ? postList.getAttribute("data-page") || "1" : "1") + 1;
+          nextPageLink.textContent = `New replies on Page ${nextNum} \u2192`;
+          nextPageLink.hidden = false;
+        } else if (!canAppendInPlace) {
+          const base = postList ? (postList.getAttribute("data-base-url") || window.location.pathname) : window.location.pathname;
+          const page = Number(postList ? postList.getAttribute("data-page") || "1" : "1");
+          const totalPages = Number(postList ? postList.getAttribute("data-total-pages") || "1" : "1");
+          if (page < totalPages) {
+            nextPageLink.href = `${base.replace(/\/$/, "")}/unread`.replace(/\/topics\/(\d+)-[^/]+\/unread$/, "/topics/$1/unread");
+            nextPageLink.textContent = "Jump to Unread \u2192";
+          } else {
+            nextPageLink.href = `${base}?page=${page + 1}`;
+            nextPageLink.textContent = `New replies on Page ${page + 1} \u2192`;
+          }
+          nextPageLink.hidden = false;
+        } else {
+          nextPageLink.hidden = true;
+        }
+      }
+      pill.hidden = false;
+
+      if (collisionBanner && collisionText) {
+        if (pendingReplies > 0 && hasUnsavedQuickReply()) {
+          collisionText.textContent = `${pendingReplies} new ${pendingReplies === 1 ? "reply was" : "replies were"} posted while you were typing${authorPart}.`;
+          collisionBanner.hidden = false;
+        } else {
+          collisionBanner.hidden = true;
+        }
+      }
+      updateTabTitle();
+    }
+
+    async function loadNewRepliesInPlace() {
+      if (!postList || loadingPosts) return;
+      const afterBase = postList.getAttribute("data-after-url-base");
+      const lastId = Number(postList.getAttribute("data-last-post-id") || "0");
+      const page = Number(postList.getAttribute("data-page") || "1");
+      const rendered = Number(postList.getAttribute("data-rendered-count") || "0");
+      if (!afterBase) return;
+      loadingPosts = true;
+      loadButtons.forEach((b) => { b.disabled = true; });
+      try {
+        const url = `${afterBase}/${lastId}?page=${encodeURIComponent(page)}&rendered_count=${encodeURIComponent(rendered)}`;
+        const resp = await fetch(url, { headers: { accept: "application/json" } });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (data.count > 0 && data.posts_html) {
+          const existingDiv = postList.querySelector(".bw-new-posts-divider[data-bw-live-divider]");
+          if (existingDiv) existingDiv.remove();
+          const divider = document.createElement("div");
+          divider.className = "bw-new-posts-divider";
+          divider.setAttribute("role", "separator");
+          divider.setAttribute("data-bw-live-divider", "1");
+          const span = document.createElement("span");
+          span.textContent = `New posts \u00B7 ${data.count} just loaded`;
+          divider.appendChild(span);
+
+          const tpl = document.createElement("template");
+          tpl.innerHTML = data.posts_html;
+          const addedNodes = Array.from(tpl.content.children);
+          if (addedNodes.length > 0) {
+            postList.appendChild(divider);
+            addedNodes.forEach((node) => postList.appendChild(node));
+            postList.setAttribute("data-last-post-id", String(data.last_post_id || lastId));
+            postList.setAttribute("data-rendered-count", String(rendered + data.count));
+            if (window._bwRefreshLocalTimes) window._bwRefreshLocalTimes(postList);
+            if (window._bwBindDynamicPosts) window._bwBindDynamicPosts(addedNodes);
+          }
+        }
+        if (data.is_locked && lockNotice) {
+          lockNotice.hidden = false;
+        }
+        if (typeof data.unread_badge === "string") {
+          setBadge(unreadBadge, data.unread_badge);
+          if (window._bwBroadcastSync) {
+            window._bwBroadcastSync({
+              type: "topic_read",
+              topic_id: Number(topicId),
+              unread_badge: data.unread_badge
+            });
+          }
+        }
+        pendingReplies = 0;
+        latestReplyAuthor = "";
+        if (data.has_more_on_next_page && data.next_page_url) {
+          renderReplyBanner(data.next_page_url);
+        } else {
+          renderReplyBanner(null);
+        }
+      } catch (_) {
+        // Leave pill visible for retry
+      } finally {
+        loadingPosts = false;
+        loadButtons.forEach((b) => { b.disabled = false; });
+      }
+    }
+
+    async function loadNewPmsInPlace() {
+      if (!pmList) return;
+      const afterBase = pmList.getAttribute("data-pm-after-base");
+      const lastMsgId = Number(pmList.getAttribute("data-last-pm-id") || "0");
+      if (!afterBase) return;
+      try {
+        const resp = await fetch(`${afterBase}/${lastMsgId}`, { headers: { accept: "application/json" } });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (data.count > 0 && data.messages_html) {
+          const tpl = document.createElement("template");
+          tpl.innerHTML = data.messages_html;
+          Array.from(tpl.content.children).forEach((n) => pmList.appendChild(n));
+          pmList.setAttribute("data-last-pm-id", String(data.last_msg_id || lastMsgId));
+          if (window._bwRefreshLocalTimes) window._bwRefreshLocalTimes(pmList);
+        }
+        if (typeof data.unread_pms_badge === "string") {
+          setBadge(pmBadge, data.unread_pms_badge);
+        }
+        pendingPms = 0;
+        if (pmPill) pmPill.hidden = true;
+      } catch (_) {}
+    }
+
+    async function runCatchup() {
+      if (!catchupUrl || paused) return;
+      const params = new URLSearchParams();
+      if (topicId && postList) {
+        params.set("topic_id", topicId);
+        params.set("last_post_id", postList.getAttribute("data-last-post-id") || "0");
+      }
+      if (pmId && pmList) {
+        params.set("pm_id", pmId);
+        params.set("last_pm_id", pmList.getAttribute("data-last-pm-id") || "0");
+      }
+      try {
+        const qs = params.toString();
+        const resp = await fetch(qs ? `${catchupUrl}?${qs}` : catchupUrl, {
+          headers: { accept: "application/json" }
+        });
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (window._bwSetBadges) window._bwSetBadges(data);
+        if (data.topic) {
+          if (data.topic.is_locked && lockNotice) lockNotice.hidden = false;
+          if (data.topic.missed_replies > 0) {
+            pendingReplies = Math.max(pendingReplies, data.topic.missed_replies);
+            if (data.topic.latest_author) latestReplyAuthor = data.topic.latest_author;
+            if (liveMode === "auto" && isOnLastUnfilteredPage() && hasPageCapacity() && isNearBottomForAutoLoad() && !isQuickEditing() && document.visibilityState === "visible") {
+              loadNewRepliesInPlace();
+            } else {
+              renderReplyBanner(null);
+            }
+          }
+        }
+        if (data.pm && data.pm.missed_messages > 0 && pmPill && pmPillText) {
+          pendingPms = Math.max(pendingPms, data.pm.missed_messages);
+          pmPillText.textContent = `${pendingPms} new ${pendingPms === 1 ? "message" : "messages"} in this conversation`;
+          pmPill.hidden = false;
+        }
+      } catch (_) {}
+    }
+
+    function maybeDesktopNotify(payload) {
+      if (document.body.getAttribute("data-bw-desktop-notifs") !== "1") return;
+      if (document.visibilityState !== "hidden") return;
+      if (typeof window.Notification === "undefined" || Notification.permission !== "granted") return;
+      const kind = (payload && payload.kind) || "";
+      if (kind !== "pm" && kind !== "mention" && kind !== "quote") return;
+      try {
+        const n = new Notification(payload.title || "New forum activity", {
+          body: "Click to open in Boardwright",
+          tag: `bw-${kind}-${Date.now()}`
+        });
+        n.onclick = () => {
+          window.focus();
+          if (payload.url) window.location.assign(payload.url);
+          n.close();
+        };
+      } catch (_) {}
+    }
+
+    function buildSseUrl() {
+      const qs = new URLSearchParams();
+      if (topicId) qs.set("topic_id", topicId);
+      if (boardId) qs.set("board_id", boardId);
+      if (scope) qs.set("scope", scope);
+      if (pmId) qs.set("pm_id", pmId);
+      const qstr = qs.toString();
+      return qstr ? `${baseUrl}?${qstr}` : baseUrl;
+    }
+
+    function closeStream() {
+      clearTimeout(reconnectTimer);
+      clearTimeout(reconnectIndicatorTimer);
+      if (connStatus) connStatus.hidden = true;
+      if (es) {
+        try { es.close(); } catch (_) {}
+        es = null;
+      }
+    }
+
+    function openStream(doCatchupAfterOpen) {
+      if (paused || document.visibilityState === "hidden") return;
+      closeStream();
+      try {
+        es = new EventSource(buildSseUrl());
+      } catch (_) {
+        return;
+      }
+
+      es.onopen = () => {
+        const wasReconnect = hasConnectedOnce;
+        hasConnectedOnce = true;
+        reconnectAttempts = 0;
+        clearTimeout(reconnectIndicatorTimer);
+        if (connStatus) connStatus.hidden = true;
+        if (wasReconnect || doCatchupAfterOpen) {
+          runCatchup();
+        }
+      };
+
+      es.onerror = () => {
+        if (paused || document.visibilityState === "hidden") {
+          closeStream();
+          return;
+        }
+        try { es.close(); } catch (_) {}
+        es = null;
+        clearTimeout(reconnectIndicatorTimer);
+        reconnectIndicatorTimer = setTimeout(() => {
+          if (!es && !paused && document.visibilityState === "visible" && connStatus) {
+            connStatus.hidden = false;
+          }
+        }, 4000);
+        reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
+        const delay = Math.min(30000, 1500 * Math.pow(2, reconnectAttempts - 1)) + Math.floor(Math.random() * 800);
+        clearTimeout(reconnectTimer);
+        reconnectTimer = setTimeout(() => openStream(true), delay);
+      };
+
       es.addEventListener("topic_reply", (ev) => {
-        if (!banner || !bannerText) return;
-        newReplies += 1;
-        let author = "";
+        if (paused) return;
+        pendingReplies += 1;
         try {
           const payload = JSON.parse(ev.data || "{}");
-          if (payload.author_name) author = ` (latest by ${payload.author_name})`;
+          if (payload.author_name) latestReplyAuthor = payload.author_name;
         } catch (_) {}
-        bannerText.textContent = `${newReplies} new ${newReplies === 1 ? "reply" : "replies"}${author}`;
-        banner.hidden = false;
+
+        if (
+          liveMode === "auto" &&
+          isOnLastUnfilteredPage() &&
+          hasPageCapacity() &&
+          isNearBottomForAutoLoad() &&
+          !isQuickEditing() &&
+          document.visibilityState === "visible"
+        ) {
+          loadNewRepliesInPlace();
+        } else {
+          renderReplyBanner(null);
+        }
       });
-      es.addEventListener("user_alert", () => {
-        if (!notifBadge) return;
-        const cur = parseInt(notifBadge.textContent || "0", 10);
-        const next = Number.isFinite(cur) ? cur + 1 : 1;
-        notifBadge.textContent = String(next);
-        notifBadge.setAttribute("data-count", String(next));
+
+      const handleAlert = (ev) => {
+        let payload = {};
+        try { payload = JSON.parse(ev.data || "{}"); } catch (_) {}
+        const kind = payload.kind || "alert";
+        if (kind === "pm") {
+          bumpBadge(pmBadge, 1);
+        } else if (kind === "unread") {
+          bumpBadge(unreadBadge, 1);
+        } else {
+          bumpBadge(notifBadge, 1);
+        }
+        maybeDesktopNotify(payload);
+      };
+      es.addEventListener("user_alert", handleAlert);
+      es.addEventListener("alert_update", handleAlert);
+
+      es.addEventListener("unread_bump", () => {
+        if (isAuth) bumpBadge(unreadBadge, 1);
       });
-    } catch (_) {}
+
+      es.addEventListener("board_activity", () => {
+        if (isAuth) bumpBadge(unreadBadge, 1);
+        if (!activityBar || !activityText || paused) return;
+        pendingBoardUpdates += 1;
+        activityText.textContent = `${pendingBoardUpdates} updated ${pendingBoardUpdates === 1 ? "topic" : "topics"}`;
+        activityBar.hidden = false;
+      });
+
+      es.addEventListener("topic_lock", (ev) => {
+        let payload = {};
+        try { payload = JSON.parse(ev.data || "{}"); } catch (_) {}
+        if (lockNotice) {
+          if (payload.is_locked) {
+            lockNotice.textContent = "This topic was just locked. Your unsaved draft is preserved above so you can copy it safely.";
+            lockNotice.hidden = false;
+          } else {
+            lockNotice.textContent = "This topic was unlocked.";
+            lockNotice.hidden = false;
+          }
+        }
+      });
+
+      es.addEventListener("post_edited", (ev) => {
+        let payload = {};
+        try { payload = JSON.parse(ev.data || "{}"); } catch (_) {}
+        const pid = payload.post_id;
+        if (!pid) return;
+        const slot = document.querySelector(`[data-bw-post-live-status="${pid}"]`);
+        if (!slot) return;
+        slot.textContent = "";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "bw-btn bw-btn--sm bw-live-refresh-chip";
+        btn.textContent = "Edited just now \u2014 Refresh post";
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            const resp = await fetch(`/posts/${pid}/fragment`, { headers: { accept: "application/json" } });
+            if (!resp.ok) return;
+            const d = await resp.json();
+            const bodyEl = document.querySelector(`[data-bw-post-body="${pid}"]`);
+            if (bodyEl && typeof d.body_html === "string") {
+              bodyEl.innerHTML = d.body_html;
+            }
+            slot.hidden = true;
+            slot.textContent = "";
+          } finally {
+            btn.disabled = false;
+          }
+        });
+        slot.appendChild(btn);
+        slot.hidden = false;
+      });
+
+      es.addEventListener("post_deleted", (ev) => {
+        let payload = {};
+        try { payload = JSON.parse(ev.data || "{}"); } catch (_) {}
+        const pid = payload.post_id;
+        if (!pid) return;
+        const slot = document.querySelector(`[data-bw-post-live-status="${pid}"]`);
+        const article = document.getElementById(`post-${pid}`);
+        if (!slot) return;
+        slot.textContent = "";
+        if (payload.is_deleted) {
+          const badge = document.createElement("span");
+          badge.className = "bw-badge bw-badge--warn";
+          badge.textContent = "This post was removed";
+          slot.appendChild(badge);
+          slot.hidden = false;
+          if (article) article.classList.add("is-live-removed");
+        } else {
+          if (article) article.classList.remove("is-live-removed");
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "bw-btn bw-btn--sm bw-live-refresh-chip";
+          btn.textContent = "Post restored \u2014 Refresh post";
+          btn.addEventListener("click", async () => {
+            const resp = await fetch(`/posts/${pid}/fragment`, { headers: { accept: "application/json" } });
+            if (resp.ok) {
+              const d = await resp.json();
+              const bodyEl = document.querySelector(`[data-bw-post-body="${pid}"]`);
+              if (bodyEl && typeof d.body_html === "string") bodyEl.innerHTML = d.body_html;
+              slot.hidden = true;
+              slot.textContent = "";
+            }
+          });
+          slot.appendChild(btn);
+          slot.hidden = false;
+        }
+      });
+
+      es.addEventListener("pm_message", (ev) => {
+        if (!pmList || paused) return;
+        pendingPms += 1;
+        let sender = "";
+        try {
+          const payload = JSON.parse(ev.data || "{}");
+          if (payload.sender_name) sender = ` from ${payload.sender_name}`;
+        } catch (_) {}
+        if (liveMode === "auto" && isNearBottomForAutoLoad() && document.visibilityState === "visible") {
+          loadNewPmsInPlace();
+        } else if (pmPill && pmPillText) {
+          pmPillText.textContent = `${pendingPms} new ${pendingPms === 1 ? "message" : "messages"}${sender}`;
+          pmPill.hidden = false;
+        }
+      });
+
+      es.addEventListener("reaction_update", (ev) => {
+        let payload = {};
+        try { payload = JSON.parse(ev.data || "{}"); } catch (_) {}
+        const bar = document.querySelector(`[data-bw-reactions-post="${payload.post_id}"]`);
+        if (!bar) return;
+        const pillEl = bar.querySelector(`[data-bw-rx-key="${payload.reaction_key}"]`);
+        const countEl = pillEl ? pillEl.querySelector("[data-bw-rx-count]") : null;
+        if (countEl && typeof payload.count === "number") {
+          countEl.textContent = String(payload.count);
+        }
+      });
+
+      es.addEventListener("poll_update", (ev) => {
+        let payload = {};
+        try { payload = JSON.parse(ev.data || "{}"); } catch (_) {}
+        const card = document.querySelector(`[data-bw-poll-id="${payload.poll_id}"]`);
+        if (!card) return;
+        const totalEl = card.querySelector("[data-bw-poll-total]");
+        if (totalEl && typeof payload.total_voters === "number") {
+          totalEl.textContent = String(payload.total_voters);
+        }
+        if (Array.isArray(payload.choices)) {
+          payload.choices.forEach((ch) => {
+            const countEl = card.querySelector(`[data-bw-poll-choice-count="${ch.id}"]`);
+            const barEl = card.querySelector(`[data-bw-poll-choice-bar="${ch.id}"]`);
+            if (countEl) countEl.textContent = `${ch.vote_count} (${ch.pct}%)`;
+            if (barEl) barEl.style.width = `${ch.pct}%`;
+          });
+        }
+      });
+
+      es.addEventListener("mod_queue", (ev) => {
+        let delta = 1;
+        try {
+          const payload = JSON.parse(ev.data || "{}");
+          if (typeof payload.delta === "number") delta = payload.delta;
+        } catch (_) {}
+        bumpBadge(modBadge, delta);
+      });
+    }
+
+    loadButtons.forEach((btn) => {
+      btn.addEventListener("click", () => loadNewRepliesInPlace());
+    });
+
+    const pmLoadBtn = pmPill ? pmPill.querySelector("[data-bw-live-pm-load]") : null;
+    if (pmLoadBtn) {
+      pmLoadBtn.addEventListener("click", () => loadNewPmsInPlace());
+    }
+
+    document.querySelectorAll("[data-bw-live-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        paused = !paused;
+        try { sessionStorage.setItem(PAUSE_KEY, paused ? "1" : "0"); } catch (_) {}
+        syncToggleButtons();
+        if (paused) {
+          closeStream();
+        } else {
+          openStream(true);
+          if (window._bwResumePresenceRefresh) window._bwResumePresenceRefresh();
+        }
+      });
+    });
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        clearTimeout(hideCloseTimer);
+        hideCloseTimer = setTimeout(() => {
+          if (document.visibilityState === "hidden") closeStream();
+        }, 5000);
+      } else {
+        clearTimeout(hideCloseTimer);
+        if (!paused && !es) {
+          openStream(true);
+        } else if (!paused) {
+          runCatchup();
+        }
+      }
+    });
+
+    syncToggleButtons();
+    if (!paused) {
+      openStream(false);
+    }
   }
 
   function initReactionButtons() {

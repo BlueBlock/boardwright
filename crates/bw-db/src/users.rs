@@ -34,7 +34,7 @@ pub const USER_SELECT_COLS: &str =
     status, primary_group_id, post_count, topic_count, custom_title,
     signature_raw, signature_format, signature_html_cache,
     avatar_attachment_id, avatar_url, theme_id, color_scheme, timezone,
-    default_post_format, composer_mode, posts_per_page, hide_signatures, hide_avatars, hide_online, is_bot,
+    default_post_format, composer_mode, live_updates_mode, desktop_notifications, posts_per_page, hide_signatures, hide_avatars, hide_online, is_bot,
     read_cutoff_post_id, last_login_at, last_active_at, created_at";
 
 #[derive(Debug, Clone, FromRow)]
@@ -60,6 +60,8 @@ pub struct UserRecord {
     pub timezone: String,
     pub default_post_format: String,
     pub composer_mode: String,
+    pub live_updates_mode: String,
+    pub desktop_notifications: bool,
     pub posts_per_page: Option<i32>,
     pub hide_signatures: bool,
     pub hide_avatars: bool,
@@ -932,6 +934,8 @@ impl UserRepo {
         timezone: &str,
         default_post_format: BodyFormat,
         composer_mode: &str,
+        live_updates_mode: &str,
+        desktop_notifications: bool,
         posts_per_page: Option<i32>,
         hide_signatures: bool,
         hide_avatars: bool,
@@ -946,6 +950,11 @@ impl UserRepo {
         } else {
             "visual"
         };
+        let live_mode_str = match live_updates_mode {
+            "off" => "off",
+            "auto" => "auto",
+            _ => "banner",
+        };
         let clamped_ppp = posts_per_page.map(|n| n.clamp(5, 100));
         sqlx::query(
             "UPDATE users
@@ -954,10 +963,12 @@ impl UserRepo {
                  timezone = $4,
                  default_post_format = $5,
                  composer_mode = $6,
-                 posts_per_page = $7,
-                 hide_signatures = $8,
-                 hide_avatars = $9,
-                 hide_online = $10,
+                 live_updates_mode = $7,
+                 desktop_notifications = $8,
+                 posts_per_page = $9,
+                 hide_signatures = $10,
+                 hide_avatars = $11,
+                 hide_online = $12,
                  updated_at = NOW()
              WHERE id = $1",
         )
@@ -967,6 +978,8 @@ impl UserRepo {
         .bind(timezone)
         .bind(fmt_str)
         .bind(mode_str)
+        .bind(live_mode_str)
+        .bind(desktop_notifications)
         .bind(clamped_ppp)
         .bind(hide_signatures)
         .bind(hide_avatars)

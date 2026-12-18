@@ -54,6 +54,7 @@
         <option value="smf_bbcode"{% if default_post_format == 'smf_bbcode' %} selected{% endif %}>BBCode</option>
       </select>
     </label>
+    {% if feature_visual_composer is not defined or feature_visual_composer -%}
     <label>
       Default Editor Mode
       <select name="composer_mode">
@@ -61,6 +62,29 @@
         <option value="source"{% if composer_mode == 'source' %} selected{% endif %}>Source (Raw Markdown / BBCode)</option>
       </select>
     </label>
+    {% endif -%}
+    {% if live_updates_enabled is not defined or live_updates_enabled -%}
+    <label>
+      Live Updates
+      <select name="live_updates_mode">
+        <option value="off"{% if live_updates_mode == 'off' %} selected{% endif %}>Off (Manual refresh only; zero live connections)</option>
+        <option value="banner"{% if live_updates_mode != 'off' and live_updates_mode != 'auto' %} selected{% endif %}>Notify Banners (Default — calm pill &amp; live badges)</option>
+        {% if live_updates_auto_load is not defined or live_updates_auto_load -%}
+        <option value="auto"{% if live_updates_mode == 'auto' %} selected{% endif %}>Auto-Load New Replies (Live thread on last page; auto-pauses when scrolled up)</option>
+        {% endif -%}
+      </select>
+    </label>
+    {% if live_updates_desktop_notifications is not defined or live_updates_desktop_notifications -%}
+    <div class="bw-pref-notif-box">
+      <input type="hidden" name="desktop_notifications_present" value="1">
+      <label><input type="checkbox" name="desktop_notifications" value="1"{% if desktop_notifications %} checked{% endif %}> Browser desktop notifications for PMs, @mentions &amp; quotes while tab is in the background (strictly opt-in)</label>
+      <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px; flex-wrap: wrap;">
+        <button type="button" class="bw-btn bw-btn--sm" data-bw-request-notif-perm>Enable Browser Notifications</button>
+        <small class="bw-text-muted" data-bw-notif-perm-status></small>
+      </div>
+    </div>
+    {% endif -%}
+    {% endif -%}
     <label>
       Posts per Page
       <select name="posts_per_page">

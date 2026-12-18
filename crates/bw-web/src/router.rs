@@ -61,6 +61,7 @@ use crate::forum_handlers::{
     search_get, topic_view_get,
 };
 use crate::legacy_redirect::legacy_smf_redirect_middleware;
+use crate::live_handlers::{live_catchup_get, topic_posts_after_get};
 use crate::metrics::metrics_counting_middleware;
 use crate::mod_handlers::{
     mod_approval_get, mod_approval_user_post, mod_audit_get, mod_ban_delete_post, mod_bans_get,
@@ -124,6 +125,10 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/topics/{topic_id}/mark-unread",
             post(topic_mark_unread_post),
+        )
+        .route(
+            "/topics/{topic_id}/posts/after/{last_post_id}",
+            get(topic_posts_after_get),
         )
         .route("/topics/{topic_id}/reply", get(reply_get).post(reply_post))
         .route(
@@ -421,6 +426,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/plugins/bookmarks/toggle", post(bookmarks_toggle_post))
         .route("/plugins/reactions/toggle", post(reaction_toggle_post))
         .route("/events/stream", get(sse_events_get))
+        .route("/api/live/catchup", get(live_catchup_get))
         .route("/api/palette", get(command_palette_api_get))
         .route("/api/users/suggest", get(user_mention_suggest_get))
         .route("/.well-known/webfinger", get(webfinger_get))

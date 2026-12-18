@@ -87,6 +87,23 @@ pub struct SiteSettings {
     pub mirror_max_bytes: i64,
     pub mirror_storage_budget_mb: i64,
     pub mirror_blocked_domains: String,
+    pub live_updates_enabled: bool,
+    pub live_updates_auto_load: bool,
+    pub live_updates_presence_refresh: bool,
+    pub live_updates_desktop_notifications: bool,
+    pub live_updates_popovers: bool,
+    pub live_updates_mod_badge: bool,
+    pub feature_visual_composer: bool,
+    pub feature_threadmarks: bool,
+    pub feature_solutions: bool,
+    pub feature_topic_ratings: bool,
+    pub feature_tags: bool,
+    pub feature_backlinks: bool,
+    pub feature_saved_searches: bool,
+    pub feature_ip_allowlist: bool,
+    pub feature_mentions: bool,
+    pub feature_webhooks: bool,
+    pub feature_wasm_plugins: bool,
 }
 
 impl Default for SiteSettings {
@@ -117,6 +134,23 @@ impl Default for SiteSettings {
             mirror_max_bytes: 8 * 1024 * 1024,
             mirror_storage_budget_mb: 512,
             mirror_blocked_domains: String::new(),
+            live_updates_enabled: true,
+            live_updates_auto_load: true,
+            live_updates_presence_refresh: true,
+            live_updates_desktop_notifications: true,
+            live_updates_popovers: true,
+            live_updates_mod_badge: true,
+            feature_visual_composer: true,
+            feature_threadmarks: true,
+            feature_solutions: true,
+            feature_topic_ratings: true,
+            feature_tags: true,
+            feature_backlinks: true,
+            feature_saved_searches: true,
+            feature_ip_allowlist: true,
+            feature_mentions: true,
+            feature_webhooks: true,
+            feature_wasm_plugins: true,
         }
     }
 }
@@ -222,6 +256,57 @@ impl SettingsRepo {
         }
         if let Some(v) = get_string(&map, "media.mirror_blocked_domains") {
             s.mirror_blocked_domains = v;
+        }
+        if let Some(v) = get_bool(&map, "live_updates.enabled") {
+            s.live_updates_enabled = v;
+        }
+        if let Some(v) = get_bool(&map, "live_updates.auto_load") {
+            s.live_updates_auto_load = v;
+        }
+        if let Some(v) = get_bool(&map, "live_updates.presence_refresh") {
+            s.live_updates_presence_refresh = v;
+        }
+        if let Some(v) = get_bool(&map, "live_updates.desktop_notifications") {
+            s.live_updates_desktop_notifications = v;
+        }
+        if let Some(v) = get_bool(&map, "live_updates.popovers") {
+            s.live_updates_popovers = v;
+        }
+        if let Some(v) = get_bool(&map, "live_updates.mod_badge") {
+            s.live_updates_mod_badge = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.visual_composer") {
+            s.feature_visual_composer = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.threadmarks") {
+            s.feature_threadmarks = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.solutions") {
+            s.feature_solutions = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.topic_ratings") {
+            s.feature_topic_ratings = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.tags") {
+            s.feature_tags = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.backlinks") {
+            s.feature_backlinks = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.saved_searches") {
+            s.feature_saved_searches = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.ip_allowlist") {
+            s.feature_ip_allowlist = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.mentions") {
+            s.feature_mentions = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.webhooks") {
+            s.feature_webhooks = v;
+        }
+        if let Some(v) = get_bool(&map, "feature.wasm_plugins") {
+            s.feature_wasm_plugins = v;
         }
 
         Ok(s)

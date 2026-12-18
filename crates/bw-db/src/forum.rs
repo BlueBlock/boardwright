@@ -1265,6 +1265,107 @@ impl ForumRepo {
         Ok(rows)
     }
 
+    /// Lists approved visible posts in `topic_id` strictly newer than `after_post_id`
+    /// ordered chronologically for live click-to-append (`BP-028`).
+    pub async fn list_topic_posts_after(
+        pool: &PgPool,
+        topic_id: TopicId,
+        after_post_id: PostId,
+        limit: i64,
+    ) -> Result<Vec<PostWithAuthorRecord>, DbError> {
+        let rows = sqlx::query_as::<_, PostWithAuthorRecord>(
+            "SELECT p.id, p.topic_id, p.board_id, p.author_id, p.author_name_snapshot,
+                    g.name AS author_group_name,
+                    COALESCE(g.is_staff, FALSE) AS author_is_staff,
+                    COALESCE(g.is_admin, FALSE) AS author_is_admin,
+                    COALESCE(u.post_count, 0) AS author_post_count,
+                    COALESCE(u.custom_title, '') AS author_custom_title,
+                    COALESCE(u.signature_html_cache, '') AS author_signature_html,
+                    (u.avatar_attachment_id IS NOT NULL) AS author_has_avatar,
+                    u.created_at AS author_joined_at,
+                    p.subject, p.body_raw, p.body_format, p.body_html_cache,
+                    p.is_approved, p.deleted_at, p.edited_at, p.edit_reason, p.created_at
+             FROM posts p
+             LEFT JOIN users u ON u.id = p.author_id
+             LEFT JOIN groups g ON g.id = u.primary_group_id
+             WHERE p.topic_id = $1
+               AND p.id > $2
+               AND p.deleted_at IS NULL
+               AND p.is_approved = TRUE
+             ORDER BY p.created_at ASC, p.id ASC
+             LIMIT $3",
+        )
+        .bind(topic_id.0)
+        .bind(after_post_id.0.max(0))
+        .bind(limit.clamp(1, 100))
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Counts approved visible posts in `topic_id` with `id > after_post_id`, plus latest author name.
+    pub async fn summarize_topic_posts_after(
+        pool: &PgPool,
+        topic_id: TopicId,
+        after_post_id: PostId,
+    ) -> Result<(i64, Option<String>, Option<i64>), DbError> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint
+             FROM posts
+             WHERE topic_id = $1
+               AND id > $2
+               AND deleted_at IS NULL
+               AND is_approved = TRUE",
+        )
+        .bind(topic_id.0)
+        .bind(after_post_id.0.max(0))
+        .fetch_one(pool)
+        .await?;
+        if count <= 0 {
+            return Ok((0, None, None));
+        }
+        let latest: Option<(i64, String)> = sqlx::query_as(
+            "SELECT id, author_name_snapshot
+             FROM posts
+             WHERE topic_id = $1
+               AND id > $2
+               AND deleted_at IS NULL
+               AND is_approved = TRUE
+             ORDER BY created_at DESC, id DESC
+             LIMIT 1",
+        )
+        .bind(topic_id.0)
+        .bind(after_post_id.0.max(0))
+        .fetch_optional(pool)
+        .await?;
+        Ok((
+            count,
+            latest.as_ref().map(|(_, n)| n.clone()),
+            latest.map(|(id, _)| id),
+        ))
+    }
+
+    /// Counts visible approved posts in `topic_id` with `id <= up_to_post_id` (for accurate live-appended ordinals).
+    pub async fn count_topic_posts_up_to(
+        pool: &PgPool,
+        topic_id: TopicId,
+        up_to_post_id: PostId,
+    ) -> Result<i64, DbError> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*)::bigint
+             FROM posts
+             WHERE topic_id = $1
+               AND id <= $2
+               AND deleted_at IS NULL
+               AND is_approved = TRUE",
+        )
+        .bind(topic_id.0)
+        .bind(up_to_post_id.0.max(0))
+        .fetch_one(pool)
+        .await?;
+        Ok(count)
+    }
+
     /// Lists posts inside `topic_id` filtered by Reader Mode (threadmarked posts only),
     /// author ID (`OP Only` or any author), and/or in-thread FTS query.
     #[allow(clippy::too_many_arguments)]

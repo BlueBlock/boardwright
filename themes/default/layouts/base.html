@@ -22,7 +22,7 @@
     })();
   </script>
 </head>
-<body data-bw-palette-url="{{ url_for('/api/palette') }}" data-bw-sse-url="{{ url_for('/events/stream') }}" data-bw-suggest-url="{{ url_for('/api/users/suggest') }}" data-bw-composer-mode="{{ viewer_composer_mode | default('visual', true) }}">
+<body data-bw-palette-url="{{ url_for('/api/palette') }}" data-bw-sse-url="{% if theme.live.enabled %}{{ url_for('/events/stream') }}{% endif %}" data-bw-catchup-url="{{ url_for('/api/live/catchup') }}" data-bw-live-mode="{{ theme.live.mode | default('banner', true) }}" data-bw-presence-refresh="{% if theme.live.presence_refresh %}1{% else %}0{% endif %}" data-bw-desktop-notifs="{% if theme.live.user_desktop_notifs %}1{% else %}0{% endif %}" data-bw-suggest-url="{% if theme.live.mentions_enabled %}{{ url_for('/api/users/suggest') }}{% endif %}" data-bw-composer-mode="{% if theme.live.visual_composer_enabled %}{{ viewer_composer_mode | default('visual', true) }}{% else %}source{% endif %}" data-bw-visual-enabled="{% if theme.live.visual_composer_enabled %}1{% else %}0{% endif %}" data-bw-authenticated="{% if viewer_authenticated %}1{% else %}0{% endif %}">
   <header class="bw-site-header">
     <div class="bw-wrap">
       <div class="bw-header-top">
@@ -50,8 +50,8 @@
           <button class="bw-btn bw-btn--sm" type="button" data-bw-open-palette title="Quick jump (Ctrl+K or /)">Jump (Ctrl+K)</button>
           <span class="bw-btn bw-btn--sm" title="Active theme">{{ theme.name }} ({{ theme.color_scheme }})</span>
           {% if viewer_authenticated -%}
-          {% set _pms = unread_pms_badge | default("0", true) %}
-          {% set _notifs = unread_notifs_badge | default("0", true) %}
+          {% set _pms = unread_pms_badge | default(theme.live.unread_pms_badge | default("0", true), true) %}
+          {% set _notifs = unread_notifs_badge | default(theme.live.unread_notifs_badge | default("0", true), true) %}
           <a class="bw-btn bw-btn--sm" href="{{ url_for('/messages') }}">PMs <span id="bw-nav-pms" class="bw-nav-badge" data-count="{{ _pms }}">{{ _pms }}</span></a>
           <a class="bw-btn bw-btn--sm" href="{{ url_for('/notifications') }}">Alerts <span id="bw-nav-notifs" class="bw-nav-badge" data-count="{{ _notifs }}">{{ _notifs }}</span></a>
           <a class="bw-btn bw-btn--sm" href="{{ url_for('/settings/profile') }}">Settings</a>
@@ -70,7 +70,7 @@
         <ul class="bw-nav-links">
           <li><a href="{{ url_for('/') }}">Boards</a></li>
           {% if viewer_authenticated -%}
-          {% set _unread = unread_badge | default("0", true) %}
+          {% set _unread = unread_badge | default(theme.live.unread_badge | default("0", true), true) %}
           <li><a href="{{ url_for('/unread') }}">Unread <span id="bw-nav-unread" class="bw-nav-badge" data-count="{{ _unread }}">{{ _unread }}</span></a></li>
           <li><a href="{{ url_for('/unread/replies') }}">Replies</a></li>
           <li><a href="{{ url_for('/watched') }}">Watched</a></li>
@@ -79,7 +79,8 @@
           <li><a href="{{ url_for('/search') }}">Search</a></li>
           <li><a href="{{ url_for('/members') }}">Members</a></li>
           {% if viewer_is_staff or viewer_is_admin -%}
-          <li><a href="{{ url_for('/mod') }}">Mod</a></li>
+          {% set _modq = theme.live.mod_queue_badge | default("0", true) %}
+          <li><a href="{{ url_for('/mod') }}">Mod{% if theme.live.mod_badge_enabled %} <span id="bw-nav-mod" class="bw-nav-badge" data-count="{{ _modq }}">{{ _modq }}</span>{% endif %}</a></li>
           {% endif -%}
           {% if viewer_is_admin -%}
           <li><a href="{{ url_for('/admin') }}">Admin</a></li>

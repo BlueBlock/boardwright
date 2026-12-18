@@ -49,6 +49,7 @@ pub struct ViewerContext {
     pub unread_badge: String,
     pub unread_pms_badge: String,
     pub unread_notifs_badge: String,
+    pub mod_queue_badge: String,
 }
 
 impl ViewerContext {
@@ -68,9 +69,12 @@ pub async fn load_viewer_context(
     let viewer = auth.session.as_ref().map(|s| &s.identity);
     let allowed_boards = eval.allowed_boards(viewer);
 
-    let (unread_badge, unread_pms_badge, unread_notifs_badge) = if let Some(sess) = &auth.session {
+    let (unread_badge, unread_pms_badge, unread_notifs_badge, mod_queue_badge) = if let Some(sess) =
+        &auth.session
+    {
         let uid = sess.user.user_id();
-        let (cnt, pm_cnt, notif_cnt) = tokio::try_join!(
+        let is_staff = sess.identity.is_staff || sess.identity.is_admin;
+        let (cnt, pm_cnt, notif_cnt, mod_cnt) = tokio::try_join!(
             ReadStateRepo::unread_badge_count(
                 &state.pool,
                 uid,
@@ -79,17 +83,36 @@ pub async fn load_viewer_context(
             ),
             PmRepo::unread_pm_count(&state.pool, uid),
             NotificationRepo::unread_count(&state.pool, uid),
+            async {
+                if is_staff && settings.live_updates_mod_badge {
+                    ModRepo::dashboard_counts(&state.pool).await.map(|c| {
+                        c.open_reports + c.unapproved_topics + c.unapproved_posts + c.pending_users
+                    })
+                } else {
+                    Ok(0)
+                }
+            },
         )?;
         let fmt_cnt = |n: i64| {
             if n >= 100 {
                 "99+".to_string()
             } else {
-                n.to_string()
+                n.max(0).to_string()
             }
         };
-        (fmt_cnt(cnt), fmt_cnt(pm_cnt), fmt_cnt(notif_cnt))
+        (
+            fmt_cnt(cnt),
+            fmt_cnt(pm_cnt),
+            fmt_cnt(notif_cnt),
+            fmt_cnt(mod_cnt),
+        )
     } else {
-        ("0".to_string(), "0".to_string(), "0".to_string())
+        (
+            "0".to_string(),
+            "0".to_string(),
+            "0".to_string(),
+            "0".to_string(),
+        )
     };
 
     Ok(ViewerContext {
@@ -99,6 +122,7 @@ pub async fn load_viewer_context(
         unread_badge,
         unread_pms_badge,
         unread_notifs_badge,
+        mod_queue_badge,
     })
 }
 
@@ -261,7 +285,51 @@ pub fn resolve_page_theme(
         site_default_scheme: &ctx.settings.theme_default_color_scheme,
     });
     state.attach_dev_switcher(&mut theme, Some(auth));
+    theme.live = build_live_chrome_meta(ctx, auth);
     theme
+}
+
+pub fn build_live_chrome_meta(
+    ctx: &ViewerContext,
+    auth: &AuthContext,
+) -> crate::themes::LiveChromeMeta {
+    let user_raw_mode = auth
+        .session
+        .as_ref()
+        .map_or("banner", |s| s.user.live_updates_mode.as_str());
+    let effective_mode = if !ctx.settings.live_updates_enabled {
+        "off"
+    } else if user_raw_mode == "auto" && !ctx.settings.live_updates_auto_load {
+        "banner"
+    } else {
+        user_raw_mode
+    };
+    let user_desktop_notifs = ctx.settings.live_updates_enabled
+        && ctx.settings.live_updates_desktop_notifications
+        && effective_mode != "off"
+        && auth
+            .session
+            .as_ref()
+            .is_some_and(|s| s.user.desktop_notifications);
+    crate::themes::LiveChromeMeta {
+        enabled: ctx.settings.live_updates_enabled && effective_mode != "off",
+        mode: effective_mode.to_string(),
+        auto_load_allowed: ctx.settings.live_updates_enabled && ctx.settings.live_updates_auto_load,
+        presence_refresh: ctx.settings.live_updates_enabled
+            && ctx.settings.live_updates_presence_refresh
+            && effective_mode != "off",
+        popovers_enabled: ctx.settings.live_updates_popovers,
+        desktop_notifs_enabled: ctx.settings.live_updates_enabled
+            && ctx.settings.live_updates_desktop_notifications,
+        user_desktop_notifs,
+        mod_badge_enabled: ctx.settings.live_updates_mod_badge,
+        mod_queue_badge: ctx.mod_queue_badge.clone(),
+        unread_badge: ctx.unread_badge.clone(),
+        unread_pms_badge: ctx.unread_pms_badge.clone(),
+        unread_notifs_badge: ctx.unread_notifs_badge.clone(),
+        visual_composer_enabled: ctx.settings.feature_visual_composer,
+        mentions_enabled: ctx.settings.feature_mentions,
+    }
 }
 
 pub fn fmt_time(ts: DateTime<Utc>) -> (String, String) {
@@ -360,7 +428,7 @@ pub fn load_toolbar_smileys_json(
         .collect()
 }
 
-fn scope_viewers_to_json(
+pub fn scope_viewers_to_json(
     urls: &AppUrl,
     snap: &bw_db::presence::ScopeViewersSnapshot,
     settings: &SiteSettings,

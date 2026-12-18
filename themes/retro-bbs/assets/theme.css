@@ -328,3 +328,16 @@ html[data-theme-id="retro-bbs"] .bw-post.is-new,
 html[data-theme-id="retro-bbs"] .bw-ignored-post.is-new {
   border-left: 3px solid var(--bw-accent);
 }
+
+html[data-theme-id="retro-bbs"] .bw-live-pill {
+  border-radius: 0;
+  border-width: 2px;
+  border-color: var(--bw-accent);
+  background: var(--bw-bg-surface);
+  box-shadow: none;
+}
+
+html[data-theme-id="retro-bbs"] .bw-live-pill-dot {
+  border-radius: 0;
+  background: var(--bw-accent);
+}

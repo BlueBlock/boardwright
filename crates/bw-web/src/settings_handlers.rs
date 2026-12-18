@@ -54,6 +54,9 @@ pub struct PreferencesForm {
     pub timezone: Option<String>,
     pub default_post_format: Option<String>,
     pub composer_mode: Option<String>,
+    pub live_updates_mode: Option<String>,
+    pub desktop_notifications_present: Option<String>,
+    pub desktop_notifications: Option<String>,
     pub posts_per_page: Option<String>,
     pub hide_signatures: Option<String>,
     pub hide_avatars: Option<String>,
@@ -626,6 +629,9 @@ pub async fn settings_preferences_get(
             "viewer_authenticated": true,
             "viewer_is_admin": sess.identity.is_admin,
             "unread_badge": ctx.unread_badge,
+            "unread_pms_badge": ctx.unread_pms_badge,
+            "unread_notifs_badge": ctx.unread_notifs_badge,
+            "viewer_is_staff": sess.identity.is_staff || sess.identity.is_admin,
             "available_themes": themes_list,
             "allow_user_selection": ctx.settings.theme_allow_user_selection,
             "user_theme_id": sess.user.theme_id.as_deref().unwrap_or(""),
@@ -633,6 +639,12 @@ pub async fn settings_preferences_get(
             "timezone": sess.user.timezone,
             "default_post_format": sess.user.default_post_format,
             "composer_mode": sess.user.composer_mode,
+            "live_updates_mode": sess.user.live_updates_mode,
+            "desktop_notifications": sess.user.desktop_notifications,
+            "live_updates_enabled": ctx.settings.live_updates_enabled,
+            "live_updates_auto_load": ctx.settings.live_updates_auto_load,
+            "live_updates_desktop_notifications": ctx.settings.live_updates_desktop_notifications,
+            "feature_visual_composer": ctx.settings.feature_visual_composer,
             "user_posts_per_page": sess.user.posts_per_page.map(|n| n.to_string()).unwrap_or_default(),
             "site_default_posts_per_page": ctx.settings.posts_per_page,
             "hide_signatures": sess.user.hide_signatures,
@@ -693,8 +705,21 @@ pub async fn settings_preferences_post(
     };
     let composer_mode = if form.composer_mode.as_deref() == Some("source") {
         "source"
+    } else if form.composer_mode.is_none() {
+        sess.user.composer_mode.as_str()
     } else {
         "visual"
+    };
+    let live_updates_mode = match form.live_updates_mode.as_deref() {
+        Some("off") => "off",
+        Some("auto") => "auto",
+        Some("banner") => "banner",
+        _ => sess.user.live_updates_mode.as_str(),
+    };
+    let desktop_notifications = if form.desktop_notifications_present.is_some() {
+        form.desktop_notifications.is_some()
+    } else {
+        sess.user.desktop_notifications
     };
     let posts_per_page = form
         .posts_per_page
@@ -715,6 +740,8 @@ pub async fn settings_preferences_post(
         timezone,
         fmt,
         composer_mode,
+        live_updates_mode,
+        desktop_notifications,
         posts_per_page,
         hide_sigs,
         hide_av,

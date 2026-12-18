@@ -13,6 +13,7 @@ pub mod error;
 pub mod feed_handlers;
 pub mod forum_handlers;
 pub mod legacy_redirect;
+pub mod live_handlers;
 pub mod mailer;
 pub mod metrics;
 pub mod mod_handlers;

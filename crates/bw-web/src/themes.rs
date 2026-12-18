@@ -75,6 +75,45 @@ pub struct DevSwitcherMeta {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct LiveChromeMeta {
+    pub enabled: bool,
+    pub mode: String,
+    pub auto_load_allowed: bool,
+    pub presence_refresh: bool,
+    pub popovers_enabled: bool,
+    pub desktop_notifs_enabled: bool,
+    pub user_desktop_notifs: bool,
+    pub mod_badge_enabled: bool,
+    pub mod_queue_badge: String,
+    pub unread_badge: String,
+    pub unread_pms_badge: String,
+    pub unread_notifs_badge: String,
+    pub visual_composer_enabled: bool,
+    pub mentions_enabled: bool,
+}
+
+impl Default for LiveChromeMeta {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: "banner".to_string(),
+            auto_load_allowed: true,
+            presence_refresh: true,
+            popovers_enabled: true,
+            desktop_notifs_enabled: true,
+            user_desktop_notifs: false,
+            mod_badge_enabled: true,
+            mod_queue_badge: "0".to_string(),
+            unread_badge: "0".to_string(),
+            unread_pms_badge: "0".to_string(),
+            unread_notifs_badge: "0".to_string(),
+            visual_composer_enabled: true,
+            mentions_enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ThemeViewMeta {
     pub id: String,
     pub name: String,
@@ -83,6 +122,7 @@ pub struct ThemeViewMeta {
     pub scripts: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dev_switcher: Option<DevSwitcherMeta>,
+    pub live: LiveChromeMeta,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -433,6 +473,7 @@ impl ThemeRegistry {
                 stylesheets: t.stylesheets.clone(),
                 scripts: t.scripts.clone(),
                 dev_switcher: None,
+                live: LiveChromeMeta::default(),
             },
             None => ThemeViewMeta {
                 id: "default".to_string(),
@@ -441,6 +482,7 @@ impl ThemeRegistry {
                 stylesheets: Vec::new(),
                 scripts: Vec::new(),
                 dev_switcher: None,
+                live: LiveChromeMeta::default(),
             },
         }
     }
