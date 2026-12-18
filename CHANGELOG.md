@@ -2,6 +2,30 @@
 
 All notable changes to Boardwright are documented in this file.
 
+## [1.5.8] - 2026-12-18
+
+### Added / Improved
+- **Unread Reading Ergonomics (`BP-024`, `BP-025`, `BP-026`):**
+  - Added a horizontal **`New posts since your last visit`** divider rule (`.bw-new-posts-divider`) above the first unread post on topic pages, unread `.bw-post.is-new` row accenting, mobile `New` badge, CSS `:target` arrival highlight, **Jump to First Unread** button when unread posts start on a later page, and *"More unread posts on Page N →"* footer cues (with full `retro-bbs` parity).
+  - Added CSRF-protected **Mark unread from here** (`POST /topics/{id}/mark-unread`) rolling back `topic_read_state.last_read_post_id` without corrupting global or board read cutoffs (explicitly surfacing when a newer global/board cutoff supersedes the post).
+  - Added batched per-topic `+N` (`+99+`) unread post counts on `board_view` and `/unread` plus 1-click cutoff-safe **Mark read** row actions on `/unread`.
+- **Real-Time SSE Live Experience & 3-Layer Controls (`BP-027`–`BP-038`):**
+  - Hardened `GET /events/stream` with `X-Accel-Buffering: no`, `Cache-Control: no-cache, no-transform`, server-side self-echo suppression, Private Forum Mode / `board.view` RBAC checks, visibility-aware tab pausing, and aligned `"user_alert"` live header badge updates (`#bw-nav-notifs`, `#bw-nav-pms`, `#bw-nav-unread`, `#bw-nav-mod`).
+  - Added sticky bottom live reply pill (`#bw-live-reply-pill`), `GET /topics/{id}/posts/after/{last_post_id}` click-to-append in place (strictly preserving numbered pagination and Quick Reply drafts), pre-submit reply collision warning, opt-in **Auto-Load New Replies** (`users.live_updates_mode = off | banner | auto`, migration `0016_v158_live_updates_and_prefs.sql`) with automatic pause when scrolled up or quick-editing, inline `Live ●` / `Paused ⏸` controls, and `GET /api/live/catchup` reconnect sync.
+  - Added zero-server cross-tab `BroadcastChannel` read/badge sync, header **Alerts** & **PMs** quick-peek popovers (`?popover=1`), live open-thread lock/edit/delete awareness (`GET /posts/{id}/fragment`), live relative timestamps (`Just now`, `3m ago`, `2h ago`), live board/unread/recent activity bars, live PM streaming (`GET /messages/{id}/after/{last_id}`), live reaction/poll updates, dynamic `/who?partial=1` & `/api/presence/panel` refresh (excluded from `is_trackable_nav` so idle tabs never inflate `last_seen_at`), live staff moderation queue badge, and strictly opt-in browser desktop notifications (`users.desktop_notifications`).
+- **Composable Feature Packs & Individual Features Manager (`BP-039`):**
+  - Added `bw-core::features` and `/admin/features` with **6 Composable Feature Packs**, a live-searchable **Individual Features** catalog, an **Active Configuration Summary** sidebar with real-time conflict/outbound-network callouts, non-destructive toggles, and 3-tier `Admin Feature Policy → Board Override → User Preference` gating.
+- **Privacy-First Default (`BP-044`):**
+  - Enabled `site.hide_stats_from_guests` by default (`true`) in `SiteSettings::default()`, `bw-core::features`, and migration `0017_privacy_default_hide_stats.sql` (preserving any admin-customized row where `updated_by IS NOT NULL`).
+- **AI-Friendly Extension CLI, Validators, Schemas, Cookbooks & Declarative Config (`BP-040`–`BP-043`):**
+  - Added `boardwright plugin init <id> [--lang rust|js|go]`, `boardwright plugin pack <dir>` (deterministic `MANIFEST.sha256` + optional ML-DSA-87 / SLH-DSA-SHAKE-256f PQ signing), `boardwright plugin test <dir|bwp>` (real Extism sandbox harness), `boardwright theme init <id>`, and `boardwright theme validate <dir>` (manifest, inheritance, MiniJinja compilation, zero-CDN enforcement, and `data-bw-*` hook parity).
+  - Added `boardwright schema <config|plugin|theme|features>`, owner-facing guides (`docs/THEME_AUTHORING.md`, `docs/PLUGIN_SDK.md`, `docs/WEBHOOKS.md`), and embedded starter `AGENTS.md` files in scaffolded plugins/themes.
+  - Added `boardwright config validate <boardwright.toml>`, `boardwright config export`, and transactional, idempotent, audit-logged `boardwright config apply <file.toml> [--dry-run]`.
+
+### Fixed
+- **TOTP 2FA Security Hardening:** Hardened TOTP setup idempotency, step-up verification when disabling 2FA, recovery code regeneration, brute-force lockout enforcement on 2FA challenges, and admin emergency reset.
+- **Windows Post-Quantum Stack Safety:** Wrapped FIPS 204 ML-DSA-87 and FIPS 205 SLH-DSA-SHAKE-256f keygen/sign/verify operations in an 8 MB worker stack thread so debug Windows CLI runs never overflow the default 1 MB thread stack.
+
 ## [1.5.7] - 2026-12-18
 
 ### Added / Improved

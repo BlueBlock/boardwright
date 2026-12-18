@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "bw-bbcode"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "ammonia",
  "chrono",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "bw-cli"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "anyhow",
  "axum",
@@ -438,7 +438,7 @@ dependencies = [
 
 [[package]]
 name = "bw-core"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -466,7 +466,7 @@ dependencies = [
 
 [[package]]
 name = "bw-db"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "async-trait",
  "bw-bbcode",
@@ -492,7 +492,7 @@ dependencies = [
 
 [[package]]
 name = "bw-import"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "bw-bbcode",
  "bw-core",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "bw-import-discourse"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "bw-bbcode",
  "bw-core",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "bw-import-mybb"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "bw-bbcode",
  "bw-core",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "bw-import-phpbb"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "bw-bbcode",
  "bw-core",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "bw-import-smf"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "bw-bbcode",
  "bw-core",
@@ -594,7 +594,7 @@ dependencies = [
 
 [[package]]
 name = "bw-import-xenforo"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "bw-bbcode",
  "bw-core",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "bw-plugins"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "async-trait",
  "bw-bbcode",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "bw-web"
-version = "1.5.7"
+version = "1.5.8"
 dependencies = [
  "anyhow",
  "arc-swap",
