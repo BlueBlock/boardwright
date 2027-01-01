@@ -51,7 +51,7 @@ hkdf = "0.12"
 hmac = "0.12"
 http = "1"
 include_dir = "0.7"
-infer = "0.16"
+infer = "0.22"
 ipnet = "2"
 lettre = { version = "0.11", default-features = false, features = ["tokio1-rustls-tls", "smtp-transport", "builder"] }
 minijinja = { version = "2", features = ["builtins", "loader"] }
