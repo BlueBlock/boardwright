@@ -47,7 +47,7 @@ fips204 = { version = "0.5", default-features = false, features = ["default-rng"
 fips205 = { version = "0.5", default-features = false, features = ["default-rng", "slh-dsa-shake-256f"] }
 extism = "1"
 hex = "0.4"
-hkdf = "0.12"
+hkdf = "0.13"
 hmac = "0.12"
 http = "1"
 include_dir = "0.7"
