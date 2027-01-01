@@ -46,7 +46,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cargo build --release --locked -p bw-cli \
     && cp /build/target/release/boardwright /usr/local/bin/boardwright
 
-FROM debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e AS runtime
+FROM debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c AS runtime
 LABEL org.opencontainers.image.source="https://github.com/BlueBlock/boardwright" \
       org.opencontainers.image.description="Boardwright classic bulletin-board forum" \
       org.opencontainers.image.licenses="MIT OR Apache-2.0"
